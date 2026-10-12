@@ -24,7 +24,7 @@ from tests.test_core import ADMIN, manifest
 class AgentWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, backend=FixtureBackend())
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, backend=FixtureBackend(), simulate_vehicle=True)
         m = manifest(permissions=["agent.read", "agent.register", "agent.run",
                                   "workflow.read", "workflow.register", "workflow.execute",
                                   "skill.read", "skill.register",

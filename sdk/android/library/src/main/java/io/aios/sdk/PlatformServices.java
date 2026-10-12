@@ -211,6 +211,16 @@ public final class PlatformServices {
         public String get(String key) throws IOException { return call("get", id("key", key)); }
         public String delete(String key) throws IOException { return call("delete", id("key", key)); }
     }
+    /** Private derived knowledge over an installation's own objects. Not the same service
+     *  as {@link Knowledge}: that one indexes collections and documents, this one embeds
+     *  and searches whatever the installation has stored under {@code storage.*}. */
+    public static final class Objects extends Service {
+        Objects(AiosClient client) { super(client, "object"); }
+        public String index(String paramsJson) throws IOException { return call("index", paramsJson); }
+        public String search(String query) throws IOException { return call("search", id("query", query)); }
+        public String vectorSearch(String paramsJson) throws IOException { return call("vector_search", paramsJson); }
+        public String derive(String paramsJson) throws IOException { return call("derive", paramsJson); }
+    }
     public static final class Ai extends Service {
         Ai(AiosClient client) { super(client, "ai"); }
         public String generate(String paramsJson) throws IOException { return call("generate", paramsJson); }

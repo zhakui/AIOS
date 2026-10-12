@@ -127,6 +127,7 @@ public final class AiosClient {
     public PlatformServices.Memory memory() { return new PlatformServices.Memory(this); }
     public PlatformServices.Knowledge knowledge() { return new PlatformServices.Knowledge(this); }
     public PlatformServices.RAG rag() { return new PlatformServices.RAG(this); }
+    public PlatformServices.Objects objects() { return new PlatformServices.Objects(this); }
     public PlatformServices.Tools tools() { return new PlatformServices.Tools(this); }
     public PlatformServices.Skills skills() { return new PlatformServices.Skills(this); }
     public PlatformServices.Agents agents() { return new PlatformServices.Agents(this); }

@@ -32,7 +32,8 @@
 python -m pip install -e ".[release]"
 
 python -m aios init                       # 生成 .aios/admin.token
-python -m aios serve                     # 127.0.0.1:8765，默认 fixture 模型
+python -m aios serve                     # 127.0.0.1:8765，默认 fixture 模型，无车辆
+python -m aios serve --simulate-vehicle  # 另加一个固定值的模拟车辆（仅开发用）
 
 # 另开终端：注册并运行参考应用
 python -m aios install examples/energy/manifest.json --grant-requested --credential-out .aios/energy.token

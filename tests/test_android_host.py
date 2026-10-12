@@ -56,7 +56,7 @@ class AndroidHostTests(unittest.TestCase):
             home = Path(directory)
             adb = FakeAdb()
             host = AndroidHost("test-device", runner=adb)
-            core = Core(home / "core.db", ADMIN, app_root=home / "apps", android_host=host)
+            core = Core(home / "core.db", ADMIN, app_root=home / "apps", android_host=host, simulate_vehicle=True)
             try:
                 keys = keygen()
                 core.dispatch(ADMIN, "admin.publisher.trust", {"public_key": keys["public_key"], "app_prefix": "com.example."})

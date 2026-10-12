@@ -71,7 +71,7 @@ class RecordingEndpoint:
 class NetworkServiceHintTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         self.core.dispatch(ADMIN, "admin.network.configure", {
             "service": "geocode", "config": {"base_url": "https://example.invalid/v1/search",
                                               "path_hint": HINT}})

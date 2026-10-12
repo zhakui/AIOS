@@ -26,7 +26,7 @@ LEGACY_BINDING = {"type": "rpc", "method": "vehicle.read"}
 class CallableAliasTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         m = manifest(permissions=["tool.read", "tool.register", "tool.invoke", "tool.share",
                                   "vehicle.state.read"])
         self.token = self.core.dispatch(ADMIN, "admin.apps.install",
@@ -112,7 +112,7 @@ class ClassificationTests(unittest.TestCase):
     def test_the_named_examples_fall_on_the_right_side(self):
         for method in ("network.status", "network.request", "vehicle.read"):
             self.assertEqual(KIND_OF_METHOD[method], "platform_tool", method)
-        for method in ("memory.remember", "knowledge.search", "storage.get", "rag.read"[:0] + "team.messages"):
+        for method in ("memory.remember", "object.search", "storage.get", "rag.read"[:0] + "team.messages"):
             self.assertEqual(KIND_OF_METHOD[method], "platform_service", method)
 
     def test_subscription_is_a_service_not_a_tool(self):
@@ -120,7 +120,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertNotIn("vehicle.subscribe", PLATFORM_TOOLS)
 
     def test_builtins_carry_an_implementation(self):
-        core = Core(Path(tempfile.mkdtemp()) / "core.db", ADMIN)
+        core = Core(Path(tempfile.mkdtemp()) / "core.db", ADMIN, simulate_vehicle=True)
         try:
             for tool_id, tool in core.platform.tools.builtins.items():
                 implementation = core.platform.tools.implementation_of(tool["definition"])
@@ -133,7 +133,7 @@ class ClassificationTests(unittest.TestCase):
             core.close()
 
     def test_a_declaration_inherits_its_targets_minimum_permissions(self):
-        asset = Core(Path(tempfile.mkdtemp()) / "core.db", ADMIN)
+        asset = Core(Path(tempfile.mkdtemp()) / "core.db", ADMIN, simulate_vehicle=True)
         try:
             m = manifest(permissions=["tool.read", "tool.register"])
             token = asset.dispatch(ADMIN, "admin.apps.install",

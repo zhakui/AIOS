@@ -32,7 +32,7 @@ def main():
         home = Path(directory)
         admin_token = "managed-smoke-administrator-token-at-least-32-characters"
         write_secret(home / "admin.token", admin_token)
-        core = Core(home / "core.db", admin_token, app_root=home / "apps", process_mode="development")
+        core = Core(home / "core.db", admin_token, app_root=home / "apps", process_mode="development", simulate_vehicle=True)
         server = Server(("127.0.0.1", 0), core)
         thread = threading.Thread(target=server.serve_forever)
         thread.start()

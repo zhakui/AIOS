@@ -16,7 +16,7 @@ from tests.test_core import ADMIN, manifest
 class HttpTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         self.server = Server(("127.0.0.1", 0), self.core)
         self.thread = threading.Thread(target=self.server.serve_forever)
         self.thread.start()

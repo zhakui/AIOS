@@ -29,7 +29,7 @@ WORKFLOW_FILE = (Path(__file__).resolve().parents[1]
 class AirQualityWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         self.hits = []
         self.air = {"current": {"pm2_5": 18.4, "european_aqi": 47, "us_aqi": 63},
                     "current_units": {"pm2_5": "ug/m3"}}

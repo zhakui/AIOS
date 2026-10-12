@@ -13,7 +13,7 @@ class RuntimeV2Tests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / "core.db"
-        self.core = Core(self.path, ADMIN)
+        self.core = Core(self.path, ADMIN, simulate_vehicle=True)
         m = manifest()
         m["lifecycle"]["suspend_policy"] = "checkpoint"
         self.token = self.core.dispatch(ADMIN, "admin.apps.install", {"manifest": m, "grants": m["permissions"]})["token"]
@@ -46,7 +46,7 @@ class RuntimeV2Tests(unittest.TestCase):
             self.assertEqual(result["state"], "succeeded")
             self.assertEqual(result["result"]["usage"]["conversation_messages"], 1 + i * 2)
         self.core.close()
-        self.core = Core(self.path, ADMIN)
+        self.core = Core(self.path, ADMIN, simulate_vehicle=True)
         self.call("app.transition", state="foreground")
         history = self.call("session.get", session_id=session["id"])
         self.assertEqual(len(history["messages"]), 4)
@@ -114,7 +114,7 @@ class RuntimeV2Tests(unittest.TestCase):
         row = self.core.store.db.execute("SELECT state FROM runs WHERE id=?", (run["id"],)).fetchone()
         self.assertEqual(row["state"], "paused")
         self.core.close()
-        self.core = Core(self.path, ADMIN)
+        self.core = Core(self.path, ADMIN, simulate_vehicle=True)
         self.call("app.transition", state="foreground")
         self.call("storage.put", key="marker", value="do not overwrite")
         self.core.store.db.execute("UPDATE runs SET created=created-86400,updated=updated-86400 WHERE id=?", (run["id"],))
@@ -136,14 +136,14 @@ class RuntimeV2Tests(unittest.TestCase):
 
     def test_embedding_index_source_deletion_and_operation_authorization(self):
         self.call("storage.put", key="manual", value="charge while parked")
-        job = self.call("knowledge.index", key="manual", idempotency_key="index")
+        job = self.call("object.index", key="manual", idempotency_key="index")
         result = self.wait(job["id"])
         vector = result["result"]["embedding"]
-        found = self.call("knowledge.vector_search", vector=vector, model="fixture")
+        found = self.call("object.vector_search", vector=vector, model="fixture")
         self.assertEqual(found["matches"][0]["key"], "manual")
         self.assertAlmostEqual(found["matches"][0]["score"], 1)
         self.call("storage.delete", key="manual")
-        self.assertEqual(self.call("knowledge.vector_search", vector=vector, model="fixture")["matches"], [])
+        self.assertEqual(self.call("object.vector_search", vector=vector, model="fixture")["matches"], [])
         self.core.dispatch(ADMIN, "admin.apps.grant", {"app_id": "com.example.test", "grants": ["ai.generate"]})
         with self.assertRaises(AiosError):
             self.call("task.get", task_id=job["id"])

@@ -34,7 +34,7 @@ class ModelCategoryTests(unittest.TestCase):
         self.config_path = self.home / "models.json"
         self.config_path.write_text(json.dumps(CATEGORY_CONFIG), encoding="utf-8")
         self.categories = load_model_config(self.config_path)["categories"]
-        self.core = Core(self.home / "core.db", ADMIN, model_config={"categories": self.categories})
+        self.core = Core(self.home / "core.db", ADMIN, model_config={"categories": self.categories}, simulate_vehicle=True)
         self.installation = self.install()
 
     def tearDown(self):
@@ -138,7 +138,7 @@ class ModelCategoryTests(unittest.TestCase):
             "profile": "persisted", "category": "embedding", "default": True, "kind": "openai",
             "base_url": "http://127.0.0.1:8099/v1", "model": "e5", "credential_env": "AIOS_TEST_KEY"})
         self.core.close()
-        self.core = Core(self.home / "core.db", ADMIN)
+        self.core = Core(self.home / "core.db", ADMIN, simulate_vehicle=True)
         self.assertEqual(self.core.runtime.profiles.view()["embedding"]["default"], "persisted")
         self.assertIn("glm-5.3", self.core.runtime.backends)
 
@@ -160,7 +160,7 @@ class ModelCategoryTests(unittest.TestCase):
         self.assertEqual(error.exception.code, "NOT_SUPPORTED")
 
     def test_chat_only_endpoint_cannot_serve_embeddings(self):
-        core = Core(self.home / "chat-only.db", ADMIN)
+        core = Core(self.home / "chat-only.db", ADMIN, simulate_vehicle=True)
         core.dispatch(ADMIN, "admin.model.configure", {
             "profile": "chat", "category": "generation", "kind": "cloud",
             "base_url": "https://ark.example.com/api/coding/v3", "model": "glm-5.3",

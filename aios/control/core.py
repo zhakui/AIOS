@@ -5,7 +5,7 @@ import copy
 import os
 import uuid
 from pathlib import Path
-from .adapters import SimulatedVehicle
+from .adapters import SimulatedVehicle, UnavailableVehicle
 from .admin import Admin
 from .broker import ResourceBroker
 from ..infra.errors import AiosError, integer, require, text
@@ -33,7 +33,8 @@ class Core:
 
     def __init__(self, db_path, admin_token, backend=None, vehicle=None,
                  app_root=None, process_mode="disabled", endpoint="http://127.0.0.1:8765", android_host=None,
-                 extension_root=None, model_config=None, prompt_root=None, workflow_root=None):
+                 extension_root=None, model_config=None, prompt_root=None, workflow_root=None,
+                 simulate_vehicle=False):
         require(isinstance(admin_token, str) and len(admin_token) >= 32,
                 "INVALID_ARGUMENT", "admin token must contain at least 32 characters")
         self.store = Store(db_path)
@@ -47,7 +48,7 @@ class Core:
                     category, default=(entry.get("default") == profile_name), config=config)
         profiles = self.store.db.execute("SELECT value FROM meta WHERE key='model.profiles'").fetchone()
         self.runtime.profiles.restore(json.loads(profiles[0]) if profiles else {})
-        self.vehicle = vehicle or SimulatedVehicle()
+        self.vehicle = vehicle or (SimulatedVehicle() if simulate_vehicle else UnavailableVehicle())
         self.media = Media(self)
         # Media resolution crosses layers, so the runtime receives it as a callback rather
         # than importing the blob store itself.
@@ -217,7 +218,7 @@ class Core:
                 return self._resource(app, method, params)
             if method.startswith(("ai.", "task.")):
                 return self._ai(app, method, params)
-            if method.startswith("storage.") or method.startswith("knowledge."):
+            if method.startswith("storage.") or method.startswith("object."):
                 return self._storage(app, method, params)
             if method in ("audio.recognize", "audio.speak", "camera.analyze"):
                 return self._media(app, method, params)
@@ -587,16 +588,16 @@ class Core:
     def _storage(self, app, method, params):
         self._permit(app, "storage.private")
         if method.startswith("knowledge."):
-            self._permit(app, "knowledge.read" if method in ("knowledge.search", "knowledge.vector_search") else "knowledge.write")
+            self._permit(app, "knowledge.read" if method in ("object.search", "object.vector_search") else "knowledge.write")
         owner = (app["id"], app["user_id"])
         db = self.store.db
-        if method == "knowledge.index":
+        if method == "object.index":
             self._permit(app, "ai.embed")
             self._admit("compute.inference", "background" if app["state"] == "background" else "foreground")
             return self.vector_index.index(app, params)
-        if method == "knowledge.vector_search":
+        if method == "object.vector_search":
             return self.vector_index.search(app, params)
-        if method == "knowledge.search":
+        if method == "object.search":
             query = text(params.get("query"), "query", 256).casefold()
             rows = db.execute("SELECT key,value,source_key FROM objects WHERE app_id=? AND user_id=? ORDER BY key", owner)
             matches = []
@@ -610,16 +611,16 @@ class Core:
                         break
                     matches.append({"key": row["key"], "value": json.loads(row["value"]), "source_key": row["source_key"]})
             return {"matches": matches, "retrieval": "lexical", "truncated": truncated}
-        require(method in ("storage.put", "storage.get", "storage.delete", "knowledge.derive"),
+        require(method in ("storage.put", "storage.get", "storage.delete", "object.derive"),
                 "METHOD_NOT_FOUND", "unknown storage method")
         key = text(params.get("key"), "key", 128)
-        if method in ("storage.put", "knowledge.derive"):
+        if method in ("storage.put", "object.derive"):
             require("value" in params, "INVALID_ARGUMENT", "value required")
             value = encode(params["value"])
             size = len(key.encode()) + len(value.encode())
             require(size <= 1048576, "QUOTA_EXCEEDED", "single object exceeds 1 MiB")
             source = None
-            if method == "knowledge.derive":
+            if method == "object.derive":
                 source = text(params.get("source_key"), "source_key", 128)
                 require(source != key, "INVALID_ARGUMENT", "source cannot equal target")
                 row = db.execute("SELECT source_key FROM objects WHERE app_id=? AND user_id=? AND key=?", (*owner, source)).fetchone()

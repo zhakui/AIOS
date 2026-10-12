@@ -1,9 +1,25 @@
-"""Hardware boundary. Simulator results always identify their origin."""
+"""Hardware boundary. Simulator results always identify their origin.
+
+The signal vocabulary and the permission each signal needs are a platform contract, not a
+simulator detail, so they live here as a constant both adapters share.
+"""
 import time
 import uuid
 from typing import Protocol
 
-from ..infra.errors import require
+from ..infra.errors import AiosError, require
+
+# Which grant each readable signal requires. A real adapter reports the same set: an
+# operator grants a permission domain, not individual signals.
+SIGNAL_PERMISSIONS = {
+    "vehicle.state.speed_kph": "vehicle.state.read",
+    "vehicle.state.ignition": "vehicle.state.read",
+    "vehicle.energy.battery_percent": "vehicle.energy.read",
+    "vehicle.energy.range_km": "vehicle.energy.read",
+    "vehicle.location.latitude": "vehicle.location.read",
+    "vehicle.location.longitude": "vehicle.location.read",
+    "vehicle.climate.target_celsius": "vehicle.climate.read",
+}
 
 
 class VehicleAdapter(Protocol):
@@ -15,16 +31,10 @@ class VehicleAdapter(Protocol):
 
 
 class SimulatedVehicle:
+    """A vehicle that answers with fixed values and says so on every read."""
+
     name = "simulator"
-    SIGNAL_PERMISSIONS = {
-        "vehicle.state.speed_kph": "vehicle.state.read",
-        "vehicle.state.ignition": "vehicle.state.read",
-        "vehicle.energy.battery_percent": "vehicle.energy.read",
-        "vehicle.energy.range_km": "vehicle.energy.read",
-        "vehicle.location.latitude": "vehicle.location.read",
-        "vehicle.location.longitude": "vehicle.location.read",
-        "vehicle.climate.target_celsius": "vehicle.climate.read",
-    }
+    SIGNAL_PERMISSIONS = SIGNAL_PERMISSIONS
 
     def __init__(self):
         self.values = {
@@ -86,3 +96,35 @@ class SimulatedVehicle:
         self.values[signal] = value
         self.updated = time.time()
         return self.read(signal)
+
+
+class UnavailableVehicle:
+    """The default adapter: no vehicle, and no pretending.
+
+    A platform that boots with a simulator as its default adapter is indistinguishable at
+    runtime from one attached to a car - a `vehicle.read` returns a plausible battery
+    percentage and every downstream decision looks fine. Starting without a vehicle says so
+    instead: the method fails with `VEHICLE_UNAVAILABLE` and the reason is the message,
+    not a value an application had to notice was fictional.
+
+    The signal vocabulary is still reported, because which signals *exist* is a contract;
+    only reading them is refused.
+    """
+
+    name = "unavailable"
+    SIGNAL_PERMISSIONS = SIGNAL_PERMISSIONS
+
+    def read(self, signal):
+        require(signal in SIGNAL_PERMISSIONS, "NOT_FOUND", "unknown vehicle signal")
+        raise AiosError("VEHICLE_UNAVAILABLE",
+                        "no vehicle adapter is configured for this platform; start it with a "
+                        "vehicle adapter, or --simulate-vehicle for development")
+
+    def submit_climate(self, temperature):
+        raise AiosError("VEHICLE_UNAVAILABLE", "no vehicle adapter is configured for this platform")
+
+    def command(self, command_id):
+        raise AiosError("VEHICLE_UNAVAILABLE", "no vehicle adapter is configured for this platform")
+
+    def confirm(self, command_id, success):
+        raise AiosError("VEHICLE_UNAVAILABLE", "no vehicle adapter is configured for this platform")

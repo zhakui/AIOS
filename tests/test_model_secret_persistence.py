@@ -57,7 +57,7 @@ class SecretPersistenceTests(unittest.TestCase):
 
     def test_persisted_profiles_contain_no_plaintext_secret(self):
         core = Core(self.home / "core.db", ADMIN,
-                    model_config=load_model_config(self.config))
+                    model_config=load_model_config(self.config), simulate_vehicle=True)
         try:
             core.dispatch(ADMIN, "admin.model.configure", {
                 "profile": "other", "kind": "openai", "base_url": "https://api.example.com/v1",
@@ -72,12 +72,12 @@ class SecretPersistenceTests(unittest.TestCase):
 
     def test_a_file_key_profile_still_restores_after_a_restart(self):
         core = Core(self.home / "core.db", ADMIN,
-                    model_config=load_model_config(self.config))
+                    model_config=load_model_config(self.config), simulate_vehicle=True)
         try:
             core.runtime.profiles.persist()
         finally:
             core.close()
-        revived = Core(self.home / "core.db", ADMIN)
+        revived = Core(self.home / "core.db", ADMIN, simulate_vehicle=True)
         try:
             self.assertIn("filekey", revived.runtime.backends)
             self.assertIn("envkey", revived.runtime.backends)
@@ -91,13 +91,13 @@ class SecretPersistenceTests(unittest.TestCase):
     def test_a_profile_whose_key_vanished_does_not_block_startup(self):
         """A dead profile is skipped, not fatal - and it is not silently deleted either:
         the stored config stays, so an operator can tell 'broken' from 'never configured'."""
-        core = Core(self.home / "core.db", ADMIN, model_config=load_model_config(self.config))
+        core = Core(self.home / "core.db", ADMIN, model_config=load_model_config(self.config), simulate_vehicle=True)
         try:
             core.runtime.profiles.persist()
         finally:
             core.close()
         (self.home / "key.txt").unlink()
-        revived = Core(self.home / "core.db", ADMIN)
+        revived = Core(self.home / "core.db", ADMIN, simulate_vehicle=True)
         try:
             # envkey still works because its key never lived on disk.
             self.assertIn("envkey", revived.runtime.backends)

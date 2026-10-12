@@ -150,7 +150,7 @@ class BackstopTests(unittest.TestCase):
     def test_executor_that_never_progresses_fails_with_loop_no_progress(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        core = Core(Path(directory.name) / "core.db", ADMIN, backend=FixtureBackend())
+        core = Core(Path(directory.name) / "core.db", ADMIN, backend=FixtureBackend(), simulate_vehicle=True)
         self.addCleanup(core.close)
         m = manifest("com.example.spin", ["agent.run", "ai.generate", "workflow.register",
                                           "workflow.execute", "workflow.read", "agent.register",
@@ -184,7 +184,7 @@ class BackstopTests(unittest.TestCase):
         """A loop that keeps mutating state but never converges must not run to the budget."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        core = Core(Path(directory.name) / "core.db", ADMIN, backend=FixtureBackend())
+        core = Core(Path(directory.name) / "core.db", ADMIN, backend=FixtureBackend(), simulate_vehicle=True)
         self.addCleanup(core.close)
         m = manifest("com.example.cycle", ["workflow.register", "workflow.execute", "workflow.read",
                                            "ai.generate"])
@@ -226,7 +226,7 @@ class BackstopTests(unittest.TestCase):
     def test_normal_multi_node_workflow_is_not_flagged(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        core = Core(Path(directory.name) / "core.db", ADMIN, backend=FixtureBackend())
+        core = Core(Path(directory.name) / "core.db", ADMIN, backend=FixtureBackend(), simulate_vehicle=True)
         self.addCleanup(core.close)
         m = manifest("com.example.ok", ["workflow.register", "workflow.execute", "workflow.read",
                                          "agent.register", "agent.read", "agent.run", "ai.generate"])
@@ -308,7 +308,7 @@ class LoopEventTests(unittest.TestCase):
     def test_a_successful_run_records_progress_and_an_explicit_termination(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        core = Core(Path(directory.name) / "core.db", ADMIN, backend=FixtureBackend())
+        core = Core(Path(directory.name) / "core.db", ADMIN, backend=FixtureBackend(), simulate_vehicle=True)
         self.addCleanup(core.close)
         m = manifest("com.example.events", ["workflow.register", "workflow.execute", "workflow.read",
                                             "agent.register", "agent.read", "agent.run", "ai.generate",

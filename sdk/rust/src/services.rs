@@ -83,7 +83,7 @@ service!(Vehicles, "vehicle", {subscribe=>"subscribe", unsubscribe=>"unsubscribe
 service!(Audio, "audio", {recognize=>"recognize", speak=>"speak"}, {});
 service!(Cameras, "camera", {analyze=>"analyze"}, {});
 service!(Resources, "resource", {acquire=>"acquire", renew=>"renew", release=>"release"}, {});
-service!(KnowledgeExtra, "knowledge", {search=>"search", derive=>"derive", vector_search=>"vector_search"}, {index=>"index"});
+service!(Objects, "object", {search=>"search", derive=>"derive", vector_search=>"vector_search"}, {index=>"index"});
 service!(Ai, "ai", {}, {generate=>"generate", embed=>"embed"});
 service!(Tasks, "task", {get=>"get", cancel=>"cancel", forget=>"forget"}, {});
 service!(Storage, "storage", {}, {put=>"put", get=>"get", delete=>"delete"});

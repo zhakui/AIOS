@@ -44,7 +44,7 @@ PLATFORM_SERVICE_METHODS = {
     "storage.get": (["storage.private"], "read"),
     "storage.put": (["storage.private"], "write"),
     "storage.delete": (["storage.private"], "write"),
-    "knowledge.search": (["knowledge.read", "storage.private"], "read"),
+    "object.search": (["knowledge.read", "storage.private"], "read"),
     "memory.get": (["memory.read"], "read"),
     "memory.query": (["memory.read"], "read"),
     "memory.remember": (["memory.write"], "write"),
@@ -150,7 +150,7 @@ BUILTIN_SCHEMAS = {
         "input_schema": {"type": "object", "properties": {
             "content": {"type": "string"}, "kind": {"type": "string"}}, "required": ["content"], "additionalProperties": False},
     },
-    "knowledge.search": {
+    "object.search": {
         "description": "Search ingested knowledge documents.",
         "input_schema": {"type": "object", "properties": {
             "query": {"type": "string"}, "limit": {"type": "integer"}}, "additionalProperties": False},

@@ -44,11 +44,11 @@
 | camera.analyze | `lease_id` | camera.semantic.read + camera.semantic 租约；模拟座位占用 |
 | storage.put | `key, value` | storage.private；JSON 值 |
 | storage.get / storage.delete | `key` | storage.private；删除根对象会删除派生对象 |
-| knowledge.derive | `key, source_key, value` | storage.private + knowledge.write；根对象须存在 |
-| knowledge.search | `query` | storage.private + knowledge.read；大小写折叠子串检索 |
+| object.derive | `key, source_key, value` | storage.private + knowledge.write；根对象须存在 |
+| object.search | `query` | storage.private + knowledge.read；大小写折叠子串检索 |
 | events.poll | `cursor?, limit?` | 本应用/用户的事件；最多 100 条，默认 100 |
 
-`knowledge.search` 是词面搜索，返回最多 20 条、约 2 MiB，并包含 `truncated`，不宣称是向量检索。
+`object.search` 是词面搜索，返回最多 20 条、约 2 MiB，并包含 `truncated`，不宣称是向量检索。
 派生数据只允许引用根对象。替换/删除根对象在同一 SQLite 事务中使派生对象失效。
 `events.poll` 返回 cursor、oldest_cursor、gap；全局只保留最新 10000 条。客户端遇到 gap 应重新读取当前状态。
 授予变更后事件再次按当前权限过滤车辆命令内容。

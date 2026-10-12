@@ -25,7 +25,7 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.home = Path(self.temp.name)
-        self.core = Core(self.home / "core.db", ADMIN, app_root=self.home / "apps", process_mode="development")
+        self.core = Core(self.home / "core.db", ADMIN, app_root=self.home / "apps", process_mode="development", simulate_vehicle=True)
         self.keys = keygen()
         self.core.dispatch(ADMIN, "admin.publisher.trust", {"public_key": self.keys["public_key"], "app_prefix": "com.example."})
 

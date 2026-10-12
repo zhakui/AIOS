@@ -73,7 +73,7 @@ additionalProperties、items、enum、数值/长度/数组上下界；不支持�
 submit 需要 workflow.execute；其余方法限制为所属应用/用户，并在执行或恢复时再次检查原始授权。
 
 定义支持 1..32 个有唯一 id 的步骤；每步 method、params、max_attempts（1..3）。
-可用工具：vehicle.read、storage.get/put、knowledge.search/derive、ai.generate、network.request、capability.invoke。
+可用工具：vehicle.read、storage.get/put、object.search/derive、ai.generate、network.request、capability.invoke。
 不接受管理员方法、任意 Python、运动控制或不可安全重放的车辆写命令。
 
 表达式：`$ref` 读取 input/steps 的字段，`$json` 编码 JSON，`$concat` 拼接字符串；没有 eval。
@@ -180,9 +180,9 @@ MCP 调用与 `network.request` 共用同一额度，否则应用可以把全部
 `network_usage` / `transfers` 的新增列通过 `Store._migrate()` 以 `ALTER TABLE ADD COLUMN`
 增量补齐（`user_version` 3 → 4）。该迁移幂等、保留既有行，且新库直接由 `SCHEMA` 建表。
 
-`knowledge.index {key,idempotency_key}` 对私有源对象提交嵌入任务；须有 storage.private、knowledge.write、ai.embed。
+`object.index {key,idempotency_key}` 对私有源对象提交嵌入任务；须有 storage.private、knowledge.write、ai.embed。
 完成后仅在源内容 hash 仍匹配且权限仍有效时建立索引。
-`knowledge.vector_search {vector,model,limit?}` 使用余弦相似度，返回 key/score 引用；同维度及同 model 才比较。
+`object.vector_search {vector,model,limit?}` 使用余弦相似度，返回 key/score 引用；同维度及同 model 才比较。
 替换/删除源对象同步使其索引失效。fixture 嵌入是确定性测试向量，没有语义检索质量承诺。
 
 对象配额目前只计私有 JSON；会话、工作流、任务、索引另有数量/大小边界，尚未合并为统一磁盘物理配额。

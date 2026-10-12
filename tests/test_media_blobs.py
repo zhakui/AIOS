@@ -31,7 +31,7 @@ class MediaCase(unittest.TestCase):
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         self.token, self.app_id = self.install()
 
     def tearDown(self):
@@ -155,7 +155,7 @@ class MediaLeaseGenerationTests(MediaCase):
         self.assertGreater(second["generation"], first["generation"])
         # The counter lives in the database, so it keeps climbing across restarts.
         self.core.close()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         again = manifest("com.example.restarted", self.PERMISSIONS)
         token = self.core.dispatch(ADMIN, "admin.apps.install",
                                    {"manifest": again, "grants": again["permissions"]})["token"]

@@ -94,13 +94,13 @@ METHODS = [
     method("storage.get", "storage.private", ("key",), NONE),
     method("storage.delete", "storage.private", ("key",),
            "deletes a root object and its derived objects in one transaction"),
-    method("knowledge.derive", ("storage.private", "knowledge.write"), ("key", "source_key", "value"),
+    method("object.derive", ("storage.private", "knowledge.write"), ("key", "source_key", "value"),
            "writes a derived object; the root must exist"),
-    method("knowledge.search", ("storage.private", "knowledge.read"), ("query",),
+    method("object.search", ("storage.private", "knowledge.read"), ("query",),
            "case-folded substring search over private objects"),
-    method("knowledge.index", ("storage.private", "knowledge.write", "ai.embed"), ("key", "idempotency_key"),
+    method("object.index", ("storage.private", "knowledge.write", "ai.embed"), ("key", "idempotency_key"),
            "submits an embedding task for a private object; consumes inference budget", "05"),
-    method("knowledge.vector_search", ("storage.private", "knowledge.read"), ("vector", "model", "limit"),
+    method("object.vector_search", ("storage.private", "knowledge.read"), ("vector", "model", "limit"),
            "cosine search over the caller's private index", "05"),
 
     # --- media blobs ---
@@ -326,6 +326,11 @@ MIGRATIONS = (
      "change": "sessions, streamed generation, embeddings, workflows, network proxy"},
     {"from": "0.2", "to": "0.3",
      "change": "platform services, budget generations, media blobs, multimodal input"},
+    {"from": "0.3", "to": "0.4",
+     "change": "private derived knowledge moved from knowledge.* to object.* "
+               "(knowledge.index -> object.index, knowledge.vector_search -> object.vector_search, "
+               "knowledge.search -> object.search, knowledge.derive -> object.derive); "
+               "the sequential workflow engine and workflow.submit/get/cancel/resume/forget removed"},
 )
 
 

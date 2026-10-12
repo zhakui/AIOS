@@ -46,6 +46,9 @@ def parser():
     serve.add_argument("--android-serial", help="ADB serial of the existing Android guest")
     serve.add_argument("--android-user", type=int, default=0)
     serve.add_argument("--adb", default="adb")
+    serve.add_argument("--simulate-vehicle", action="store_true",
+                       help="answer vehicle.* from a fixed simulator (development only); "
+                            "without it, no vehicle is attached and reads fail")
     install = commands.add_parser("install", help="register manifest or verified development package")
     install.add_argument("manifest", type=Path)
     install.add_argument("--grant", action="append", default=[])
@@ -147,14 +150,16 @@ def run(args):
         core = Core(args.home / "core.db", token, backend, app_root=args.home / "apps", process_mode=args.process_mode,
                     endpoint=f"http://127.0.0.1:{args.port}", model_config=model_config,
                     extension_root=args.home / "extensions",
+                    simulate_vehicle=args.simulate_vehicle,
                     android_host=AndroidHost(args.android_serial, args.android_user, args.adb) if args.android_serial else None)
         try:
             server = Server(("127.0.0.1", args.port), core)
             def terminate(signum, frame):
                 raise KeyboardInterrupt
             signal.signal(signal.SIGTERM, terminate)
-            logging.warning("AIOS listening at http://127.0.0.1:%s; backend=%s; categories=%s; vehicle=simulator",
-                            args.port, backend.name, json.dumps(core.runtime.profiles.view(), ensure_ascii=False))
+            logging.warning("AIOS listening at http://127.0.0.1:%s; backend=%s; categories=%s; vehicle=%s",
+                            args.port, backend.name, json.dumps(core.runtime.profiles.view(), ensure_ascii=False),
+                            core.vehicle.name)
             try:
                 server.serve_forever(poll_interval=0.1)
             except KeyboardInterrupt:

@@ -59,7 +59,7 @@ impl Client {
     pub fn schedules(&self) -> services::Schedules<'_> { services::Schedules(self) }
     pub fn learning(&self) -> services::Learning<'_> { services::Learning(self) }
     pub fn network(&self) -> services::Networks<'_> { services::Networks(self) }
-    pub fn knowledge_extra(&self) -> services::KnowledgeExtra<'_> { services::KnowledgeExtra(self) }
+    pub fn objects(&self) -> services::Objects<'_> { services::Objects(self) }
     pub fn ai(&self) -> services::Ai<'_> { services::Ai(self) }
     pub fn storage(&self) -> services::Storage<'_> { services::Storage(self) }
     pub fn tasks(&self) -> services::Tasks<'_> { services::Tasks(self) }

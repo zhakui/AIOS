@@ -36,7 +36,7 @@ class CoreTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / "test.db"
-        self.core = Core(self.path, ADMIN)
+        self.core = Core(self.path, ADMIN, simulate_vehicle=True)
         self.token = self.install()
 
     def tearDown(self):
@@ -164,17 +164,17 @@ class CoreTests(unittest.TestCase):
 
     def test_storage_quota_tenant_and_derived_deletion(self):
         self.call("storage.put", key="manual", value="charging instructions")
-        self.call("knowledge.derive", key="summary", source_key="manual", value="charging summary")
-        self.assertEqual(len(self.call("knowledge.search", query="charging")["matches"]), 2)
+        self.call("object.derive", key="summary", source_key="manual", value="charging summary")
+        self.assertEqual(len(self.call("object.search", query="charging")["matches"]), 2)
         other = self.install("com.example.other")
-        self.assertEqual(self.core.dispatch(other, "knowledge.search", {"query": "charging"})["matches"], [])
+        self.assertEqual(self.core.dispatch(other, "object.search", {"query": "charging"})["matches"], [])
         self.error("QUOTA_EXCEEDED", lambda: self.call("storage.put", key="huge", value="x" * 5000))
         self.assertEqual(self.call("storage.delete", key="manual")["deleted"], 2)
-        self.assertEqual(self.call("knowledge.search", query="charging")["matches"], [])
+        self.assertEqual(self.call("object.search", query="charging")["matches"], [])
 
     def test_source_replacement_invalidates_summary(self):
         self.call("storage.put", key="source", value="old")
-        self.call("knowledge.derive", key="summary", source_key="source", value="old summary")
+        self.call("object.derive", key="summary", source_key="source", value="old summary")
         self.call("storage.put", key="source", value="new")
         self.error("NOT_FOUND", lambda: self.call("storage.get", key="summary"))
 
@@ -195,7 +195,7 @@ class CoreTests(unittest.TestCase):
         self.wait_task(task["id"])
         self.call("resource.acquire", resource="audio.input")
         self.core.close()
-        self.core = Core(self.path, ADMIN)
+        self.core = Core(self.path, ADMIN, simulate_vehicle=True)
         self.assertEqual(self.call("app.self")["state"], "stopped")
         self.assertFalse(self.core.broker.leases)
         self.call("app.transition", state="foreground")
@@ -206,7 +206,7 @@ class CoreTests(unittest.TestCase):
         self.core.store.db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)",
                                   ("unfinished", "com.example.test", "driver", "r", "hash", "running", None, None, 0, 0))
         self.core.close()
-        self.core = Core(self.path, ADMIN)
+        self.core = Core(self.path, ADMIN, simulate_vehicle=True)
         self.call("app.transition", state="foreground")
         self.assertEqual(self.call("task.get", task_id="unfinished")["state"], "interrupted")
 

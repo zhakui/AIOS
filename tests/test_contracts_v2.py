@@ -52,7 +52,7 @@ class ContractsV2Tests(unittest.TestCase):
                 validate_manifest(m)
 
     def test_unenforceable_memory_and_unbound_exports_not_silently_accepted(self):
-        core = Core(":memory:", ADMIN)
+        core = Core(":memory:", ADMIN, simulate_vehicle=True)
         try:
             m = manifest()
             m["resources"]["memory_limit_mb"] = 512

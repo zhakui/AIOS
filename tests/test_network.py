@@ -13,7 +13,7 @@ from tests.test_core import ADMIN, manifest
 class NetworkTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         self.hits = []
         self.payload = b'{"stations":[]}'
         owner = self

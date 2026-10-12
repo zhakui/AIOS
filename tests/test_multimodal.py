@@ -52,7 +52,7 @@ class MultimodalCase(unittest.TestCase):
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         self.token = self.install("com.example.vision")
         # The default boot fixture is text-only; a vision backend is what makes media
         # resolvable at all. Tests that assert the text-only refusal swap it back.

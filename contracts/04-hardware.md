@@ -7,11 +7,18 @@
 
 - `aios.adapters.VehicleAdapter`：read(signal)、submit_climate(temperature)、command(id)。
 - `aios.models.ModelBackend`：name、generate(prompt, max_tokens, timeout)。
-- `SimulatedVehicle` 提供开发环境信号及人工命令确认。
+- `SimulatedVehicle` 提供开发环境信号及人工命令确认，**默认不启用**。
 - `OpenAICompatibleBackend` 调用 `/v1/chat/completions`，适合 llama.cpp、vLLM 或厂商兼容服务。
   URL、模型 ID、密钥由平台管理员配置，应用无法通过请求修改。
-- Core 当前固定使用模拟车辆。接入真实车辆时，应将模拟策略数据从适配器中分离并注入真实实现；
-  目前只实现了模型后端的运行时选择，不能声称已有车型插件热加载。
+- **无适配器即无车辆**：不注入适配器且未传 `simulate_vehicle=True` 时，Core 使用
+  `UnavailableVehicle`，`vehicle.read` / `vehicle.climate.submit` / `vehicle.command.get`
+  一律返回 `VEHICLE_UNAVAILABLE`，提示原因与开启方式。
+- **依赖车况的安全门不降级**：行车中禁用摄像头、低电量禁用后台任务等准入判定需要真实车速与电量
+  读数；无车况时该判定**失败**而非假定"已停驶"。
+- 信号词汇与每个信号所需的权限仍是平台契约（`SIGNAL_PERMISSIONS`），与是否有适配器无关，
+  因此管理员可以在接入适配器之前授予权限域。
+- CLI 启动时用 `aios --home .aios serve --simulate-vehicle` 显式开启模拟器；
+  接入真实车辆时注入自定义适配器。
 
 ## 待硬件供应商实现的描述与生命周期
 

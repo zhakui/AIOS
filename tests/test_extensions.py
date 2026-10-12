@@ -50,7 +50,7 @@ AIOS_TOOLS = [{
         "description": "Search knowledge through an external SDK tool",
         "input_schema": {"type": "object", "properties": {
             "query": {"type": "string"}}, "required": ["query"], "additionalProperties": False},
-        "binding": {"type": "rpc", "method": "knowledge.search"},
+        "binding": {"type": "rpc", "method": "object.search"},
     },
 }]
 '''
@@ -74,7 +74,7 @@ class ExtensionTests(unittest.TestCase):
         self.home = Path(self.temp.name)
         self.core = Core(self.home / "core.db", ADMIN,
                          extension_root=str(self.home / "extensions"),
-                         workflow_root=str(self.REPO_WORKFLOWS))
+                         workflow_root=str(self.REPO_WORKFLOWS), simulate_vehicle=True)
         self.token = self.install()
 
     def tearDown(self):
@@ -170,7 +170,7 @@ class ExtensionTests(unittest.TestCase):
     def test_extensions_load_automatically_at_startup(self):
         self.write_extension("acme_sdk", EXTENSION_MODULE)
         self.core.close()
-        self.core = Core(self.home / "core.db", ADMIN, extension_root=str(self.home / "extensions"))
+        self.core = Core(self.home / "core.db", ADMIN, extension_root=str(self.home / "extensions"), simulate_vehicle=True)
         self.token = self.install("com.example.restarted")
         status = self.admin("admin.extensions.status")
         self.assertIn("acme_sdk", [m["module"] for m in status["modules"]])
@@ -207,7 +207,7 @@ class ExtensionTests(unittest.TestCase):
         self.admin("admin.extensions.load", name="acme_sdk")
         narrow = self.install("com.example.toolnarrow", permissions=["tool.read", "tool.invoke"])
         listed = {tool["id"] for tool in self.core.dispatch(narrow, "tool.list", {})}
-        # knowledge.search requires knowledge.read + storage.private, so it stays hidden.
+        # object.search requires knowledge.read + storage.private, so it stays hidden.
         self.assertNotIn("sdk.acme.knowledge_probe", listed)
         self.assertIn("sdk.acme.battery_label", listed)
         with self.assertRaises(AiosError) as error:

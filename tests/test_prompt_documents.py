@@ -135,7 +135,7 @@ class RegistrationTests(unittest.TestCase):
         (self.home / "prompts" / "in-car" / "system.md").write_text(DOC, encoding="utf-8")
         (self.home / "prompts" / "in-car" / "trip.md").write_text(
             "## identity\n\nTrip node contract.\n", encoding="utf-8")
-        self.core = Core(self.home / "core.db", ADMIN, backend=FixtureBackend())
+        self.core = Core(self.home / "core.db", ADMIN, backend=FixtureBackend(), simulate_vehicle=True)
         self.m = manifest("com.example.prompts", ["agent.register", "agent.read", "agent.run",
                                                   "workflow.register", "workflow.read", "workflow.execute",
                                                   "ai.generate", "tool.read", "tool.invoke", "tool.register"])
@@ -231,7 +231,7 @@ class RuntimeTests(unittest.TestCase):
             "## safety\n\nCABIN_SAFETY_MARKER\n", encoding="utf-8")
         (self.home / "prompts" / "workflow.md").write_text(
             "## identity\n\nWORKFLOW_CONTRACT_MARKER\n", encoding="utf-8")
-        self.core = Core(self.home / "core.db", ADMIN, backend=RecordingBackend())
+        self.core = Core(self.home / "core.db", ADMIN, backend=RecordingBackend(), simulate_vehicle=True)
         m = manifest("com.example.run", ["agent.register", "agent.read", "agent.run",
                                          "workflow.register", "workflow.read", "workflow.execute",
                                          "ai.generate", "tool.read", "tool.invoke", "tool.register"])

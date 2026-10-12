@@ -77,7 +77,7 @@ side_effect, timeout_ms}，同 (name, version) 不可变。`implementation` 也�
 | kind | 含义 | 方法表 |
 | --- | --- | --- |
 | `platform_tool` | **平台工具**：平台自带的离散动作，无自有状态子系统 | `vehicle.read`、`network.status`、`network.request`、`audio.recognize`、`audio.speak`、`camera.analyze` |
-| `platform_service` | **平台服务**方法：有自有状态/生命周期/授权模型的子系统 | `storage.get/put/delete`、`knowledge.search`、`memory.get/query/remember/forget`、`team.send/messages` |
+| `platform_service` | **平台服务**方法：有自有状态/生命周期/授权模型的子系统 | `storage.get/put/delete`、`object.search`、`memory.get/query/remember/forget`、`team.send/messages` |
 | `mcp` | 外部工具，来自 MCP 服务器（stdio 本地 / http 远程） | `server_id` + `tool_name` + 可选 `server_revision` |
 | `note` | 内建推理便笺 | **仅内建保留**，注册时拒绝 |
 

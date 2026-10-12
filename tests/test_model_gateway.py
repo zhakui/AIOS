@@ -20,7 +20,7 @@ from tests.test_core import ADMIN, manifest
 class GatewayTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, backend=FixtureBackend())
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, backend=FixtureBackend(), simulate_vehicle=True)
         self.token, self.app = self._install(self.core)
         self.gateway = self.core.platform.model_gateway
 

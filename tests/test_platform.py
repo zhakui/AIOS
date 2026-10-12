@@ -14,7 +14,7 @@ class PlatformCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / "core.db"
-        self.core = Core(self.path, ADMIN)
+        self.core = Core(self.path, ADMIN, simulate_vehicle=True)
         self.sequence = 0
         self.token, self.installation = self.install("com.example.platform")
 
@@ -102,7 +102,7 @@ class SessionAndRunTests(PlatformCase):
         run = self.call("run.submit", kind="model", request={"prompt": "resume", "idempotency_key": "resume"})
         self.call("run.pause", run_id=run["id"])
         self.core.close()
-        self.core = Core(self.path, ADMIN)
+        self.core = Core(self.path, ADMIN, simulate_vehicle=True)
         self.call("app.transition", state="foreground")
         self.call("run.resume", run_id=run["id"])
         self.success(run)

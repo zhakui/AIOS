@@ -49,7 +49,7 @@ NOT_METHODS = {
     "network.finished", "network.services", "app.self", "app.state",
     # neighbouring domains, file shapes and manifest fields
     "app.id", "app.version", "user.id", "database.engine", "state.restricted",
-    "vehicle.signal", "knowledge.index", "knowledge.vector_search", "schema.json",
+    "vehicle.signal", "object.index", "object.vector_search", "schema.json",
     "workflow.json", "export.schema", "export.workflow", "export.name", "runtime.android",
 }
 
@@ -102,7 +102,7 @@ class CatalogCoverageTests(unittest.TestCase):
         """
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        core = Core(Path(temp.name) / "core.db", ADMIN)
+        core = Core(Path(temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         try:
             with self.assertRaises(AiosError) as caught:
                 core.dispatch(ADMIN, "agent.regsiter", {})  # a typo, not a method
@@ -119,7 +119,7 @@ class CatalogCoverageTests(unittest.TestCase):
         """
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        core = Core(Path(temp.name) / "core.db", ADMIN)
+        core = Core(Path(temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         try:
             m = manifest()
             token = core.dispatch(ADMIN, "admin.apps.install",

@@ -68,7 +68,7 @@ def tool_call(name="tool_0", arguments=None):
 class DegradationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN)
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
         m = manifest(permissions=["ai.generate", "agent.run", "agent.register",
                                   "agent.read", "ai.session", "vehicle.state.read",
                                   "tool.invoke", "tool.read"])
