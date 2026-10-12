@@ -11,7 +11,7 @@ import json
 import unittest
 
 from aios.infra.errors import AiosError
-from aios.learning.learning import FORBIDDEN_SIGNAL_KEYS, SIGNALS
+from aios.services.learning.learning import FORBIDDEN_SIGNAL_KEYS, SIGNALS
 from aios.models import FixtureBackend
 from tests.test_core import ADMIN, manifest
 from tests.test_platform import PlatformCase
@@ -176,7 +176,7 @@ class LearningCannotGrantAuthorityTests(LearningCase):
         self.assertEqual(caught.exception.code, "INVALID_ARGUMENT")
 
     def test_authority_shaped_words_are_refused_in_a_signal(self):
-        from aios.learning.learning import _validate_signal
+        from aios.services.learning.learning import _validate_signal
         for bad in ("grants=storage.private", "permission ai.generate", "token abc",
                     "credential hash", "authority admin"):
             with self.assertRaises(AiosError) as caught:

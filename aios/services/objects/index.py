@@ -2,9 +2,9 @@ import hashlib
 import json
 import math
 
-from ..infra.errors import require, text, integer
-from ..infra.schema import finite_number
-from ..infra.database.store import encode
+from ...infra.errors import require, text, integer
+from ...infra.schema import finite_number
+from ...infra.database.store import encode
 
 
 class VectorIndex:

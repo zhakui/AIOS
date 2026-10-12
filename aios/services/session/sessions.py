@@ -2,9 +2,9 @@ import json
 import time
 import uuid
 
-from ..infra.errors import integer, require, text
-from ..policy import digest
-from ..infra.database.store import encode
+from ...infra.errors import integer, require, text
+from ...policy import digest
+from ...infra.database.store import encode
 
 # The per-turn session context a model is handed. It matches the agent context ceiling in
 # services/steps/agent.py: both bound the same message list, so they must not disagree -

@@ -1,4 +1,4 @@
-﻿"""Multimodal generation: media blob references become model content parts.
+"""Multimodal generation: media blob references become model content parts.
 
 Contracts: 12 (media), 04-hardware.md (no raw frame stream over JSON RPC).
 """

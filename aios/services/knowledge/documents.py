@@ -10,9 +10,9 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from html.parser import HTMLParser
 
-from ..infra.errors import AiosError, require, text, integer
-from ..policy import digest, permit, readable, sharing, uid
-from ..infra.database.store import encode
+from ...infra.errors import AiosError, require, text, integer
+from ...policy import digest, permit, readable, sharing, uid
+from ...infra.database.store import encode
 
 
 def terms(value):
@@ -62,7 +62,7 @@ def parse_document(params):
             except (zipfile.BadZipFile, KeyError, ET.ParseError) as error:
                 raise AiosError("INVALID_DOCUMENT", "invalid DOCX") from error
         else:
-            from ..harness.parser_worker import parse_pdf_isolated
+            from ..isolate.parser_worker import parse_pdf_isolated
             pages = parse_pdf_isolated(raw)
     total = sum(len(p["text"]) for p in pages)
     require(0 < total <= 262144, "INVALID_DOCUMENT", "document has no text or exceeds extraction budget; scanned pages require an OCR adapter")

@@ -19,8 +19,8 @@ import base64
 import hashlib
 import time
 
-from ..infra.errors import AiosError, integer, require, text
-from ..policy import permit, state_budget
+from ...infra.errors import AiosError, integer, require, text
+from ...policy import permit, state_budget
 
 # Content types a still-image capture path plausibly produces. An allowlist rather than a
 # free string: `mime` is what tells a model endpoint how to interpret the bytes, so an

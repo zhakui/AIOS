@@ -16,7 +16,7 @@ def _process_host():
     failure is invisible because the child's stderr is discarded.
     """
     import importlib.util
-    spec = importlib.util.find_spec("aios.harness.process_host")
+    spec = importlib.util.find_spec("aios.services.isolate.process_host")
     if spec is None or not spec.origin:
         raise AiosError("NOT_SUPPORTED", "managed process host is not installed")
     return Path(spec.origin)

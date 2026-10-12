@@ -1,0 +1,111 @@
+"""A service's exposure (`internal` / `api` / `external`) must be true.
+
+The three buckets used to be directory names - `services/api/`, `services/internal/`,
+`services/external/`. That called an implementation layer an interface layer, and it put a
+mutable property into the filesystem: reclassifying a service meant moving it and
+invalidating its git history. Now the directory is the service name (stable), and the
+classification is a constant in `services/<name>/__init__.py` that this file audits:
+
+  internal - the platform reaches it, and no application does. If it has an RPC namespace
+             in the catalog, that namespace is a second door into the service and the
+             declaration is a lie.
+  api       - an application may call it directly, so its namespace must be catalogued
+             (otherwise it is unreachable no matter what the declaration says).
+  external  - it reaches outside the process, or something outside reaches in. It must not
+             import a domain package it is not already allowed to depend on, because a
+             boundary that depends on its neighbourhood is not a boundary.
+"""
+import ast
+import unittest
+from pathlib import Path
+
+from aios.infra.catalog import METHOD_INDEX
+
+ROOT = Path(__file__).resolve().parents[1] / "aios"
+
+# Which namespace belongs to which service directory. A directory may own more than one
+# prefix (knowledge owns knowledge.* and rag.*); a namespace may not be owned twice.
+NAMESPACES = {
+    "memory": ("memory",),
+    "session": ("session",),
+    "knowledge": ("knowledge.collection", "knowledge.document", "knowledge.ingest",
+                  "knowledge.index_document", "knowledge.retrieve", "rag"),
+    "objects": ("object",),
+    "media": ("media",),
+    "network": ("network",),
+    "mcp": ("mcp",),
+    "schedule": ("schedule",),
+    "evaluation": ("evaluation",),
+}
+
+
+def exposed(path):
+    """Read the EXPOSURE constant without importing the service.
+
+    Parsing the assignment keeps this test cheap: importing a service would drag in the
+    whole platform, and this constant only ever needs to be compared against a catalogue.
+    """
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "EXPOSURE" for t in node.targets):
+            return node.value.value
+    raise AssertionError("no EXPOSURE in " + str(path))
+
+
+class ServiceExposureTests(unittest.TestCase):
+    def test_every_service_directory_declares_its_exposure(self):
+        missing = []
+        for path in sorted((ROOT / "services").glob("*/__init__.py")):
+            if path.parent.name == "steps":
+                continue
+            if "EXPOSURE" not in path.read_text(encoding="utf-8"):
+                missing.append(path.parent.name)
+        self.assertEqual(missing, [], "a service directory has no EXPOSURE declaration")
+
+    def test_internal_services_have_no_namespace_of_their_own(self):
+        """An `internal` service with an RPC namespace has a way in it was never given."""
+        catalogued = {name for name in METHOD_INDEX}
+        for directory, prefixes in sorted(NAMESPACES.items()):
+            if exposed(ROOT / "services" / directory / "__init__.py") != "internal":
+                continue
+            surfaced = {name for name in catalogued
+                        if name.startswith(prefixes)}
+            self.assertEqual(surfaced, set(),
+                             f"services/{directory} declares internal but owns {sorted(surfaced)}")
+
+    def test_api_services_are_reachable(self):
+        """Declaring `api` and owning nothing is the other kind of lie: an application
+        would have no way to call it, so the declaration promises a door with no key."""
+        for directory, prefixes in sorted(NAMESPACES.items()):
+            if exposed(ROOT / "services" / directory / "__init__.py") != "api":
+                continue
+            owned = {name for name in METHOD_INDEX if name.startswith(prefixes)}
+            self.assertTrue(owned, f"services/{directory} declares api but owns no method")
+
+    def test_external_services_do_not_reach_into_a_domain_package(self):
+        """`external` is a boundary. One that imports the domain it guards is not.
+
+        `infra` and `policy` are the two layers everything may use and are not domains;
+        what matters is that a boundary does not reach into `agent`/`runs`/`models`, which
+        would let an adapter's dependency path grow into the things it is meant to keep out.
+        """
+        forbidden = ("..agent", "..runs", "..models")
+        for directory in sorted(NAMESPACES):
+            path = ROOT / "services" / directory / "__init__.py"
+            if exposed(path) != "external":
+                continue
+            for module in sorted((ROOT / "services" / directory).glob("*.py")):
+                for index, line in enumerate(module.read_text(encoding="utf-8").splitlines(), 1):
+                    if line.strip().startswith("from ") and any(bind in line for bind in forbidden):
+                        self.fail(f"{module.relative_to(ROOT).as_posix()}:{index}: {line.strip()}")
+
+    def test_the_run_executor_declares_nothing(self):
+        """`steps/` is not a service and must not be classified as one - it is the run
+        harness's executor table, and giving it an exposure would suggest applications
+        can reach it."""
+        text = (ROOT / "services" / "steps" / "__init__.py").read_text(encoding="utf-8")
+        self.assertNotIn("EXPOSURE", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

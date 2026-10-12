@@ -6,12 +6,12 @@ import os
 import subprocess
 import sys
 
-from ..infra.errors import AiosError, require
+from ...infra.errors import AiosError, require
 
 
 def parse_pdf_isolated(raw):
     try:
-        result = subprocess.run([sys.executable, "-m", "aios.harness.parser_worker"], input=base64.b64encode(raw),
+        result = subprocess.run([sys.executable, "-m", "aios.services.isolate.parser_worker"], input=base64.b64encode(raw),
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
         require(result.returncode == 0 and len(result.stdout) <= 2097152, "INVALID_DOCUMENT", "PDF extraction failed or exceeded budget")
         return json.loads(result.stdout)

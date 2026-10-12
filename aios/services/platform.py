@@ -6,19 +6,19 @@ from ..assets import definitions
 from ..models.gateway import InProcessModelGateway
 from ..runs.runs import Runs, WAIT, TERMINAL
 from ..infra.errors import AiosError, integer, require, text
-from ..memory import Memory
-from ..mcp import MCP
+from .memory import Memory
+from .mcp import MCP
 from ..policy import Assets, digest, permit, schema_check, schema_validate
-from ..learning import Learning
+from .learning import Learning
 from ..prompt.context import build_context
-from ..rag.documents import Documents, parse_document
+from .knowledge.documents import Documents, parse_document
 from ..skills import Skills
 from ..infra.database.store import encode
 from ..tools.registry import Tools
 from . import steps
-from .extensions import Extensions
-from .evaluations import Evaluations
-from .scheduler import Scheduler
+from .extensions.extensions import Extensions
+from .evaluation.evaluation import Evaluations
+from .schedule.scheduler import Scheduler
 
 
 class Platform:

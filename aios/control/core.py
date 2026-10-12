@@ -14,14 +14,14 @@ from ..models import AIRuntime
 from ..infra.database.store import Store, encode, token_hash
 from .supervisor import Supervisor
 from .releases import Releases
-from ..session.sessions import Sessions
-from ..services.network import Network
+from ..services.session.sessions import Sessions
+from ..services.network.network import Network
 from ..policy import Approvals, Hooks, schema_validate
 from ..prompt.documents import PromptDocuments
-from ..rag.index import VectorIndex
+from ..services.objects.index import VectorIndex
 from ..infra.catalog import METHOD_INDEX, OPERATOR_PREFIXES, contract_info, describe
 from ..services.platform import Platform
-from .media import Media
+from ..services.media.media import Media
 from ..workflows.root import WorkflowRoot
 
 

@@ -30,9 +30,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1] / "aios"
 LAYERS = {
     "infra": 0,
     "policy": 1,
-    "models": 2, "assets": 2, "runs": 2, "services": 2, "skills": 2, "tools": 2, "rag": 2,
-    "memory": 2, "session": 2, "mcp": 2, "models": 2, "workflows": 2, "learning": 2,
-    "prompt": 2, "harness": 2,
+    "models": 2, "assets": 2, "runs": 2, "services": 2, "skills": 2, "tools": 2,
+    "workflows": 2, "prompt": 2,
     "control": 3,
     "interface": 4, "sdk": 4,
 }
@@ -135,19 +134,18 @@ class LayeringTests(unittest.TestCase):
         means the two verticals are no longer separable. Each package's full reach across
         the whole layer is asserted, not just what one file happens to import.
         """
+        # The reachable *packages*, not the reachable services: `memory`, `session`,
+        # `knowledge`, `objects`, `media`, `network`, `mcp`, `schedule`, `extensions`,
+        # `evaluation` and `learning` are now directories under `services/`, and what
+        # matters is which package they import, not what they are called.
         allowed = {
             "runs": {"infra", "policy"},
             "assets": {"infra", "policy"},
-            "session": {"infra", "policy"},
-            "memory": {"infra", "policy"},
             "prompt": {"infra", "policy"},
             "workflows": {"infra", "policy"},
-            "mcp": {"infra", "policy"},
             "models": {"infra", "policy"},
             "tools": {"infra", "policy"},
-            "rag": {"infra", "policy", "harness"},
             "skills": {"infra", "policy", "assets", "prompt", "tools"},
-            "learning": {"infra", "policy", "runs"},
         }
         actual = {package: sorted(packages) for package, packages
                   in sorted(self._package_reach(LAYERS).items())

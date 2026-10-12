@@ -9,10 +9,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from ..infra.errors import AiosError, require, text
-from ..policy import permit
-from ..infra.database.store import encode
-from ..infra.egress import open_request
+from ...infra.errors import AiosError, require, text
+from ...policy import permit
+from ...infra.database.store import encode
+from ...infra.egress import open_request
 
 VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 
