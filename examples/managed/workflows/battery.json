@@ -1,0 +1,24 @@
+{
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "signal": {
+        "type": "string",
+        "description": "vehicle signal to read",
+        "default": "vehicle.energy.battery_percent"
+      }
+    },
+    "additionalProperties": false
+  },
+  "nodes": [
+    {
+      "id": "battery",
+      "kind": "tool",
+      "params": {
+        "tool_id": "builtin.vehicle.read",
+        "arguments": {"signal": {"$concat": ["vehicle.energy.battery_percent"]}}
+      }
+    }
+  ],
+  "output": {"battery_percent": {"$ref": "steps.battery.value"}}
+}

@@ -1,0 +1,48 @@
+{
+  "_comment": "按模型分类配置云端/端侧模型。categories 下每个分类包含 profiles 与可选 default；default 为该分类首选模型，其余按顺序作为回退。API key 写入同目录 key 文件并用 api_key_file 引用，不要内联密钥。capabilities 可显式声明该端点支持的能力（如 embedding），未声明时 openai 兼容端点只视为 generation。",
+  "categories": {
+    "generation": {
+      "default": "glm-5.3",
+      "profiles": {
+        "glm-5.3": {
+          "kind": "cloud",
+          "base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+          "model": "glm-5.3",
+          "credential_env": "AIOS_MODEL_API_KEY",
+          "_comment": "也可改用 api_key_file: cloud.key 从文件读取密钥（文件必须存在，否则启动即报错）",
+          "revision": "2026-09"
+        },
+        "edge-local": {
+          "_comment": "端侧模型：车机/盒子本地 OpenAI 兼容服务（vLLM / Ollama / LM Studio）",
+          "kind": "openai",
+          "base_url": "http://127.0.0.1:8000/v1",
+          "model": "qwen2.5-7b-instruct",
+          "credential_env": "AIOS_EDGE_MODEL_API_KEY",
+          "capabilities": ["generation"]
+        }
+      }
+    },
+    "embedding": {
+      "default": "bge-m3",
+      "profiles": {
+        "bge-m3": {
+          "_comment": "向量模型必须显式声明 capabilities，coding 类端点通常不提供 /embeddings",
+          "kind": "openai",
+          "base_url": "http://127.0.0.1:8001/v1",
+          "model": "bge-m3",
+          "capabilities": ["embedding"]
+        }
+      }
+    },
+    "rerank": {
+      "profiles": {
+        "bge-reranker": {
+          "kind": "openai",
+          "base_url": "http://127.0.0.1:8002/v1",
+          "model": "bge-reranker-v2-m3",
+          "capabilities": ["generation"]
+        }
+      }
+    }
+  }
+}

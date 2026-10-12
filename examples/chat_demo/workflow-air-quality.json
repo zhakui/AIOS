@@ -1,0 +1,102 @@
+{
+  "name": "air.quality",
+  "version": "1.0.0",
+  "description": "Look up current air quality for a city. Returns PM2.5 and the air quality indexes measured at the nearest station for that place. Use this instead of building a query string yourself. Read-only.",
+  "definition": {
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "place name, e.g. Chengdu"
+        }
+      },
+      "required": [
+        "city"
+      ],
+      "additionalProperties": false
+    },
+    "nodes": [
+      {
+        "id": "locate",
+        "kind": "tool",
+        "params": {
+          "tool_id": "builtin.network.request",
+          "arguments": {
+            "service": "geocode",
+            "path": {
+              "$concat": [
+                "?name=",
+                {
+                  "$ref": "input.city"
+                },
+                "&count=1&language=zh&format=json"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "measure",
+        "kind": "tool",
+        "depends_on": [
+          "locate"
+        ],
+        "params": {
+          "tool_id": "builtin.network.request",
+          "arguments": {
+            "service": "air-quality",
+            "path": {
+              "$concat": [
+                "?latitude=",
+                {
+                  "$json": {
+                    "$ref": "steps.locate.json.results.0.latitude"
+                  }
+                },
+                "&longitude=",
+                {
+                  "$json": {
+                    "$ref": "steps.locate.json.results.0.longitude"
+                  }
+                },
+                "&current=pm2_5,european_aqi,us_aqi"
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "output": {
+      "city": {
+        "$ref": "steps.locate.json.results.0.name"
+      },
+      "admin1": {
+        "$ref": "steps.locate.json.results.0.admin1"
+      },
+      "country": {
+        "$ref": "steps.locate.json.results.0.country"
+      },
+      "latitude": {
+        "$ref": "steps.locate.json.results.0.latitude"
+      },
+      "longitude": {
+        "$ref": "steps.locate.json.results.0.longitude"
+      },
+      "pm2_5": {
+        "$ref": "steps.measure.json.current.pm2_5"
+      },
+      "european_aqi": {
+        "$ref": "steps.measure.json.current.european_aqi"
+      },
+      "us_aqi": {
+        "$ref": "steps.measure.json.current.us_aqi"
+      },
+      "units": {
+        "$ref": "steps.measure.json.current_units"
+      }
+    }
+  }
+}

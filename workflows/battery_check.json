@@ -1,0 +1,19 @@
+{
+  "name": "battery_check",
+  "version": "1.0.0",
+  "description": "Read battery and remaining range, then report a charging recommendation",
+  "definition": {
+    "input_schema": {"type": "object", "additionalProperties": true},
+    "output_schema": {"type": "object", "required": ["battery_percent", "range_km"]},
+    "nodes": [
+      {"id": "battery", "kind": "tool",
+       "params": {"tool_id": "builtin.vehicle.read",
+                  "arguments": {"signal": "vehicle.energy.battery_percent"}}},
+      {"id": "range", "kind": "tool", "depends_on": ["battery"],
+       "params": {"tool_id": "builtin.vehicle.read",
+                  "arguments": {"signal": "vehicle.energy.range_km"}}}
+    ],
+    "output": {"battery_percent": {"$ref": "steps.battery.value"},
+               "range_km": {"$ref": "steps.range.value"}}
+  }
+}

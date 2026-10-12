@@ -1,0 +1,20 @@
+{
+  "name": "weather_report",
+  "version": "1.0.0",
+  "description": "Fetch live weather for a city through an allowed 'weather' network service. Requires the network.request grant and a configured weather service.",
+  "definition": {
+    "input_schema": {"type": "object", "required": ["city"],
+                     "properties": {"city": {"type": "string", "minLength": 1, "maxLength": 64}}},
+    "nodes": [
+      {"id": "status", "kind": "tool",
+       "params": {"tool_id": "builtin.network.status", "arguments": {}}},
+      {"id": "weather", "kind": "tool", "depends_on": ["status"],
+       "params": {"tool_id": "builtin.network.request",
+                  "arguments": {"service": "weather",
+                                "path": {"$concat": [{"$ref": "input.city"}, "?format=j1"]}}}}
+    ],
+    "output": {"online": {"$ref": "steps.status.online"},
+               "services": {"$ref": "steps.status.services"},
+               "body": {"$ref": "steps.weather.body"}}
+  }
+}

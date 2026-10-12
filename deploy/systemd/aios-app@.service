@@ -1,0 +1,34 @@
+# Manual native/Python app hosting template; not yet driven by manifest installation.
+[Unit]
+Description=AIOS reference application %i
+After=aios-core.service
+Requires=aios-core.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/aios/apps/%i
+LoadCredential=app.token:/etc/aios/apps/%i.token
+ExecStart=/opt/aios/.venv/bin/python /opt/aios/apps/%i/main.py --token-file %d/app.token
+StateDirectory=aios-app-%i
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+DevicePolicy=closed
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=32
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

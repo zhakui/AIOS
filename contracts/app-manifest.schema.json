@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:aios:app-manifest:1:revision:2",
+  "title": "AIOS API v1 application manifest, revision 2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["app", "runtime", "permissions", "resources", "lifecycle"],
+  "properties": {
+    "app": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "version", "api_version"],
+      "properties": {
+        "id": {"type": "string", "maxLength": 128, "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$"},
+        "version": {"type": "string", "maxLength": 32, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "api_version": {"const": "1"},
+        "data_version": {"type": "integer", "minimum": 1, "maximum": 1000000, "default": 1}
+      }
+    },
+    "runtime": {
+      "type": "object", "additionalProperties": false, "required": ["type"],
+      "properties": {
+        "type": {"enum": ["agent", "native", "android", "web"]},
+        "entrypoint": {"type": "string", "minLength": 1, "maxLength": 256},
+        "args": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 1024}},
+        "android": {
+          "type": "object", "additionalProperties": false, "required": ["version_code"],
+          "properties": {
+            "version_code": {"type": "integer", "minimum": 1, "maximum": 2100000000},
+            "activity": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9_.$]+$"}
+          }
+        }
+      }
+    },
+    "permissions": {
+      "type": "array", "items": {"anyOf": [
+        {"enum": ["ai.generate", "ai.embed", "ai.session", "workflow.execute", "network.request", "vehicle.state.read", "vehicle.energy.read", "vehicle.location.read", "vehicle.climate.read", "vehicle.climate.write", "navigation.route.request", "audio.speech.input", "audio.speech.output", "camera.semantic.read", "storage.private", "knowledge.read", "knowledge.write", "media.read", "media.write", "memory.read", "memory.write", "memory.share", "knowledge.share", "rag.read", "tool.read", "tool.register", "tool.invoke", "tool.share", "skill.read", "skill.register", "skill.run", "skill.share", "agent.read", "agent.register", "agent.run", "agent.share", "team.run", "team.read", "team.register", "team.share", "mcp.call", "evaluation.run", "dataset.read", "dataset.register", "dataset.share", "workflow.read", "workflow.register", "workflow.share"]},
+        {"type": "string", "pattern": "^capability\\.[a-z][a-z0-9_.-]{1,100}\\.invoke$"}
+      ]}
+    },
+    "resources": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "max_leases": {"type": "integer", "minimum": 1, "maximum": 8, "default": 2},
+        "max_concurrent_tasks": {"type": "integer", "minimum": 1, "maximum": 2, "default": 1},
+        "storage_quota_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824, "default": 1048576},
+        "memory_limit_mb": {"type": "integer", "minimum": 32, "maximum": 32768},
+        "cpu_quota_percent": {"type": "integer", "minimum": 1, "maximum": 800},
+        "tasks_limit": {"type": "integer", "minimum": 1, "maximum": 256},
+        "inference": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "profile": {"enum": ["interactive", "foreground", "background", "idle"]},
+            "max_concurrent_requests": {"type": "integer", "minimum": 1, "maximum": 2}
+          }
+        },
+        "storage": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"quota_mb": {"type": "integer", "minimum": 1, "maximum": 1024}}
+        },
+        "network": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "services": {"type": "array", "maxItems": 32, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"}},
+            "budget_bytes": {"type": "integer", "minimum": 0, "maximum": 1073741824, "default": 1048576},
+            "max_response_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576, "default": 262144},
+            "max_requests": {"type": "integer", "minimum": 0, "maximum": 1000000, "default": 1000, "description": "Daily request dispatch ceiling; 0 means unbounded by request count."}
+          }
+        },
+        "media": {
+          "type": "object", "additionalProperties": false,
+          "description": "Bounded still-image blobs referenced by id. Not a frame data plane.",
+          "properties": {
+            "max_blob_bytes": {"type": "integer", "minimum": 1, "maximum": 4194304, "default": 262144},
+            "quota_bytes": {"type": "integer", "minimum": 1, "maximum": 67108864, "default": 2097152}
+          }
+        }
+      }
+    },
+    "lifecycle": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "background_allowed": {"type": "boolean", "default": false},
+        "suspend_policy": {"enum": ["cancel", "checkpoint"], "default": "cancel"}
+      }
+    },
+    "exports": {
+      "type": "array", "maxItems": 32,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "schema"],
+        "properties": {
+          "name": {"type": "string", "maxLength": 100, "pattern": "^[a-z][a-z0-9_.-]+$"},
+          "schema": {"type": "string", "minLength": 1, "maxLength": 256},
+          "workflow": {"type": "string", "minLength": 1, "maxLength": 256},
+          "permission": {"type": "string"}
+        }
+      }
+    },
+    "extensions": {"type": "object"}
+  },
+  "$comment": "Server additionally enforces safe relative paths, matching legacy/nested aliases, valid export permissions and unique names. Process budgets and exports require a signed deployment; the host must support the requested budgets."
+}

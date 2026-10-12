@@ -1,0 +1,7 @@
+{
+  "app": {"id": "com.example.manual", "version": "1.0.0", "api_version": "1"},
+  "runtime": {"type": "agent", "entrypoint": "main.py"},
+  "permissions": ["ai.generate", "storage.private", "knowledge.read", "knowledge.write"],
+  "resources": {"max_leases": 2, "max_concurrent_tasks": 1, "storage_quota_bytes": 1048576},
+  "lifecycle": {"background_allowed": false}
+}

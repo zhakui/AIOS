@@ -1,0 +1,9 @@
+{
+  "profile": "sa8255-qnx-android14",
+  "hardware": {"soc": "Qualcomm SA8255", "architecture": "arm64", "source": "operator-supplied"},
+  "hypervisor": {"type": "QNX Hypervisor", "management": "OEM", "source": "operator-supplied"},
+  "application_guest": {"type": "Android", "version": "14", "api_level": 34, "abi": "arm64-v8a", "automotive": true},
+  "integration": {"transport": "adb", "android_user": 0, "host_mode": "existing-guest", "apk_runtime": "ART/PackageManager"},
+  "device_ownership": {"audio": "Android HAL", "display": "Android compositor", "camera": "Android/OEM protected service", "vehicle": "OEM Vehicle HAL / QNX gateway"},
+  "availability": {"adb_probe": "verified", "root": false, "car_shell_commands": "denied on user build", "apk_lifecycle": "demo-install-start-sdk-roundtrip-stop-verified", "privileged_vehicle_bridge": "requires OEM integration", "qnx_ota": "requires OEM integration"}
+}

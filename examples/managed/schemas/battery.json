@@ -1,0 +1,4 @@
+{
+  "input": {"type": "object", "properties": {}, "additionalProperties": false},
+  "output": {"type": "number", "minimum": 0, "maximum": 100}
+}

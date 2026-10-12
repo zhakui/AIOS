@@ -1,0 +1,1 @@
+{"service": "weather", "config": {"base_url": "https://api.open-meteo.com/v1/forecast", "path_hint": "Query string only, coordinates required: '?latitude=30.66&longitude=104.06&current=temperature_2m,relative_humidity_2m,precipitation,weather_code&timezone=auto'. This service does NOT accept city names - resolve a place with the 'geocode' service first."}}

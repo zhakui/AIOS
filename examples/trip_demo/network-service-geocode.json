@@ -1,0 +1,1 @@
+{"service": "geocode", "config": {"base_url": "https://geocoding-api.open-meteo.com/v1/search", "path_hint": "Query string only, place name required: '?name=Chengdu&count=1&language=zh&format=json'. Returns results[].latitude / results[].longitude, which are what the 'weather' service needs."}}

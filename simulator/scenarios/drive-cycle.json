@@ -1,0 +1,8 @@
+[
+  {"method": "simulator.vehicle.set", "params": {"signal": "vehicle.state.ignition", "value": true}},
+  {"method": "simulator.vehicle.set", "params": {"signal": "vehicle.state.speed_kph", "value": 50}},
+  {"method": "simulator.vehicle.set", "params": {"signal": "vehicle.energy.battery_percent", "value": 15}},
+  {"method": "simulator.vehicle.set", "params": {"signal": "vehicle.state.speed_kph", "value": 0}},
+  {"method": "simulator.vehicle.set", "params": {"signal": "vehicle.state.ignition", "value": false}},
+  {"method": "simulator.vehicle.set", "params": {"signal": "vehicle.state.ignition", "value": true}}
+]

@@ -1,0 +1,7 @@
+{
+  "service": "wttr",
+  "config": {
+    "base_url": "https://wttr.in",
+    "path_hint": "City name then query, e.g. 'Chengdu?format=3' for a one-line answer, or 'Chengdu?format=j1' for full JSON. Use 'Chengdu?format=3' when you only need current conditions."
+  }
+}

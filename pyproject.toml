@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vehicle-aios"
+version = "0.3.0"
+description = "Vehicle AIOS reference core, AI runtime and simulator"
+requires-python = ">=3.11"
+dependencies = ["jsonschema>=4.18", "pypdf>=5"]
+
+[project.optional-dependencies]
+release = ["cryptography>=41"]
+
+[project.scripts]
+aios = "aios.interface.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["aios*"]

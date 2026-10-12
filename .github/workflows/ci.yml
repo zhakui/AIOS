@@ -1,0 +1,56 @@
+name: AIOS verification
+on:
+  push:
+  pull_request:
+
+jobs:
+  core-and-java:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: python -m pip install ".[release]"
+      - run: python -m unittest discover -v
+      - run: python -m tools.smoke --java
+      - run: python -m tools.managed_smoke
+
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo check --workspace
+      - run: cargo build --release -p aios-sdk
+      - run: cmake -S sdk/c -B build/native
+      - run: cmake --build build/native
+      - run: python -m tools.smoke --native
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: gradle -p sdk/android :library:assembleDebug :sample:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aios-android-sdk-and-sample
+          path: |
+            sdk/android/library/build/outputs/aar/*.aar
+            sdk/android/sample/build/outputs/apk/debug/*.apk

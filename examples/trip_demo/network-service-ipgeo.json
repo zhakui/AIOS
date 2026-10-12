@@ -1,0 +1,1 @@
+{"service": "ipgeo", "config": {"base_url": "https://ipwho.is", "path_hint": "No path needed: use path='/'. The caller's approximate location is returned in latitude/longitude, which is what the 'weather' service needs."}}

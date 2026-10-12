@@ -1,0 +1,8 @@
+{
+  "app": {"id": "com.example.extensionsdemo", "version": "1.0.0", "api_version": "1"},
+  "runtime": {"type": "agent", "entrypoint": "main.py"},
+  "permissions": ["ai.generate", "workflow.execute", "skill.read", "skill.register", "skill.run", "skill.share", "tool.read", "tool.register", "tool.invoke", "vehicle.energy.read", "vehicle.location.read"],
+  "resources": {"max_leases": 2, "max_concurrent_tasks": 1, "storage_quota_bytes": 1048576,
+    "ai": {"model_calls": 16, "tool_calls": 32, "child_runs": 32, "max_tokens": 8192}},
+  "lifecycle": {"background_allowed": false}
+}

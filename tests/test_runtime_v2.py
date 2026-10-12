@@ -1,0 +1,187 @@
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from aios.control.core import Core
+from aios.infra.errors import AiosError
+from tests.test_core import ADMIN, manifest, BlockingBackend
+
+
+class RuntimeV2Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "core.db"
+        self.core = Core(self.path, ADMIN)
+        m = manifest()
+        m["lifecycle"]["suspend_policy"] = "checkpoint"
+        self.token = self.core.dispatch(ADMIN, "admin.apps.install", {"manifest": m, "grants": m["permissions"]})["token"]
+        self.call("app.transition", state="foreground")
+
+    def tearDown(self):
+        if isinstance(self.core.runtime.backend, BlockingBackend):
+            self.core.runtime.backend.release.set()
+        self.core.close()
+        self.temp.cleanup()
+
+    def call(self, method, **params):
+        return self.core.dispatch(self.token, method, params)
+
+    def wait(self, task_id, run=False):
+        """Poll a model task, or a run when `run=True`."""
+        method, field = ("run.get", "run_id") if run else ("task.get", "task_id")
+        for _ in range(300):
+            result = self.call(method, **{field: task_id})
+            if result["state"] not in ("queued", "running", "waiting", "waiting_approval"):
+                return result
+            time.sleep(0.01)
+        self.fail("task did not finish")
+
+    def test_multi_turn_session_history_survives_restart(self):
+        session = self.call("session.create", seat="front_passenger", device="rear-screen")
+        for i in range(2):
+            task = self.call("ai.generate", prompt="turn " + str(i), session_id=session["id"], idempotency_key="turn-" + str(i))
+            result = self.wait(task["id"])
+            self.assertEqual(result["state"], "succeeded")
+            self.assertEqual(result["result"]["usage"]["conversation_messages"], 1 + i * 2)
+        self.core.close()
+        self.core = Core(self.path, ADMIN)
+        self.call("app.transition", state="foreground")
+        history = self.call("session.get", session_id=session["id"])
+        self.assertEqual(len(history["messages"]), 4)
+        self.assertEqual(history["binding"]["seat"], "front_passenger")
+
+    def test_cancelled_session_turn_is_not_committed(self):
+        backend = BlockingBackend()
+        backend.generate_messages = lambda messages, max_tokens, timeout: backend.generate(messages[-1]["content"], max_tokens, timeout)
+        self.core.runtime.backend = backend
+        session = self.call("session.create")
+        task = self.call("ai.generate", prompt="cancel me", session_id=session["id"], idempotency_key="cancel-session")
+        self.assertTrue(backend.entered.wait(1))
+        self.call("task.cancel", task_id=task["id"])
+        backend.release.set()
+        self.core.runtime.pool.shutdown(wait=True)
+        history = self.call("session.get", session_id=session["id"])
+        self.assertEqual(history["messages"], [])
+        self.assertIsNone(history["pending_task"])
+
+    def test_output_schema_rejects_invalid_model_output(self):
+        class Backend:
+            name = "schema-test"
+            def generate(self, prompt, max_tokens, timeout):
+                return {"text": '{"temperature": 99}'}
+        self.core.runtime.backend = Backend()
+        schema = {"type": "object", "properties": {"temperature": {"type": "number", "minimum": 16, "maximum": 30}}, "required": ["temperature"]}
+        task = self.call("ai.generate", prompt="set temperature", output_schema=schema, idempotency_key="schema")
+        result = self.wait(task["id"])
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["error"]["code"], "SCHEMA_MISMATCH")
+
+    def test_workflow_checkpoint_resumes_after_restart_without_replaying_completed_step(self):
+        """A paused run resumes where it stopped and never re-runs a finished node.
+
+        This used to be a `workflow.submit` step workflow with its own cursor and its own
+        table. It is now a DAG on the shared run harness; the guarantee is unchanged and
+        the run is observable through `run.*` like everything else.
+        """
+        definition = {"nodes": [
+            {"id": "write", "kind": "tool",
+             "params": {"tool_id": "builtin.storage.put", "arguments": {"key": "marker", "value": "first"}}},
+            {"id": "read", "kind": "tool", "depends_on": ["write"],
+             "params": {"tool_id": "builtin.vehicle.read",
+                        "arguments": {"signal": "vehicle.energy.battery_percent"}}},
+            {"id": "answer", "kind": "model", "depends_on": ["read"],
+             "params": {"prompt": {"$concat": ["battery=", {"$json": {"$ref": "steps.read.value"}}]}}},
+        ], "output": {"answer": {"$ref": "steps.answer.text"}}}
+        run = self.call("workflow.run", definition=definition, idempotency_key="checkpoint")
+        # Drive the run until the first node has actually completed. The old step engine
+        # advanced a cursor, so one tick was enough to reach "step 0 done"; a DAG settles
+        # each node through its own child run, so the test waits for that state rather
+        # than assuming a tick boundary.
+        for _ in range(300):
+            row = self.core.store.db.execute(
+                "SELECT state,checkpoint FROM runs WHERE id=?", (run["id"],)).fetchone()
+            if row["state"] in ("queued", "running", "waiting") and \
+                    json.loads(row["checkpoint"] or "{}").get("nodes", {}).get("write", {}).get("state") == "succeeded":
+                break
+            self.call("events.poll")
+            time.sleep(0.01)
+        self.assertEqual(json.loads(
+            self.core.store.db.execute("SELECT checkpoint FROM runs WHERE id=?", (run["id"],)).fetchone()["checkpoint"]
+        )["nodes"]["write"]["state"], "succeeded")
+        self.call("app.transition", state="suspended")
+        row = self.core.store.db.execute("SELECT state FROM runs WHERE id=?", (run["id"],)).fetchone()
+        self.assertEqual(row["state"], "paused")
+        self.core.close()
+        self.core = Core(self.path, ADMIN)
+        self.call("app.transition", state="foreground")
+        self.call("storage.put", key="marker", value="do not overwrite")
+        self.core.store.db.execute("UPDATE runs SET created=created-86400,updated=updated-86400 WHERE id=?", (run["id"],))
+        self.call("run.resume", run_id=run["id"])
+        result = self.wait(run["id"], run=True)
+        self.assertEqual(result["state"], "succeeded", result.get("error"))
+        self.assertIn("battery=65.0", result["result"]["answer"])
+        self.assertEqual(self.call("storage.get", key="marker")["value"], "do not overwrite")
+
+    def test_workflow_tool_permissions_revalidated(self):
+        definition = {"nodes": [
+            {"id": "read", "kind": "tool",
+             "params": {"tool_id": "builtin.vehicle.read", "arguments": {"signal": "vehicle.energy.battery_percent"}}}]}
+        self.core.dispatch(ADMIN, "admin.apps.grant", {"app_id": "com.example.test", "grants": ["workflow.execute"]})
+        run = self.call("workflow.run", definition=definition, idempotency_key="denied")
+        result = self.wait(run["id"], run=True)
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["error"]["code"], "PERMISSION_DENIED")
+
+    def test_embedding_index_source_deletion_and_operation_authorization(self):
+        self.call("storage.put", key="manual", value="charge while parked")
+        job = self.call("knowledge.index", key="manual", idempotency_key="index")
+        result = self.wait(job["id"])
+        vector = result["result"]["embedding"]
+        found = self.call("knowledge.vector_search", vector=vector, model="fixture")
+        self.assertEqual(found["matches"][0]["key"], "manual")
+        self.assertAlmostEqual(found["matches"][0]["score"], 1)
+        self.call("storage.delete", key="manual")
+        self.assertEqual(self.call("knowledge.vector_search", vector=vector, model="fixture")["matches"], [])
+        self.core.dispatch(ADMIN, "admin.apps.grant", {"app_id": "com.example.test", "grants": ["ai.generate"]})
+        with self.assertRaises(AiosError):
+            self.call("task.get", task_id=job["id"])
+
+    def test_vehicle_subscription_filters_revoked_signal_events(self):
+        self.call("vehicle.subscribe", signal="vehicle.energy.battery_percent")
+        self.core.dispatch(ADMIN, "simulator.vehicle.set", {"signal": "vehicle.energy.battery_percent", "value": 50})
+        with self.core.store.lock:
+            self.core._poll_vehicle()
+        self.assertTrue(any(e["type"] == "vehicle.signal" for e in self.call("events.poll")["events"]))
+        self.core.dispatch(ADMIN, "admin.apps.grant", {"app_id": "com.example.test", "grants": []})
+        self.assertFalse(any(e["type"] == "vehicle.signal" for e in self.call("events.poll")["events"]))
+
+    def test_unknown_model_parameters_are_rejected_not_silently_dropped(self):
+        # A caller sending `messages`/`images` used to get a successful run whose payload
+        # was discarded, which is data loss that looks like success.
+        for extra in ({"messages": [{"role": "user", "content": "hi"}]},
+                      {"images": ["data:image/png;base64,AAAA"]},
+                      {"body": {"x": 1}}):
+            with self.assertRaises(AiosError) as caught:
+                self.call("ai.generate", prompt="hello", idempotency_key="k", **extra)
+            self.assertEqual(caught.exception.code, "UNSUPPORTED_FIELD")
+
+    def test_streamed_deltas_match_result_and_follow_revoked_grants(self):
+        task = self.call("ai.generate", prompt="stream this response in several chunks", stream=True, idempotency_key="stream")
+        result = self.wait(task["id"])
+        events = self.call("events.poll")["events"]
+        deltas = [event["data"]["text"] for event in events if event["type"] == "task.delta" and event["data"]["task_id"] == task["id"]]
+        self.assertGreater(len(deltas), 1)
+        self.assertEqual("".join(deltas), result["result"]["text"])
+        self.core.dispatch(ADMIN, "admin.apps.grant", {"app_id": "com.example.test", "grants": ["ai.embed"]})
+        self.assertFalse(any(e["type"] == "task.delta" for e in self.call("events.poll")["events"]))
+
+    def test_foreground_background_change_preserves_inflight_work(self):
+        backend = BlockingBackend()
+        self.core.runtime.backend = backend
+        task = self.call("ai.generate", prompt="continue", idempotency_key="background")
+        self.assertTrue(backend.entered.wait(1))
+        self.call("app.transition", state="background")
+        backend.release.set()
+        self.assertEqual(self.wait(task["id"])["state"], "succeeded")

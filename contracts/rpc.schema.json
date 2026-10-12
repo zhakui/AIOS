@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:aios:rpc:1",
+  "title": "AIOS API v1 request envelope (not JSON-RPC 2.0)",
+  "type": "object",
+  "required": ["id", "api_version", "method"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "api_version": {"const": "1"},
+    "method": {"type": "string", "minLength": 1},
+    "params": {"type": "object", "default": {}}
+  }
+}
