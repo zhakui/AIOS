@@ -3,8 +3,8 @@ import time
 import uuid
 
 from ..infra.errors import AiosError
+from ..infra.states import TERMINAL
 
-TERMINAL = {"succeeded", "failed", "cancelled", "timed_out", "interrupted"}
 
 
 class Run:
@@ -129,8 +129,14 @@ class Tools(Registry):
 
 
 def _implementation_of(definition):
-    from ..tools.registry import Tools as _Registry
-    return _Registry.__new__(_Registry).implementation_of(definition)
+    """The implementation a declaration reaches.
+
+    `tools.implementation` is a pure function over a contract, so a client resolves one
+    without constructing the platform's registry - which is how it used to reach the tool
+    layer from an adapter.
+    """
+    from ..tools.implementation import implementation_of
+    return implementation_of(definition)
 
 
 class Skills(Registry):
@@ -152,11 +158,19 @@ class Skills(Registry):
 
     @staticmethod
     def compile_markdown(content):
-        """Compile Markdown Skill bytes into a definition, exactly as the platform does."""
-        if isinstance(content, str):
-            content = content.encode("utf-8")
-        from ..skills.markdown import to_definition
-        return to_definition(content)
+        """Removed: Markdown compilation is the platform's authoring rule.
+
+        A client used to call `to_definition` itself, which meant the rules for turning a
+        Skill's front matter and machine sections into a definition existed in two places -
+        and the client's copy was a second place for them to drift. Compilation now happens
+        in exactly one place, the MCP-facing Authoring surface, which is where the rules
+        belong.
+
+        Use `aios.sdk.client.Client.register` with `content` bytes, and let the platform
+        compile it.
+        """
+        raise NotImplementedError(
+            "Markdown Skill compilation is the platform's; register the content and let it compile")
 
 
 class Agents(Registry):

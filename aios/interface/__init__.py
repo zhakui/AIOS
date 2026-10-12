@@ -1,9 +1,9 @@
-"""Protocol adapters: CLI, HTTP transport and the service facades.
+"""Protocol adapters: CLI and HTTP transport.
 
-``facades`` holds the high-level SDK-style facades; the remote RPC client lives in
-``aios.sdk``. Both are adapters over the platform, not domain code.
+The high-level service facades and the RPC client live in `aios.sdk` - they are
+client-side, not adaptation. What is left here is only what adaptation means: turning a
+request into a Core call, and a Core result into a response.
 """
 from .cli import main, write_secret
-from .facades import attach_services
 
-__all__ = ["main", "write_secret", "attach_services"]
+__all__ = ["main", "write_secret"]

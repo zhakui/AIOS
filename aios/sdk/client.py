@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from ..infra.errors import AiosError
-from ..models.tasks import TERMINAL
+from ..infra.states import TERMINAL
 from ..infra.egress import open_request
 
 
@@ -20,7 +20,7 @@ class Client:
         self.endpoint = endpoint.rstrip("/") + "/v1/rpc"
         self.token = token
         self.timeout = timeout
-        from ..interface.facades import attach_services
+        from .facades import attach_services
         attach_services(self)
 
     @classmethod

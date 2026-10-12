@@ -4,12 +4,12 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from ..infra.states import TERMINAL
 from ..infra.errors import AiosError, integer, require, text
 from .loop import STALL_LIMIT, StallDetector, progress_token
 from ..policy import digest, permit, uid, state_budget
 from ..infra.database.store import encode
 
-TERMINAL = {"succeeded", "failed", "cancelled", "timed_out", "interrupted"}
 WAIT = object()
 PERMISSIONS = {"model": "ai.generate", "embedding": "ai.embed", "tool": "tool.invoke",
                "retrieve": "rag.read", "rag": "rag.read", "index": "knowledge.write",

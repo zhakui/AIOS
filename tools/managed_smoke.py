@@ -34,6 +34,7 @@ def main():
         write_secret(home / "admin.token", admin_token)
         core = Core(home / "core.db", admin_token, app_root=home / "apps", process_mode="development", simulate_vehicle=True)
         server = Server(("127.0.0.1", 0), core)
+        core.start()
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         endpoint = f"http://127.0.0.1:{server.server_port}"

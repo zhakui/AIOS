@@ -1,5 +1,6 @@
 import hmac
 import json
+import threading
 import time
 import copy
 import os
@@ -79,6 +80,7 @@ class Core:
         self.last_process_poll = 0.0
         self.closing = False
         self.started = time.monotonic()
+        self._scheduler = None
         state_dir = os.path.dirname(os.path.abspath(db_path))
         self.extension_root = Path(extension_root or os.path.join(state_dir, "extensions"))
         self.prompt_root = Path(prompt_root or os.path.join(state_dir, "prompts"))
@@ -452,6 +454,31 @@ class Core:
                     self.store.db.execute("UPDATE apps SET state='stopped' WHERE id=?", (app_id,))
                     self.store.event("app.process.exited", {"exit_code": code}, app_id, row["user_id"])
             self.router["vehicle"].poll()
+
+    def start(self):
+        """Own the scheduler loop.
+
+        This used to live in `interface/http.py`, which meant a Core had no scheduler at all
+        unless it happened to be served over HTTP - a Core driven by a CLI, a test or an
+        embedded host simply never ticked. Liveness is the kernel's decision; an adapter
+        now asks for it (`core.start()` from the serve path) instead of providing it.
+        """
+        self.closing = False
+        if self._scheduler is None:
+            self._scheduler = threading.Thread(target=self._loop, name="aios-scheduler", daemon=True)
+            self._scheduler.start()
+
+    def _loop(self):
+        while not self.closing:
+            with self.store.lock:
+                self.tick()
+            time.sleep(0.1)
+
+    def stop(self):
+        self.closing = True
+        if self._scheduler is not None:
+            self._scheduler.join(timeout=2.0)
+            self._scheduler = None
 
     def _transition(self, app, target):
         transitions = {

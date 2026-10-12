@@ -4,12 +4,12 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+from ..infra.states import TERMINAL
 from ..infra.errors import AiosError, integer, require, text
 from ..infra.database.store import encode
 from ..infra.schema import check_schema, validate
 from ..policy import state_budget
 
-TERMINAL = {"succeeded", "failed", "cancelled", "timed_out", "interrupted"}
 
 
 class AIRuntime:

@@ -318,7 +318,7 @@ class SdkSurfaceTests(EvalTrendCase):
             return self.core.dispatch(self.token, method, params)
 
     def sdk(self, token):
-        from aios.interface.facades import Datasets, Evaluation
+        from aios.sdk.facades import Datasets, Evaluation
         return Datasets(self.Dispatcher(self.core, token)), Evaluation(self.Dispatcher(self.core, token))
 
     def test_sdk_evaluation_and_dataset_facades_reach_the_rpcs(self):

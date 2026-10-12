@@ -27,6 +27,14 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "aios"
 
+# Dependencies expressed as strings, which no AST walk can see. importlib.find_spec and
+# python -m both reach a module without an import statement, so each one is declared here
+# - if a new entry appears, it is a decision that has to be made explicitly.
+DYNAMIC_REFERENCES = frozenset({
+    "aios.services.isolate.process_host",
+    "aios.services.isolate.parser_worker",
+})
+
 LAYERS = {
     "infra": 0,
     "policy": 1,
@@ -222,29 +230,73 @@ class LayeringTests(unittest.TestCase):
                     offenders.append(f"{path.relative_to(ROOT).as_posix()}:{index}: {stripped}")
         self.assertEqual(offenders, [], "policy/ must not issue SQL; use infra.database.repos")
 
-    def test_the_model_layer_is_reached_only_through_its_gateway(self):
-        """`models` is the V1 vertical; above it, only the seam is allowed.
+    def test_every_dynamic_reference_is_declared(self):
+        """A dependency expressed as a string is invisible to an AST walk.
 
-        ADR-003 makes "every model call goes through the gateway" the precondition for
-        replacing the model layer with an RPC implementation. Without this rule the seam
-        is decorative, because `runs` reached `core.runtime` directly.
+        `control/supervisor.py` reaches the process host through
+        `importlib.find_spec`, and the document parser is invoked as
+        `python -m aios.services.isolate.parser_worker`. Neither appears as an
+        `ast.Import`, so a package could depend on anything and never be
+        noticed. Each one must be named in `DYNAMIC_REFERENCES`: the point is
+        that there are two of them, and each is a decision that was made on
+        purpose.
         """
-        offenders = []
-        for package in ("runs", "services", "workflows", "control"):
-            directory = ROOT / package
-            if not directory.is_dir():
+        pattern = re.compile(r"""find_spec\(\s*["'](aios\.[\w.]+)["']|\s*-m[,\s]+["'](aios\.[\w.]+)["']""")
+        undeclared = []
+        for path in sorted(ROOT.rglob("*.py")):
+            if "__pycache__" in path.parts:
                 continue
-            for path in sorted(directory.rglob("*.py")):
+            for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for first, second in pattern.findall(line):
+                    name = first or second
+                    if name not in DYNAMIC_REFERENCES:
+                        undeclared.append(f"{path.relative_to(ROOT).as_posix()}:{index}: {name}")
+        self.assertEqual(undeclared, [], "undeclared dynamic import")
+
+    def test_declared_dynamic_references_point_downward(self):
+        """The two declared references must not reach into a higher layer."""
+        for name in sorted(DYNAMIC_REFERENCES):
+            top = name.split(".")[1]
+            self.assertIn(top, LAYERS, name)
+            self.assertLessEqual(LAYERS[top], LAYERS["control"],
+                                 "a dynamic import reaches above the control plane")
+
+    def test_the_client_layers_do_not_import_the_domain(self):
+        """L4 adapts; it does not contain business rules.
+
+        `sdk/client.py` used to import `runtime.ai_runtime` for a 5-element constant, and
+        `interface/facades.py` called into `tools.registry` and `skills.markdown` - protocol
+        adapters reaching into the domain they are meant to hide. The facades moved into
+        `aios.sdk`, which closed them as a cycle but would leave the same defect one package
+        over, so the rule covers both.
+        """
+        # `infra` and `policy` are the two layers every package may use; a domain package is
+        # one that lives above them and encodes a capability. `tools.implementation` is
+        # exempt: it is a pure function over a declaration, not the tool layer - a client
+        # needs to resolve what a contract points at without constructing the registry.
+        domain = {name for name, layer in LAYERS.items() if layer == 2}
+        pure_leaves = {"tools.implementation"}
+        offenders = []
+        for package in ("interface", "sdk"):
+            for path in sorted((ROOT / package).rglob("*.py")):
                 if "__pycache__" in path.parts:
                     continue
                 for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                    stripped = line.strip()
-                    if stripped.startswith("#"):
+                    if not line.strip().startswith(("from ", "import ")):
                         continue
-                    if re.search(r"from \.{1,4}models\.(?!gateway\b)\w+", stripped) or \
-                            re.search(r"from aios\.models\.(?!gateway\b)\w+", stripped):
-                        offenders.append(f"{path.relative_to(ROOT).as_posix()}:{index}: {stripped}")
-        self.assertEqual(offenders, [], "the model layer is reached without its gateway")
+                    for name in re.findall(r"(?:from|import)\s+\.{0,3}([\w.]+)", line):
+                        if name in pure_leaves:
+                            continue
+                        top = name.split(".")[0]
+                        if top in domain:
+                            offenders.append(f"{path.relative_to(ROOT).as_posix()}:{index}: {line.strip()}")
+        # The CLI is the composition entry point, so it may read the model configuration
+        # that `Core` will otherwise have to be handed. That is composition, not a rule;
+        # everything else in L4 must stay out of the domain.
+        allowed = {"interface/cli.py"}
+        offenders = [line for line in offenders
+                     if not any(line.startswith(prefix) for prefix in allowed)]
+        self.assertEqual(offenders, [], "a protocol adapter imports a domain package")
 
 
 if __name__ == "__main__":

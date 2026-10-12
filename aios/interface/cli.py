@@ -157,6 +157,7 @@ def run(args):
             def terminate(signum, frame):
                 raise KeyboardInterrupt
             signal.signal(signal.SIGTERM, terminate)
+            core.start()
             logging.warning("AIOS listening at http://127.0.0.1:%s; backend=%s; categories=%s; vehicle=%s",
                             args.port, backend.name, json.dumps(core.runtime.profiles.view(), ensure_ascii=False),
                             core.vehicle.name)
@@ -165,6 +166,7 @@ def run(args):
             except KeyboardInterrupt:
                 pass
             finally:
+                core.stop()
                 server.server_close()
         finally:
             core.close()
