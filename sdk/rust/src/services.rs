@@ -53,10 +53,10 @@ service!(Memory, "memory", {remember=>"remember", get=>"get", query=>"query", sh
 service!(Knowledge, "knowledge", {create_collection=>"collection.create", collections=>"collection.list", share=>"collection.share", document=>"document.get", delete=>"document.delete"}, {ingest=>"ingest", index=>"index_document", retrieve=>"retrieve"});
 service!(Rag, "rag", {}, {retrieve=>"retrieve", answer=>"answer"});
 service!(Tools, "tool", {register=>"register", list=>"list", get=>"get", share=>"share", revoke=>"revoke"}, {invoke=>"invoke", import_mcp=>"import_mcp"});
-service!(Skills, "skill", {register=>"register", list=>"list", get=>"get", share=>"share", revoke=>"revoke"}, {execute=>"execute"});
+service!(Skills, "skill", {register=>"register", list=>"list", get=>"get", catalog=>"catalog", share=>"share", revoke=>"revoke"}, {execute=>"execute"});
 service!(Agents, "agent", {register=>"register", list=>"list", get=>"get", share=>"share", revoke=>"revoke"}, {run=>"run"});
 service!(Teams, "team", {register=>"register", list=>"list", get=>"get", share=>"share", revoke=>"revoke", send=>"send", messages=>"messages"}, {run=>"run"});
-service!(Workflows, "workflow", {register=>"register", list=>"list", get=>"definition", share=>"share", revoke=>"revoke", submit=>"submit", get_run=>"get", cancel=>"cancel", resume=>"resume", forget=>"forget"}, {run=>"run"});
+service!(Workflows, "workflow", {register=>"register", list=>"list", get=>"definition", share=>"share", revoke=>"revoke"}, {run=>"run"});
 service!(Sessions, "session", {create=>"create", list=>"list", get=>"get", attach=>"attach", detach=>"detach", compact=>"compact", fork=>"fork", suspend=>"suspend", resume=>"resume", close=>"close"}, {});
 service!(Mcp, "mcp", {servers=>"servers", close=>"close"}, {discover=>"discover", request=>"request"});
 service!(Context, "context", {build=>"build"}, {});

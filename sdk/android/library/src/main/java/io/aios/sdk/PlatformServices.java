@@ -68,16 +68,21 @@ public final class PlatformServices {
     public static final class Skills extends Registry {
         Skills(AiosClient client) { super(client, "skill"); }
         public String execute(String paramsJson) throws IOException { return call("execute", paramsJson); }
+        public String catalog() throws IOException { return call("catalog", "{}"); }
     }
     public static final class Agents extends Registry {
         Agents(AiosClient client) { super(client, "agent"); }
         public String run(String paramsJson) throws IOException { return call("run", paramsJson); }
+        public String share(String paramsJson) throws IOException { return call("share", paramsJson); }
+        public String revoke(String agentId) throws IOException { return call("revoke", id("agent_id", agentId)); }
     }
     public static final class Teams extends Registry {
         Teams(AiosClient client) { super(client, "team"); }
         public String run(String paramsJson) throws IOException { return call("run", paramsJson); }
         public String send(String paramsJson) throws IOException { return call("send", paramsJson); }
         public String messages(String runId) throws IOException { return call("messages", id("run_id", runId)); }
+        public String share(String paramsJson) throws IOException { return call("share", paramsJson); }
+        public String revoke(String teamId) throws IOException { return call("revoke", id("team_id", teamId)); }
     }
     public static final class Workflows extends Registry {
         Workflows(AiosClient client) { super(client, "workflow"); }

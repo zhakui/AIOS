@@ -19,7 +19,7 @@ from ..services.network import Network
 from ..policy import Approvals, Hooks, schema_validate
 from ..prompt.documents import PromptDocuments
 from ..rag.index import VectorIndex
-from ..infra.catalog import contract_info, describe
+from ..infra.catalog import METHOD_INDEX, OPERATOR_PREFIXES, contract_info, describe
 from ..services.platform import Platform
 from .media import Media
 from ..workflows.root import WorkflowRoot
@@ -135,10 +135,15 @@ class Core:
     def dispatch(self, token, method, params):
         require(isinstance(method, str), "INVALID_ARGUMENT", "method must be a string")
         require(isinstance(params, dict), "INVALID_ARGUMENT", "params must be an object")
+        # The catalog is the source of truth for what exists. Without this check a typo'd
+        # method 404s through several routing tables while a catalogued method can be
+        # advertised and never routed - the two failure modes that kept the four routing
+        # tables from agreeing for so long.
+        require(method in METHOD_INDEX, "METHOD_NOT_FOUND", "unknown method: " + method)
         with self.store.lock:
             self.tick()
             app = self._authenticate(token)
-            if method.startswith(("admin.", "simulator.")):
+            if method.startswith(OPERATOR_PREFIXES):
                 require(app is None, "PERMISSION_DENIED", "administrator credential required")
                 return self.admin.handle(method, params)
             if method == "system.info":

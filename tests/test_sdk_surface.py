@@ -18,6 +18,8 @@ from aios.infra.catalog import METHODS
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = {m["name"] for m in METHODS}
+# The operator plane needs the administrator credential, so no application SDK binds it.
+OPERATOR = {name for name in PLATFORM if name.startswith(("admin.", "simulator."))}
 
 # Reachable through a generic transport (aios_rpc / Client.call / PlatformService.call)
 # rather than a named helper, so their absence is a naming choice, not an omission.
@@ -93,7 +95,9 @@ SURFACES = {"C": c_surface, "Rust": rust_surface, "Java": java_surface}
 class SdkSurfaceTests(unittest.TestCase):
     def test_every_catalogued_method_is_surfaced(self):
         for name, surface_of in SURFACES.items():
-            missing = sorted(PLATFORM - surface_of() - GENERIC_ONLY)
+            # `capability.invoke` is reached through the Tool Registry as a builtin
+            # callable, which every SDK exposes under its platform-tool namespace.
+            missing = sorted(PLATFORM - OPERATOR - surface_of() - GENERIC_ONLY)
             self.assertEqual(missing, [], f"{name} SDK does not surface these methods")
 
     def test_the_callable_namespace_is_declared(self):

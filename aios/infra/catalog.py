@@ -171,20 +171,42 @@ METHODS = [
     method("tool.invoke", "tool.invoke", ("tool_id", "arguments", "idempotency_key"),
            "executes a registered tool under its own declared permissions", "06"),
     method("tool.register", "tool.register", ("name", "definition"), "registers a tool", "06"),
+    method("tool.share", "tool.share", ("tool_id", "readers"), "grants read access to a tool", "06"),
+    method("tool.revoke", "tool.share", ("tool_id",), "revokes one share", "06"),
     method("tool.import_mcp", "tool.register", ("server_id",), "imports an MCP server's tools", "06"),
+    # `callable.*` is the canonical spelling of `tool.*`; `tool.*` is retained as a
+    # transitional alias. Both resolve to the same rows, permissions and validator
+    # (contracts/00-glossary.md), so the catalog lists both rather than making a client
+    # guess which spelling this build accepts.
+    method("callable.register", "tool.register", ("name", "definition"),
+           "registers a callable; alias of tool.register", "06"),
+    method("callable.share", "tool.share", ("tool_id", "readers"),
+           "grants read access to a callable; alias of tool.share", "06"),
+    method("callable.revoke", "tool.share", ("tool_id",), "revokes one share", "06"),
+
     method("skill.register", "skill.register", ("name", "definition"), "registers a skill", "06"),
     method("skill.list", "skill.read", (), NONE, "06"),
     method("skill.get", "skill.read", ("skill_id",), NONE, "06"),
+    method("skill.catalog", "skill.read", (),
+           "the builtin skill catalogue: what the platform can already do", "06"),
+    method("skill.share", "skill.share", ("skill_id", "readers"),
+           "grants read access to a skill; built-in skills cannot be shared", "06"),
+    method("skill.revoke", "skill.share", ("skill_id",),
+           "revokes one share; built-in skills cannot be revoked", "06"),
     method("skill.execute", "skill.run", ("skill_id", "input", "idempotency_key"),
            "executes a skill; the skill's own permissions are rechecked", "06"),
     method("agent.register", "agent.register", ("name", "definition"), "registers an agent", "06"),
     method("agent.list", "agent.read", (), NONE, "06"),
     method("agent.get", "agent.read", ("agent_id",), NONE, "06"),
+    method("agent.share", "agent.share", ("agent_id", "readers"), "grants read access to an agent", "06"),
+    method("agent.revoke", "agent.share", ("agent_id",), "revokes one share", "06"),
     method("agent.run", "agent.run", ("agent_id", "input", "idempotency_key"),
            "runs an agent's model-and-tool loop", "06"),
     method("team.register", "team.register", ("name", "definition"), "registers a team", "06"),
     method("team.list", "team.read", (), NONE, "06"),
     method("team.get", "team.read", ("team_id",), NONE, "06"),
+    method("team.share", "team.share", ("team_id", "readers"), "grants read access to a team", "06"),
+    method("team.revoke", "team.share", ("team_id",), "revokes one share", "06"),
     method("team.run", "team.run", ("team_id", "input", "idempotency_key"),
            "runs a multi-agent role DAG under one parent budget", "06"),
     method("team.send", "team.run", ("run_id", "content"), "posts a message into a team run", "06"),
@@ -258,6 +280,33 @@ for _name, _resource in LEASE_REQUIRED.items():
 
 # Built after every entry is appended, so the index can never go stale.
 METHOD_INDEX = {entry["name"]: entry for entry in METHODS}
+
+# ---- the operator plane -----------------------------------------------------
+# `admin.*` and `simulator.*` are not application-facing, so they carry no permission and
+# never appear in `describe()`. They are catalogued anyway: a method the kernel routes but
+# the catalog does not name is invisible to `system.contracts` and to the SDK surface
+# tests, which is how the whole operator surface previously went missing.
+for _name in (
+    "admin.extensions.status", "admin.extensions.load", "admin.mcp.configure",
+    "admin.model.list", "admin.model.configure", "admin.model.remove",
+    "admin.user.activate", "admin.user.switch", "admin.installations.list",
+    "admin.approvals.list", "admin.approvals.get", "admin.approvals.decide",
+    "admin.android.probe", "admin.android.pending", "admin.system.metrics",
+    "admin.manifest.validate", "admin.publisher.trust", "admin.publisher.revoke",
+    "admin.network.configure", "admin.network.set_online", "admin.network.reset_usage",
+    "admin.apps.install", "admin.apps.list", "admin.apps.releases", "admin.apps.rollback",
+    "admin.apps.grant", "admin.apps.transition", "admin.apps.rotate_token",
+    "admin.apps.uninstall",
+    "simulator.vehicle.set", "simulator.command.confirm", "simulator.media.set",
+):
+    METHODS.append(method(_name, None, (),
+                          "operator-only: requires the administrator credential", "02"))
+METHOD_INDEX = {entry["name"]: entry for entry in METHODS}
+
+# Namespace prefix -> owner. Dispatch checks this so a method can never be routed by a
+# caller that is not entitled to it: an installation token may not reach `admin.` or
+# `simulator.`, whatever the catalog says about its permission.
+OPERATOR_PREFIXES = ("admin.", "simulator.")
 
 # Vehicle read methods are described against any vehicle read grant: one method can map to
 # several signal permissions (contracts/02), so the kernel narrows them to `signals`.

@@ -12,10 +12,16 @@ method is named somewhere in the tree", which catches fabricated entries without
 pretending to re-derive dynamic routing.
 """
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
+from aios.control.admin import Admin
+from aios.control.core import Core
 from aios.infra.catalog import METHODS, METHOD_INDEX
+from aios.infra.errors import AiosError
+from aios.infra.manifest import PERMISSIONS
+from tests.test_core import ADMIN, manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,6 +70,66 @@ class CatalogCoverageTests(unittest.TestCase):
             self.assertTrue(all(isinstance(p, str) and p for p in entry["permission"]), entry["name"])
             self.assertTrue(entry["contract"], entry["name"])
             self.assertTrue(entry["side_effects"], entry["name"])
+
+    def test_every_permission_a_method_names_exists(self):
+        """A catalog entry whose permission is not a real grant is undiscoverable.
+
+        The method still routes, so the failure is silent: it never shows up in
+        `capabilities.list` and its error names a permission the operator cannot grant.
+        Five entries use a placeholder rather than a literal grant (`vehicle`, `resource`,
+        `run.kind`, `schedule.kind`, `capability.*`) and are handled by `_permits`.
+        """
+        pseudo = {"resource", "vehicle", "run.kind", "schedule.kind"}
+        unknown = sorted({permission for entry in METHODS for permission in entry["permission"]
+                          if permission not in PERMISSIONS and permission not in pseudo
+                          and not permission.startswith("capability.")})
+        self.assertEqual(unknown, [], "catalog names a permission that is not a grant")
+
+    def test_every_operator_route_is_catalogued(self):
+        """The whole `admin.*` / `simulator.*` plane used to be absent from the catalog.
+
+        Not catalogued meant not advertised by `system.contracts` and not covered by the
+        SDK surface tests - 32 routable methods nobody could discover.
+        """
+        self.assertEqual(sorted(set(Admin.ROUTES) - set(METHOD_INDEX)), [],
+                         "operator route is routable but absent from the catalog")
+
+    def test_dispatch_refuses_a_method_the_catalog_does_not_name(self):
+        """The catalog is the source of truth at the entry point.
+
+        Before this, a typo in a method name fell through several routing tables to a
+        generic 404 while a catalogued method could be advertised and never routed.
+        """
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        core = Core(Path(temp.name) / "core.db", ADMIN)
+        try:
+            with self.assertRaises(AiosError) as caught:
+                core.dispatch(ADMIN, "agent.regsiter", {})  # a typo, not a method
+            self.assertEqual(caught.exception.code, "METHOD_NOT_FOUND")
+        finally:
+            core.close()
+
+    def test_an_application_credential_cannot_reach_the_operator_plane(self):
+        """A catalog entry with no permission is not an invitation.
+
+        `admin.*` and `simulator.*` carry `None` so they never appear in `describe()`;
+        the kernel still refuses them for an installation credential, and the catalog
+        saying so must not become a shortcut around that.
+        """
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        core = Core(Path(temp.name) / "core.db", ADMIN)
+        try:
+            m = manifest()
+            token = core.dispatch(ADMIN, "admin.apps.install",
+                                  {"manifest": m, "grants": m["permissions"]})["token"]
+            for method in ("admin.apps.list", "simulator.vehicle.set"):
+                with self.assertRaises(AiosError, msg=method) as caught:
+                    core.dispatch(token, method, {})
+                self.assertEqual(caught.exception.code, "PERMISSION_DENIED", method)
+        finally:
+            core.close()
 
     def test_every_dispatched_literal_is_catalogued(self):
         routed = set()
