@@ -38,8 +38,7 @@ DYNAMIC_REFERENCES = frozenset({
 LAYERS = {
     "infra": 0,
     "policy": 1,
-    "models": 2, "assets": 2, "runs": 2, "services": 2, "skills": 2, "tools": 2,
-    "workflows": 2, "prompt": 2,
+    "agent": 2, "models": 2, "services": 2,
     "control": 3,
     "interface": 4, "sdk": 4,
 }
@@ -142,18 +141,14 @@ class LayeringTests(unittest.TestCase):
         means the two verticals are no longer separable. Each package's full reach across
         the whole layer is asserted, not just what one file happens to import.
         """
-        # The reachable *packages*, not the reachable services: `memory`, `session`,
-        # `knowledge`, `objects`, `media`, `network`, `mcp`, `schedule`, `extensions`,
-        # `evaluation` and `learning` are now directories under `services/`, and what
-        # matters is which package they import, not what they are called.
+        # The reachable *packages*, not the reachable services. `agent` is one package
+        # holding seven former top-level ones, so the whole domain is a single entry - and
+        # the packages under `services/` (memory, knowledge, media, ...) are no longer the
+        # unit at all: what matters is which package a service imports, not what it is
+        # called.
         allowed = {
-            "runs": {"infra", "policy"},
-            "assets": {"infra", "policy"},
-            "prompt": {"infra", "policy"},
-            "workflows": {"infra", "policy"},
+            "agent": {"infra", "policy"},
             "models": {"infra", "policy"},
-            "tools": {"infra", "policy"},
-            "skills": {"infra", "policy", "assets", "prompt", "tools"},
         }
         actual = {package: sorted(packages) for package, packages
                   in sorted(self._package_reach(LAYERS).items())
@@ -162,18 +157,22 @@ class LayeringTests(unittest.TestCase):
         self.assertEqual(actual, expected, "a vertical package imports outside its seam")
 
     def test_services_is_the_only_domain_hub(self):
-        """Only `services` and `skills` reach three or more other domain packages.
+        """`services` is the only domain package that reaches another domain package widely.
 
-        `services` is the in-process bus and has to shrink before the vertical split can
-        move it out of the way; anything else reaching that widely would be a second bus.
+        It is the in-process bus, so it has to reach across the domain; anything else doing
+        the same would be a second bus. The test once named `agent`/`skills` too, when the
+        agent domain was seven separate top-level packages that reached each other. Now
+        those edges are inside `agent/` and invisible here, so the invariant is simply that
+        no *other* L2 package grows a wide reach.
         """
         domain = {name for name, layer in LAYERS.items() if layer == 2}
+        reach = self._package_reach(domain)
         hubs = {package: len(packages & domain)
-                for package, packages in self._package_reach(domain).items()
-                if LAYERS.get(package) == 2}
+                for package, packages in reach.items()
+                if LAYERS.get(package) == 2 and package != "services"}
         wide = sorted(package for package, count in hubs.items() if count >= 3)
-        self.assertEqual(wide, ["services", "skills"],
-                         "a domain package other than services and skills is a hub")
+        self.assertEqual(wide, [],
+                        "a domain package other than services reaches as widely as the bus")
 
     def test_services_does_not_name_the_model_layer(self):
         """V2 reaches V1 only through `model_gateway`, never by calling `runtime`.
@@ -275,7 +274,7 @@ class LayeringTests(unittest.TestCase):
         # exempt: it is a pure function over a declaration, not the tool layer - a client
         # needs to resolve what a contract points at without constructing the registry.
         domain = {name for name, layer in LAYERS.items() if layer == 2}
-        pure_leaves = {"tools.implementation"}
+        pure_leaves = {"agent.tools.implementation"}
         offenders = []
         for package in ("interface", "sdk"):
             for path in sorted((ROOT / package).rglob("*.py")):

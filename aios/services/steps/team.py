@@ -1,7 +1,7 @@
 """Team execution: role DAG plus optional supervisor and role-bound identities."""
 import copy
 import json
-from ...assets import definitions
+from ...agent import definitions
 from ...infra.errors import require
 from ...infra.database.store import encode
 

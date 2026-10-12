@@ -15,7 +15,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from ..infra.errors import AiosError, require, text
+from ...infra.errors import AiosError, require, text
 
 # contracts/07 section 4: these lead, in this order; every other section follows in the
 # order it was written in the file.

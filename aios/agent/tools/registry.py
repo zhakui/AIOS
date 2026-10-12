@@ -18,9 +18,9 @@ Tool kinds, and where each one lives:
 ``binding`` is accepted as the transitional name for ``implementation`` so assets
 registered before the split keep validating unchanged; it is mapped on read.
 """
-from ..infra.errors import require, text
-from ..infra.manifest import permission_name
-from ..policy import digest, permit, schema_check, schema_validate
+from ...infra.errors import require, text
+from ...infra.manifest import permission_name
+from ...policy import digest, permit, schema_check, schema_validate
 
 # Platform tools: discrete actions with no state subsystem of their own.
 PLATFORM_TOOLS = {

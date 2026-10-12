@@ -1,7 +1,7 @@
 """MCP server calls: revision pinning, allowlist and error mapping."""
 import re
 import time
-from ...runs.runs import WAIT
+from ...agent.runs.engine import WAIT
 from ...policy import digest
 from ...infra.errors import require, text
 

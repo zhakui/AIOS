@@ -13,7 +13,7 @@ from ..infra.package.bundle import read_package
 from ..infra.schema import check_schema
 from ..infra.signing import crypto, verify
 from ..infra.database.store import encode, token_hash
-from ..assets.definitions import dag as validate_dag
+from ..agent.definitions import dag as validate_dag
 
 
 class Releases:

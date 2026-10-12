@@ -1,5 +1,5 @@
 """Deterministic agent evaluation with recorded replay."""
-from ...runs.runs import WAIT
+from ...agent.runs.engine import WAIT
 from ...policy import permit, schema_check, schema_validate
 from ...infra.errors import AiosError, require, text
 from ...infra.database.store import encode

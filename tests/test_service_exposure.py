@@ -27,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[1] / "aios"
 # prefix (knowledge owns knowledge.* and rag.*); a namespace may not be owned twice.
 NAMESPACES = {
     "memory": ("memory",),
-    "session": ("session",),
     "knowledge": ("knowledge.collection", "knowledge.document", "knowledge.ingest",
                   "knowledge.index_document", "knowledge.retrieve", "rag"),
     "objects": ("object",),

@@ -1,14 +1,14 @@
 """DAG workflow execution: dependencies, conditions, retries, compensation.
 
 Follows contracts/08-execution-loop.md: every iteration opens with the mandatory Guard
-and routes its events through the closed vocabulary in ``aios.runs.loop``.
+and routes its events through the closed vocabulary in ``aios.agent.runs.loop``.
 """
 import json
 import time
-from ...assets import definitions
-from ...runs.loop import event, guard, record_progress, retry_backoff, terminate
-from ...runs.runs import TERMINAL, WAIT
-from ...workflows.expr import resolve
+from ...agent import definitions
+from ...agent.runs.loop import event, guard, record_progress, retry_backoff, terminate
+from ...agent.runs.engine import TERMINAL, WAIT
+from ...agent.workflow.expr import resolve
 from ...policy import schema_validate
 from ...infra.errors import AiosError, require, text
 from ...infra.database.store import encode

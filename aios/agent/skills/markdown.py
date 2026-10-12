@@ -39,8 +39,8 @@ A Skill carries no DAG: orchestration is a Workflow, registered through
 import json
 import re
 
-from ..infra.errors import AiosError, require, text
-from ..prompt.documents import bounded, render, sections
+from ...infra.errors import AiosError, require, text
+from ..prompts import bounded, render, sections
 
 # Sections whose body is a machine field rather than prose.
 MACHINE_SECTIONS = frozenset({"tools", "skills", "workflows", "knowledge",

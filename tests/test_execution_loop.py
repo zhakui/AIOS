@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aios.runs.loop import (EVENTS, OUTCOMES, StallDetector, event, guard, headroom,
+from aios.agent.runs.loop import (EVENTS, OUTCOMES, StallDetector, event, guard, headroom,
                              progress_token, record_degraded, retry_backoff, should_degrade,
                              terminate)
 from aios.infra.errors import AiosError
@@ -248,7 +248,7 @@ class BackstopTests(unittest.TestCase):
         self.assertEqual(state["result"], {"a": 1, "b": 2, "c": 3})
 
 
-WAIT_MARKER = __import__("aios.runs.runs", fromlist=["WAIT"]).WAIT
+WAIT_MARKER = __import__("aios.agent.runs.engine", fromlist=["WAIT"]).WAIT
 
 
 class DegradationTests(unittest.TestCase):

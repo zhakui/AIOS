@@ -3,7 +3,7 @@ import unittest
 
 from aios.infra.errors import AiosError
 from aios.models import FixtureBackend
-from aios.tools.registry import MAX_REASON_NOTES
+from aios.agent.tools.registry import MAX_REASON_NOTES
 from tests.test_platform import PlatformCase
 
 

@@ -1,6 +1,6 @@
 """Vector indexing and retrieval: embeddings, revisions, BM25 and vector search."""
 import re
-from ...runs.runs import WAIT
+from ...agent.runs.engine import WAIT
 from ...policy import permit
 from ...infra.errors import require, text
 from ...infra.database.store import encode

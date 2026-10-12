@@ -2,19 +2,19 @@
 import json
 import time
 
-from ..assets import definitions
+from ..agent import definitions
 from ..models.gateway import InProcessModelGateway
-from ..runs.runs import Runs, WAIT, TERMINAL
+from ..agent.runs.engine import Runs, WAIT, TERMINAL
 from ..infra.errors import AiosError, integer, require, text
 from .memory import Memory
 from .mcp import MCP
 from ..policy import Assets, digest, permit, schema_check, schema_validate
 from .learning import Learning
-from ..prompt.context import build_context
+from ..models.context import build_context
 from .knowledge.documents import Documents, parse_document
-from ..skills import Skills
+from ..agent.skills import Skills
 from ..infra.database.store import encode
-from ..tools.registry import Tools
+from ..agent.tools.registry import Tools
 from . import steps
 from .extensions.extensions import Extensions
 from .evaluation.evaluation import Evaluations
@@ -83,7 +83,7 @@ class Platform:
                         "digest": asset["digest"]}}
 
     def workflow_validator(self, definition):
-        from ..assets.definitions import dag
+        from ..agent.definitions import dag
         dag(definition)
         return definition
 
@@ -303,7 +303,7 @@ class Platform:
         require(kind == "skill", "NOT_SUPPORTED",
                 "Markdown content is a Skill authoring form; register a Workflow with a definition")
         require(isinstance(params["content"], str), "INVALID_ARGUMENT", "skill content must be Markdown text")
-        from ..skills.markdown import to_definition
+        from ..agent.skills.markdown import to_definition
         compiled = to_definition(params["content"].encode("utf-8"))
         return self._resolve_prompts(app, kind, {k: v for k, v in params.items() if k != "content"}
                                      | {"definition": compiled})

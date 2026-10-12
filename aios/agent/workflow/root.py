@@ -11,8 +11,8 @@ provider or adding a flow means dropping in a file, not editing ``aios/``.
 import json
 from pathlib import Path
 
-from ..infra.errors import AiosError, require, text
-from ..policy import digest
+from ...infra.errors import AiosError, require, text
+from ...policy import digest
 
 
 class WorkflowRoot:

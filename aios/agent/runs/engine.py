@@ -4,11 +4,11 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from ..infra.states import TERMINAL
-from ..infra.errors import AiosError, integer, require, text
+from ...infra.states import TERMINAL
+from ...infra.errors import AiosError, integer, require, text
 from .loop import STALL_LIMIT, StallDetector, progress_token
-from ..policy import digest, permit, uid, state_budget
-from ..infra.database.store import encode
+from ...policy import digest, permit, uid, state_budget
+from ...infra.database.store import encode
 
 WAIT = object()
 PERMISSIONS = {"model": "ai.generate", "embedding": "ai.embed", "tool": "tool.invoke",
@@ -299,7 +299,7 @@ class Runs:
         self.context(row)
         request = json.loads(row["request"])
         require(params.get("topic") == request.get("topic"), "INVALID_ARGUMENT", "event topic mismatch")
-        from ..policy import schema_validate
+        from ...policy import schema_validate
         value = params.get("value")
         schema_validate(value, request.get("schema", {}))
         self.finish(row, "succeeded", value)

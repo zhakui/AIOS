@@ -12,7 +12,7 @@ from pathlib import Path
 
 from aios.control.core import Core
 from aios.infra.errors import AiosError
-from aios.tools.registry import (KIND_OF_METHOD, PLATFORM_SERVICE_METHODS,
+from aios.agent.tools.registry import (KIND_OF_METHOD, PLATFORM_SERVICE_METHODS,
                                  PLATFORM_TOOLS, Tools)
 from tests.test_core import ADMIN, manifest
 

@@ -3,7 +3,7 @@ import json
 import time
 import unittest
 
-from aios.assets.definitions import agent, dag
+from aios.agent.definitions import agent, dag
 from aios.infra.errors import AiosError, integer, require, text
 from aios.models import FixtureBackend
 from aios.policy import (REDACTED_FIELDS, Approvals, Hooks, apply_guardrails,

@@ -1,8 +1,8 @@
 """Skill registry: built-in catalog, extension-loaded skills and application assets."""
 import time
 
-from ..infra.errors import require, text
-from ..policy import digest, permit, schema_check, schema_validate
+from ...infra.errors import require, text
+from ...policy import digest, permit, schema_check, schema_validate
 from ..tools.registry import RPC
 from .definitions import skill as validate_skill
 

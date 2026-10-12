@@ -16,15 +16,15 @@ from ..models import AIRuntime
 from ..infra.database.store import Store, encode, token_hash
 from .supervisor import Supervisor
 from .releases import Releases
-from ..services.session.sessions import Sessions
+from ..agent.sessions.sessions import Sessions
 from ..services.network.network import Network
 from ..policy import Approvals, Hooks, schema_validate
-from ..prompt.documents import PromptDocuments
+from ..agent.prompts import PromptDocuments
 from ..services.objects.index import VectorIndex
 from ..infra.catalog import METHOD_INDEX, OPERATOR_PREFIXES, contract_info, describe
 from ..services.platform import Platform
 from ..services.media.media import Media
-from ..workflows.root import WorkflowRoot
+from ..agent.workflow.root import WorkflowRoot
 
 
 

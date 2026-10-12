@@ -6,13 +6,13 @@ here: orchestration belongs to Workflow, registered through ``workflow.register`
 dropped into the external workflow root, and referenced from an Agent's ``workflows``
 field. See ``contracts/00-glossary.md``.
 """
-from ..infra.errors import require
+from ...infra.errors import require
 
 
 def skill(definition):
-    # Imported lazily: aios.assets.definitions pulls in the agent/rag/skills chain, and
+    # Imported lazily: aios.agent.definitions pulls in the agent/rag/skills chain, and
     # this module is reachable from it (skill catalog -> asset validators).
-    from ..assets.definitions import agent
+    from ..definitions import agent
     require(isinstance(definition, dict) and definition, "INVALID_ARGUMENT", "skill definition required")
     require("workflow" not in definition, "NOT_SUPPORTED",
             "a Skill is the method layer and cannot carry a DAG; register a Workflow "

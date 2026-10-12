@@ -14,8 +14,8 @@ from pathlib import Path
 
 from aios.control.core import Core
 from aios.infra.errors import AiosError
-from aios.skills.definitions import skill as validate_skill
-from aios.skills.markdown import to_definition
+from aios.agent.skills.definitions import skill as validate_skill
+from aios.agent.skills.markdown import to_definition
 from tests.test_core import ADMIN, manifest
 
 DOCUMENT = """---

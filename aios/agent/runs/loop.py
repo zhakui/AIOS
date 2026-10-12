@@ -23,7 +23,7 @@ advances is caught as an oscillation rather than run until the budget dies.
 import hashlib
 import json
 
-from ..infra.errors import require
+from ...infra.errors import require
 
 # M6: closed vocabulary. Adding an event means amending contracts/08-execution-loop.md first.
 # `run.<outcome>` is emitted once per run by Runs.finish, and OUTCOMES enumerates it.

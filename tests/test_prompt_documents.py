@@ -5,7 +5,7 @@ from pathlib import Path
 
 from aios.infra.errors import AiosError
 from aios.control.core import Core
-from aios.prompt.documents import PromptDocuments, parse
+from aios.agent.prompts import PromptDocuments, parse
 from aios.models import FixtureBackend
 from tests.test_core import ADMIN, manifest
 

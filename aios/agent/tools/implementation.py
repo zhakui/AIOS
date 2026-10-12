@@ -10,7 +10,7 @@ the function out of the class is what lets both sides use it without the depende
 The platform's `Tools` still resolves a declaration through here, so there is one
 implementation of the rule.
 """
-from ..infra.errors import require
+from ...infra.errors import require
 
 # Kinds the rules below accept. `_implementation_of` is the only consumer; the registry's
 # own `KINDS` was a separate constant with overlapping but different values and the two
@@ -50,5 +50,5 @@ def implementation_of(definition):
 
 
 def text_kind(value):
-    from ..infra.errors import text
+    from ...infra.errors import text
     return text(value, "implementation.kind", 32)

@@ -135,7 +135,7 @@ def _implementation_of(definition):
     without constructing the platform's registry - which is how it used to reach the tool
     layer from an adapter.
     """
-    from ..tools.implementation import implementation_of
+    from ..agent.tools.implementation import implementation_of
     return implementation_of(definition)
 
 

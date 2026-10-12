@@ -19,7 +19,7 @@ release.
 import json
 import time
 
-from ...runs.runs import PERMISSIONS
+from ...agent.runs.engine import PERMISSIONS
 from ...infra.errors import AiosError, integer, require, text
 from ...policy import permit, readable
 from ...infra.database.store import encode

@@ -1,15 +1,15 @@
 """Agent reasoning loop: tool/skill functions, model turns, bounded steps.
 
 Follows contracts/08-execution-loop.md: every iteration opens with the mandatory Guard
-and routes its events through the closed vocabulary in ``aios.runs.loop``.
+and routes its events through the closed vocabulary in ``aios.agent.runs.loop``.
 """
 import copy
 import json
 import time
 
-from ...runs.loop import (event, guard, record_degraded, record_progress, should_degrade,
+from ...agent.runs.loop import (event, guard, record_degraded, record_progress, should_degrade,
                            terminate)
-from ...runs.runs import WAIT
+from ...agent.runs.engine import WAIT
 from ...policy import apply_guardrails, permit, schema_validate, uid
 from ...infra.errors import AiosError, require
 from ...infra.database.store import encode
