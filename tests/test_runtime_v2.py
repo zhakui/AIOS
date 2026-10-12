@@ -152,7 +152,7 @@ class RuntimeV2Tests(unittest.TestCase):
         self.call("vehicle.subscribe", signal="vehicle.energy.battery_percent")
         self.core.dispatch(ADMIN, "simulator.vehicle.set", {"signal": "vehicle.energy.battery_percent", "value": 50})
         with self.core.store.lock:
-            self.core._poll_vehicle()
+            self.core.router["vehicle"].poll()
         self.assertTrue(any(e["type"] == "vehicle.signal" for e in self.call("events.poll")["events"]))
         self.core.dispatch(ADMIN, "admin.apps.grant", {"app_id": "com.example.test", "grants": []})
         self.assertFalse(any(e["type"] == "vehicle.signal" for e in self.call("events.poll")["events"]))

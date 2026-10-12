@@ -383,10 +383,10 @@ class Admin:
     def _simulator_vehicle_set(self, params):
         signal = text(params.get("signal"), "signal", 128)
         result = self.core.vehicle.update(signal, params.get("value"))
-        if not self.core._vehicle_value("vehicle.state.ignition"):
+        if not self.core.router["vehicle"].vehicle_value("vehicle.state.ignition"):
             self.suspend_all("ignition off")
         else:
-            self.core._enforce_vehicle_policy()
+            self.core.router["vehicle"].enforce()
         # Vehicle data is read under per-signal permissions, not broadcast globally.
         return result
 

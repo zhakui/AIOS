@@ -6,6 +6,7 @@ import os
 import uuid
 from pathlib import Path
 from .adapters import SimulatedVehicle, UnavailableVehicle
+from .router import ObjectsRouter, VehicleRouter
 from .admin import Admin
 from .broker import ResourceBroker
 from ..infra.errors import AiosError, integer, require, text
@@ -100,6 +101,8 @@ class Core:
         self.platform.extensions.load_all()
         self.admin = Admin(self)
         self.platform.extensions.status()
+        # Everything Core used to do inline that is not composition, identity or dispatch.
+        self.router = {"objects": ObjectsRouter(self), "vehicle": VehicleRouter(self)}
 
     def close(self):
         self.closing = True
@@ -213,13 +216,13 @@ class Core:
             if method.startswith("network."):
                 return self._network(app, method, params)
             if method.startswith("vehicle."):
-                return self._vehicle(app, method, params)
+                return self.router["vehicle"].handle(app, method, params)
             if method.startswith("resource."):
                 return self._resource(app, method, params)
             if method.startswith(("ai.", "task.")):
                 return self._ai(app, method, params)
             if method.startswith("storage.") or method.startswith("object."):
-                return self._storage(app, method, params)
+                return self.router["objects"].handle(app, method, params)
             if method in ("audio.recognize", "audio.speak", "camera.analyze"):
                 return self._media(app, method, params)
             if method == "artifact.get":
@@ -343,49 +346,17 @@ class Core:
         require(method in ("network.get", "network.cancel", "network.forget"), "METHOD_NOT_FOUND", "unknown method")
         return getattr(self.network, method.split(".")[1])(app, params.get("request_id"))
 
-    def _vehicle(self, app, method, params):
-        if method in ("vehicle.subscribe", "vehicle.unsubscribe"):
-            signal = text(params.get("signal"), "signal", 128)
-            permission = self.vehicle.SIGNAL_PERMISSIONS.get(signal)
-            require(permission is not None, "NOT_FOUND", "unknown signal")
-            self._permit(app, permission)
-            if method == "vehicle.unsubscribe":
-                self.store.db.execute("DELETE FROM subscriptions WHERE app_id=? AND user_id=? AND signal=?", (app["id"], app["user_id"], signal))
-                return {"unsubscribed": True}
-            value = self.vehicle.read(signal)
-            self.store.db.execute("INSERT OR REPLACE INTO subscriptions VALUES(?,?,?,?)", (app["id"], app["user_id"], signal, encode(value["value"])))
-            return {"subscribed": True, "initial": value}
-        if method == "vehicle.read":
-            signal = text(params.get("signal"), "signal", 128)
-            permission = self.vehicle.SIGNAL_PERMISSIONS.get(signal)
-            require(permission is not None, "NOT_FOUND", "unknown signal")
-            self._permit(app, permission)
-            return self.vehicle.read(signal)
-        if method == "vehicle.climate.submit":
-            self._permit(app, "vehicle.climate.write")
-            require(self._vehicle_value("vehicle.state.ignition"), "STATE_RESTRICTED", "ignition is off")
-            result = self.vehicle.submit_climate(params.get("temperature"))
-            self.command_owners[result["id"]] = (app["id"], app["user_id"])
-            self.store.event("vehicle.command.accepted", result, app["id"], app["user_id"])
-            return result
-        require(method == "vehicle.command.get", "METHOD_NOT_FOUND", "unknown vehicle method")
-        self._permit(app, "vehicle.climate.write")
-        command_id = text(params.get("command_id"), "command_id", 128)
-        require(self.command_owners.get(command_id) == (app["id"], app["user_id"]),
-                "NOT_FOUND", "command not found")
-        return self.vehicle.command(command_id)
-
     def _resource(self, app, method, params):
         """Resource leases are admitted against live vehicle state before every operation."""
         if method == "resource.acquire":
             profile = params.get("profile", "foreground")
             require(app["state"] != "background" or profile in ("background", "idle"),
                     "INVALID_ARGUMENT", "background app must request background/idle profile")
-            self._admit(params.get("resource"), profile)
+            self.router["vehicle"].admit(params.get("resource"), profile)
             return self.broker.acquire(app, params.get("resource"), params.get("ttl_ms", 30000), profile)
         if method == "resource.renew":
             lease = self.broker.get(app, params.get("lease_id"))
-            self._admit(lease.resource, lease.profile)
+            self.router["vehicle"].admit(lease.resource, lease.profile)
             return self.broker.renew(app, lease.id, params.get("ttl_ms", 30000))
         require(method == "resource.release", "METHOD_NOT_FOUND", "unknown resource method")
         return self.broker.release(app, params.get("lease_id"))
@@ -393,7 +364,7 @@ class Core:
     def _ai(self, app, method, params):
         if method in ("ai.generate", "ai.embed"):
             self._permit(app, method)
-            self._admit("compute.inference", "background" if app["state"] == "background" else "foreground")
+            self.router["vehicle"].admit("compute.inference", "background" if app["state"] == "background" else "foreground")
             return self.runtime.submit(app, params, method.split(".")[1])
         require(method in ("task.get", "task.cancel", "task.forget"), "METHOD_NOT_FOUND", "unknown method")
         require(bool({"ai.generate", "ai.embed"} & set(app["grants"])), "PERMISSION_DENIED", "AI task permission required")
@@ -480,34 +451,7 @@ class Core:
                     self.broker.revoke_app(app_id, "process exited")
                     self.store.db.execute("UPDATE apps SET state='stopped' WHERE id=?", (app_id,))
                     self.store.event("app.process.exited", {"exit_code": code}, app_id, row["user_id"])
-            self._poll_vehicle()
-
-    def _poll_vehicle(self):
-        rows = self.store.db.execute("SELECT * FROM subscriptions").fetchall()
-        for row in rows:
-            try:
-                app = self._resolve_app(row["app_id"], row["user_id"])
-                self._permit(app, self.vehicle.SIGNAL_PERMISSIONS[row["signal"]])
-                value = self.vehicle.read(row["signal"])
-                encoded = encode(value["value"])
-                if encoded != row["last_value"]:
-                    self.store.event("vehicle.signal", value, app["id"], app["user_id"])
-                    self.store.db.execute("UPDATE subscriptions SET last_value=? WHERE app_id=? AND user_id=? AND signal=?",
-                                          (encoded, app["id"], app["user_id"], row["signal"]))
-            except AiosError:
-                continue
-
-    def _admit(self, resource, profile):
-        require(self._vehicle_value("vehicle.state.ignition"), "STATE_RESTRICTED", "vehicle is sleeping")
-        require(not (resource == "camera.semantic" and self._vehicle_value("vehicle.state.speed_kph") > 0),
-                "STATE_RESTRICTED", "reference camera policy requires parked vehicle")
-        require(not (profile in ("background", "idle") and self._vehicle_value("vehicle.energy.battery_percent") < 20),
-                "STATE_RESTRICTED", "background work disabled at low battery")
-
-    def _vehicle_value(self, signal):
-        reading = self.vehicle.read(signal)
-        require(reading.get("quality") in ("valid", "simulated"), "STATE_UNAVAILABLE", "vehicle policy state unavailable")
-        return reading["value"]
+            self.router["vehicle"].poll()
 
     def _transition(self, app, target):
         transitions = {
@@ -523,7 +467,7 @@ class Core:
                     "PERMISSION_DENIED", "background execution not granted")
         if target in ("foreground", "background"):
             require(app["user_id"] in self.active_users, "PERMISSION_DENIED", "inactive user")
-            self._admit(None, target)
+            self.router["vehicle"].admit(None, target)
         # Workflow checkpoints belong to the platform, not arbitrary process heap snapshots.
         checkpoint = target == "suspended" and app["manifest"]["lifecycle"].get("suspend_policy") == "checkpoint"
         if target in ("suspended", "stopped"):
@@ -558,17 +502,6 @@ class Core:
                 self.admin.revoke(app_id, "package activation")
             return self.releases.deploy(package, package["manifest"]["permissions"] if grant_requested else (grants or []), user_id or self.active_user)
 
-    def _enforce_vehicle_policy(self):
-        for lease in list(self.broker.leases.values()):
-            try:
-                self._admit(lease.resource, lease.profile)
-            except AiosError:
-                self.broker._remove(lease, "vehicle state changed")
-        if self._vehicle_value("vehicle.energy.battery_percent") < 20:
-            for row in self.store.db.execute("SELECT * FROM apps WHERE state='background'").fetchall():
-                self._transition(self._app(row), "suspended")
-        self.runtime.tick()
-
     def _media(self, app, method, params):
         resource, permission = {
             "audio.recognize": ("audio.input", "audio.speech.input"),
@@ -577,77 +510,13 @@ class Core:
         }[method]
         self._permit(app, permission)
         lease = self.broker.get(app, params.get("lease_id"), resource)
-        self._admit(resource, lease.profile)
+        self.router["vehicle"].admit(resource, lease.profile)
         if method == "audio.recognize":
             return {"text": self.transcript, "seat": "driver", "simulated": True}
         if method == "audio.speak":
             utterance = text(params.get("text"), "text", 4096)
             return {"state": "simulated", "text": utterance, "audio_emitted": False}
         return {"occupancy": dict(self.occupancy), "simulated": True}
-
-    def _storage(self, app, method, params):
-        self._permit(app, "storage.private")
-        if method.startswith("knowledge."):
-            self._permit(app, "knowledge.read" if method in ("object.search", "object.vector_search") else "knowledge.write")
-        owner = (app["id"], app["user_id"])
-        db = self.store.db
-        if method == "object.index":
-            self._permit(app, "ai.embed")
-            self._admit("compute.inference", "background" if app["state"] == "background" else "foreground")
-            return self.vector_index.index(app, params)
-        if method == "object.vector_search":
-            return self.vector_index.search(app, params)
-        if method == "object.search":
-            query = text(params.get("query"), "query", 256).casefold()
-            rows = db.execute("SELECT key,value,source_key FROM objects WHERE app_id=? AND user_id=? ORDER BY key", owner)
-            matches = []
-            response_bytes = 0
-            truncated = False
-            for row in rows:
-                if query in row["value"].casefold():
-                    response_bytes += len(row["value"].encode()) + 512
-                    if len(matches) == 20 or response_bytes > 2097152:
-                        truncated = True
-                        break
-                    matches.append({"key": row["key"], "value": json.loads(row["value"]), "source_key": row["source_key"]})
-            return {"matches": matches, "retrieval": "lexical", "truncated": truncated}
-        require(method in ("storage.put", "storage.get", "storage.delete", "object.derive"),
-                "METHOD_NOT_FOUND", "unknown storage method")
-        key = text(params.get("key"), "key", 128)
-        if method in ("storage.put", "object.derive"):
-            require("value" in params, "INVALID_ARGUMENT", "value required")
-            value = encode(params["value"])
-            size = len(key.encode()) + len(value.encode())
-            require(size <= 1048576, "QUOTA_EXCEEDED", "single object exceeds 1 MiB")
-            source = None
-            if method == "object.derive":
-                source = text(params.get("source_key"), "source_key", 128)
-                require(source != key, "INVALID_ARGUMENT", "source cannot equal target")
-                row = db.execute("SELECT source_key FROM objects WHERE app_id=? AND user_id=? AND key=?", (*owner, source)).fetchone()
-                require(row is not None and row["source_key"] is None, "NOT_FOUND", "root source required")
-                size += len(source.encode())
-            # Replacing a source invalidates every derived artifact, including old summaries.
-            used = db.execute("SELECT COALESCE(SUM(bytes),0) FROM objects WHERE app_id=? AND user_id=? AND key!=? AND (source_key IS NULL OR source_key!=?)",
-                              (*owner, key, key)).fetchone()[0]
-            require(used + size <= app["manifest"]["resources"].get("storage_quota_bytes", 1048576),
-                    "QUOTA_EXCEEDED", "storage quota exceeded")
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                self.vector_index.invalidate(app, key)
-                db.execute("DELETE FROM objects WHERE app_id=? AND user_id=? AND source_key=?", (*owner, key))
-                db.execute("INSERT OR REPLACE INTO objects VALUES(?,?,?,?,?,?)", (*owner, key, value, size, source))
-                db.execute("COMMIT")
-            except Exception:
-                db.execute("ROLLBACK")
-                raise
-            return {"key": key, "bytes": size}
-        if method == "storage.get":
-            row = db.execute("SELECT value FROM objects WHERE app_id=? AND user_id=? AND key=?", (*owner, key)).fetchone()
-            require(row is not None, "NOT_FOUND", "object not found")
-            return {"key": key, "value": json.loads(row[0])}
-        self.vector_index.invalidate(app, key)
-        deleted = db.execute("DELETE FROM objects WHERE app_id=? AND user_id=? AND (key=? OR source_key=?)", (*owner, key, key)).rowcount
-        return {"deleted": deleted}
 
     def _events(self, app, params):
         cursor = integer(params.get("cursor", 0), "cursor", 0, 2**63 - 1)

@@ -476,7 +476,7 @@ class Platform:
                   "idempotency_key": f"{row['id']}:{label}:{row['generation']}", "model_profile": profile,
                   "timeout_ms": min(wanted_timeout, remaining),
                   "stream": request.get("stream", False) if operation == "generate" else False}
-        self.core._admit("compute.inference", row["priority"])
+        self.core.router["vehicle"].admit("compute.inference", row["priority"])
         # `messages` stays None when there is none: AIRuntime uses `is not None` to decide
         # between the single-prompt path and the messages path, and coercing it here would
         # silently move every plain model call onto generate_messages.
