@@ -126,6 +126,23 @@ class ServiceExposureTests(unittest.TestCase):
             self.assertNotIn(name, METHOD_INDEX,
                              f"executors.{name} is catalogued as an RPC method")
 
+    def test_the_recorder_is_not_reachable_as_a_method(self):
+        """`recording` writes evaluation metrics and declares `internal`.
+
+        An evaluation records itself by running; nothing else may write history. If the
+        recorder's own namespace were catalogued, an application could append rows to the
+        very table `evaluation.trend` and `evaluation.compare` read, and every regression
+        report after that would be describing something the application chose. So this
+        checks the directory name owns no catalogued prefix, rather than that a name it
+        happens to export is absent from a list of names it would have to guess.
+        """
+        path = ROOT / "services" / "recording" / "__init__.py"
+        self.assertEqual(exposed(path), "internal")
+        owned = sorted(name for name in METHOD_INDEX
+                       if name.split(".")[0] == path.parent.name)
+        self.assertEqual(owned, [],
+                         f"services/recording declares internal but owns {owned}")
+
     def test_the_bus_holds_no_namespace_router_of_its_own(self):
         """The bus routes; a service directory decides. `run_api`, `schedule_api` and
         `team_api` lived on the bus as one method each and were the only handle on those

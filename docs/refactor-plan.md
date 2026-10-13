@@ -233,7 +233,7 @@ aios/
 │   ├── team/                                    B  team.* 门面         ← platform.team_api
 │   ├── evaluation/                              B  评估查询
 │   ├── learning/                                A  策略偏好         ← learning/learning.py
-│   ├── recording/                               A  评估指标写入（evaluation 的内部 sink）
+│   ├── recording/                               D  评估指标写入（internal，无 RPC 命名空间）
 │   ├── extensions/                              A  扩展宿主         ← services/extensions.py
 │   ├── network/                                 C  受管 HTTP 代理   ← services/network.py
 │   ├── mcp/                                     C  MCP 网关         ← mcp/gateway.py
@@ -406,7 +406,7 @@ EXPOSURE = "external"          # internal | api | external
 | `memory/memory.py` | `services/memory/` | 6 | 低 |
 | `control/media.py` | `services/media/` | 6 | 中（需注入 lease_lookup 回调） |
 | `services/evaluations.py` 的查询部分 | `services/evaluation/` | 6 | 中（按 `record` / `query` 拆分） |
-| `services/evaluations.py::record` | `services/recording/` | 6 | 中 |
+| `services/evaluations.py::record` | `services/recording/` | 6 | **已完成**（`internal`；并带走 `row_view`，`eval_results` 只在写入侧解码） |
 | `services/scheduler.py` | `services/schedule/` | 6 | 低 |
 | `learning/learning.py` | `services/learning/` | 6 | 低 |
 | `services/extensions.py` | `services/extensions/` | 6 | 低 |

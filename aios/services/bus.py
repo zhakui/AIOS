@@ -29,6 +29,7 @@ from .knowledge.documents import Documents
 from .learning import Learning
 from .mcp import MCP
 from .memory import Memory
+from .recording import Recorder
 from .run import Run
 from .schedule import Schedule
 from .schedule.scheduler import Scheduler
@@ -55,6 +56,7 @@ class Bus:
         self.runs = Runs(self)
         self.scheduler = Scheduler(self)
         self.learning = Learning(self)
+        self.recorder = Recorder(self)
         self.evaluations = Evaluations(self)
         self.extensions = Extensions(core.extension_root, self.skills, self.tools)
         # No built-in Skills ship in code any more. A Skill is the method layer and is
