@@ -52,6 +52,27 @@ class RuntimeV2Tests(unittest.TestCase):
         self.assertEqual(len(history["messages"]), 4)
         self.assertEqual(history["binding"]["seat"], "front_passenger")
 
+    def test_a_finished_task_releases_its_concurrency_slot(self):
+        """Seeing a task succeed must mean the next inference is admitted.
+
+        submit enforces the application concurrency limit by counting 
+untime.active,
+        so the terminal row state and the entry in ctive have to become visible together.
+        They used to be written one lock release apart: _execute finished the task under
+        the store lock, then took the lock again to free the slot. A caller that saw
+        succeeded and immediately submitted the next turn could land in that gap and be
+        refused with QUOTA_EXCEEDED while the runtime was idle - which is what made the
+        suite fail intermittently rather than deterministically.
+        """
+        for i in range(6):
+            task = self.call("ai.generate", prompt="slot-" + str(i),
+                             idempotency_key="slot-" + str(i))
+            result = self.wait(task["id"])
+            self.assertEqual(result["state"], "succeeded")
+            # Observed terminal state and a free slot, checked in the same breath: this is
+            # the pair that has to agree.
+            self.assertNotIn(task["id"], self.core.runtime.active)
+
     def test_cancelled_session_turn_is_not_committed(self):
         backend = BlockingBackend()
         backend.generate_messages = lambda messages, max_tokens, timeout: backend.generate(messages[-1]["content"], max_tokens, timeout)

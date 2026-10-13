@@ -182,6 +182,30 @@ class AIRuntime:
             require("ai." + operation in app["grants"], "PERMISSION_DENIED", "task operation permission revoked")
         return self._view(row)
 
+    def _complete(self, task_id, state, result=None, error=None):
+        """Make a task terminal and release its slot in one critical section.
+
+        The terminal row state and the task's entry in `self.active` have to become visible
+        together. A caller that has been told a task succeeded will immediately submit the
+        next one, and `submit` counts `active` to enforce the application's concurrency
+        limit - so if the slot were freed a lock release later, that submission could be
+        refused with `QUOTA_EXCEEDED` while the runtime was in fact idle. That window was
+        real and showed up as an intermittent failure in the suite, not as a flake in the
+        test: the observable state and the resource accounting disagreed.
+
+        Idempotent: `_finish` is a compare-and-set, so a late caller cannot resurrect a finished
+        task, and the pop is a no-op once the slot is gone. The lease is released by
+        `_finish` itself; only the `active` entry is this method's business.
+
+        Cancellation is deliberately not routed through here. `cancel`, `cancel_app` and the
+        deadline sweep call `_finish` alone, because the worker is still running and
+        `forget` refuses to drop a task whose backend has not exited - that is what keeps
+        the slot occupied for a cancelled task.
+        """
+        with self.store.lock:
+            self._finish(task_id, state, result=result, error=error)
+            self.active.pop(task_id, None)
+
     def _finish(self, task_id, state, result=None, error=None):
         info = self.active.get(task_id)
         result_json = encode(result) if result is not None else None
@@ -293,18 +317,15 @@ class AIRuntime:
                 self.tick()
                 require(self.sources_valid(app, [ref for m in info["messages"] for ref in m.get("refs", [])]), "SOURCE_REVOKED", "session context source invalidated")
                 # _finish is a compare-and-set: late outputs never resurrect a task.
-                self._finish(task_id, "succeeded", result=result)
+                self._complete(task_id, "succeeded", result=result)
         except Exception as exc:
             error = exc.as_dict() if isinstance(exc, AiosError) else {"code": "BACKEND_ERROR", "message": "backend failed"}
-            with self.store.lock:
-                self._finish(task_id, "failed", error=error)
+            self._complete(task_id, "failed", error=error)
         finally:
-            with self.store.lock:
-                info = self.active.pop(task_id, None)
-                if info:
-                    lease = self.broker.leases.get(info["lease_id"])
-                    if lease:
-                        self.broker._remove(lease, "task.finished")
+            # Only reached on an early return (the task was already terminal, or was
+            # cancelled while this worker was running). `_complete` is a no-op otherwise,
+            # which is what lets the normal path release the slot in one step.
+            self._complete(task_id, "interrupted", error={"code": "RUNTIME_SHUTDOWN"})
 
     def close(self):
         with self.store.lock:
