@@ -198,7 +198,7 @@ aios/
 │   ├── runs/
 │   │   ├── engine.py          ← runs/runs.py                 run 引擎（预算/检查点/调度）
 │   │   ├── loop.py            ← runs/loop.py                 循环契约（事件/降级/退避）
-│   │   ├── router.py          ← platform.step 的 kind 分派
+│   │   ├── router.py          ← platform.step 的 kind 分派 + _model/_child
 │   │   └── executors/
 │   │       ├── agent.py       ← steps/agent.py
 │   │       ├── workflow.py    ← steps/workflow.py
@@ -394,7 +394,7 @@ EXPOSURE = "external"          # internal | api | external
 | `runs/runs.py` | `agent/runs/engine.py` | 4 | **高**：枢纽模块 |
 | `runs/loop.py` | `agent/runs/loop.py` | 4 | 中 |
 | `services/steps/*.py` | `agent/runs/executors/*.py` | **5** | **已完成**（`platform` 依赖原样保留，函数签名未变） |
-| `platform.step` 路由 | `agent/runs/router.py` | 5 | **未做** |
+| `platform.step` 路由 | `agent/runs/router.py` | 5 | **已完成** |
 | `workflows/legacy_steps.py::resolve` | `agent/workflow/expr.py` | 4 | 低 |
 | `workflows/legacy_steps.py` 其余 | `agent/workflow/legacy.py` | 4 | 中 |
 | `workflows/root.py` | `agent/workflow/root.py` | 4 | 低 |
@@ -414,7 +414,7 @@ EXPOSURE = "external"          # internal | api | external
 | `mcp/gateway.py` | `services/mcp/` | 6 | 中 |
 | `harness/*` | `services/isolate/` | 6 | 低 |
 | `platform.{run,schedule,team}_api` | `services/{run,schedule,team}/` | 6 | **已完成** |
-| `services/platform.py` | 拆为 `services/bus.py` + `services/{run,schedule,team}/` + `agent/runs/router.py` | **7** | **部分完成**（bus 与三个 facade 已落地；`agent/runs/router.py` 未做） |
+| `services/platform.py` | 拆为 `services/bus.py` + `services/{run,schedule,team}/` + `agent/runs/router.py` | **7** | **已完成** |
 | `core.py::_storage` | `control/router/objects.py` | 7 | 高 |
 | `core.py::_vehicle` 系 | `control/router/vehicle.py` | 7 | 中 |
 | `core.py::_transition` | `control/lifecycle.py` | 7 | 中 |

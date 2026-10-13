@@ -43,7 +43,7 @@ def step_workflow(platform, app, row, request, checkpoint, definition):
         if pending:
             name = pending[0]
             compensation = resolve(nodes[name]["compensation"], context)
-            result = platform._child(app, row, checkpoint, "compensate-" + name, "tool", compensation)
+            result = platform.router._child(app, row, checkpoint, "compensate-" + name, "tool", compensation)
             if result is WAIT:
                 return WAIT
             pending.pop(0)

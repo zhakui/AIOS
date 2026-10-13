@@ -164,7 +164,7 @@ def step_agent(platform, app, row, request, checkpoint, definition):
         # installation's credential, so nothing here can widen what the agent may do.
         params = {"tool_id": target["id"], "arguments": call["arguments"]} if target["kind"] == "tool" \
             else {(target["kind"] + "_id"): target["id"], "input": call["arguments"]}
-        result = platform._child(role, row, checkpoint, "call-" + str(checkpoint["iteration"]) + "-" + str(checkpoint.get("call_index", 0)), target["kind"], params)
+        result = platform.router._child(role, row, checkpoint, "call-" + str(checkpoint["iteration"]) + "-" + str(checkpoint.get("call_index", 0)), target["kind"], params)
         if result is WAIT:
             return WAIT
         checkpoint["messages"].append({"role": "tool", "tool_call_id": call["id"],
@@ -182,7 +182,7 @@ def step_agent(platform, app, row, request, checkpoint, definition):
         if new:
             checkpoint["messages"].append({"role": "user", "content": encode({"team_messages": new})})
             checkpoint["message_cursor"] = max(m["sequence"] for m in new)
-    result = platform._model(role, row, {**request, "model_profile": definition.get("model_profile"),
+    result = platform.router._model(role, row, {**request, "model_profile": definition.get("model_profile"),
                                       "model_category": definition.get("model_category", "generation")}, checkpoint,
                          "reason-" + str(checkpoint["iteration"]), "Agent turn", "agent", checkpoint["messages"], checkpoint["functions"])
     if result is WAIT:

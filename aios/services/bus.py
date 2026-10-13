@@ -1,28 +1,31 @@
-"""The service bus: the router and the durable execution harness behind every method.
+"""The service bus: the router and the assembly behind every method.
 
-`Bus` owns exactly two things. The first is routing - `dispatch` decides which domain owns
-a call, and the namespace facades (`run`, `schedule`, `team`, each in its own package)
-turn a method name into a call on that domain. The second is the shared execution harness:
-the step router that every run kind walks through, the model gateway seam, and the
-reference-validity checks. Everything else in `aios/services` is an independently
-callable service that this bus wires together but does not reimplement.
+`Bus` owns two things. The first is routing - `dispatch` decides which domain owns a call,
+and the namespace facades (`run`, `schedule`, `team`, each in its own package) turn a
+method name into a call on that domain. The second is assembly: constructing every service
+in one place, holding the model gateway seam, and the reference-validity checks that decide
+whether a run's sources are still authorized.
+
+Executing a run is not here. The step router, the model and child-run calls, and the
+executors behind them live in `agent/runs`, so `Bus.step` is only the seam the engine calls.
+Everything else in `aios/services` is an independently callable service that this bus wires
+together but does not reimplement.
 """
 import json
-import time
 
 from ..agent import definitions
-from ..models.gateway import InProcessModelGateway
-from ..agent.runs.engine import Runs, WAIT, TERMINAL
-from ..infra.errors import AiosError, integer, require, text
-from ..infra.database.store import encode
-from ..policy import Assets, digest, permit, schema_check, schema_validate
-from ..models.context import build_context
+from ..agent.runs.engine import Runs
+from ..agent.runs.router import Router
 from ..agent.skills import Skills
 from ..agent.tools.registry import Tools
-from ..agent.runs import executors
-from .knowledge.documents import Documents, parse_document
+from ..infra.database.store import encode
+from ..infra.errors import AiosError, require
+from ..models.context import build_context
+from ..models.gateway import InProcessModelGateway
+from ..policy import Assets, digest, permit
 from .evaluation.evaluation import Evaluations
 from .extensions.extensions import Extensions
+from .knowledge.documents import Documents
 from .learning import Learning
 from .mcp import MCP
 from .memory import Memory
@@ -39,6 +42,7 @@ class Bus:
         self.run = Run(self)
         self.schedule = Schedule(self)
         self.team = Team(self)
+        self.router = Router(self)
         # The one seam between this layer and the model layer. Constructed here rather
         # than reached for as `core.runtime` so the run layer's dependency on the model
         # layer is a named, replaceable thing.
@@ -379,184 +383,6 @@ class Bus:
 
     def context(self, app, params):
         return build_context(self.memory, self.documents, self.core.sessions, self.store, app, params)
-    def _asset_definition(self, app, row, request, checkpoint, kind):
-        """Resolve the definition a run should execute and pin its digest as a source ref."""
-        asset_id = request.get(kind + "_id")
-        if asset_id:
-            if kind == "workflow":
-                # A Workflow is either a registered asset or a document in the external
-                # root; the resolver returns one shape from both, so this stays uniform.
-                workflow = self.resolve_workflow(app, asset_id)
-                self.runs.save(row, checkpoint, refs=[workflow["ref"]])
-                return workflow["definition"]
-            asset = self.assets.get(app, kind, asset_id)
-            definition = asset["definition"]
-            ref = {"kind": "asset", "asset_kind": kind, "id": asset_id, "digest": asset["digest"]}
-            self.runs.save(row, checkpoint, refs=[ref])
-        else:
-            definition = request.get("definition")
-            require(kind == "workflow" and isinstance(definition, dict), "INVALID_ARGUMENT", "asset not registered")
-            definitions.dag(definition)
-        return definition
-
-    def _model(self, app, row, request, checkpoint, label, prompt, operation="generate", messages=None, tools=None):
-        permit(app, "ai.embed" if operation == "embed" else "ai.generate")
-        self.runs.save(row, checkpoint, row["state"], refs=[{"kind": "permission", "id": "ai.embed" if operation == "embed" else "ai.generate"}])
-        pending = checkpoint.get("pending")
-        if pending:
-            require(pending.get("source") == "model" and pending.get("label") == label, "INVALID_STATE", "run pending step mismatch")
-            task = self.model_gateway.get(app, pending["id"])
-            if task["state"] in ("queued", "running"):
-                return WAIT
-            checkpoint.pop("pending", None)
-            self.runs.save(row, checkpoint)
-            require(task["state"] == "succeeded", (task.get("error") or {}).get("code", "MODEL_FAILED"), (task.get("error") or {}).get("message", "model request did not succeed"))
-            return task["result"]
-        category = request.get("model_category") or ("embedding" if operation == "embed" else "generation")
-        profile = self.model_gateway.resolve_profile(app, category, request.get("model_profile"))
-        identity = self.model_gateway.model_identity(profile)
-        pins = checkpoint.setdefault("model_pins", {})
-        require(profile not in pins or pins[profile] == identity, "VERSION_CONFLICT", "model profile changed during a run")
-        pins[profile] = identity
-        output_tokens = 0 if operation == "embed" else integer(request.get("max_tokens", 512), "max_tokens", 1, 4096)
-        charge = {"model_calls": 1, "max_tokens": output_tokens}
-        self.runs.charge(row, charge, check_only=True)
-        # A node may ask for a longer model call than the 60s default, but never past the run deadline.
-        wanted_timeout = integer(request["timeout_ms"], "timeout_ms", 100, 300000) if "timeout_ms" in request else 60000
-        remaining = max(100, int((row["deadline"] - time.time()) * 1000))
-        params = {"input" if operation == "embed" else "prompt": prompt, "max_tokens": max(1, output_tokens),
-                  "idempotency_key": f"{row['id']}:{label}:{row['generation']}", "model_profile": profile,
-                  "timeout_ms": min(wanted_timeout, remaining),
-                  "stream": request.get("stream", False) if operation == "generate" else False}
-        self.core.router["vehicle"].admit("compute.inference", row["priority"])
-        # `messages` stays None when there is none: AIRuntime uses `is not None` to decide
-        # between the single-prompt path and the messages path, and coercing it here would
-        # silently move every plain model call onto generate_messages.
-        task = self.model_gateway.submit(app, params, operation, messages=messages, tools=tools)
-        self.runs.charge(row, charge)
-        context = self.store.db.execute("SELECT context FROM task_context WHERE task_id=?", (task["id"],)).fetchone()
-        self.store.db.execute("UPDATE task_context SET context=? WHERE task_id=?", (encode({**json.loads(context[0]), "run_id": row["id"]}), task["id"]))
-        checkpoint["pending"] = {"source": "model", "id": task["id"], "label": label}
-        self.runs.save(row, checkpoint, "waiting")
-        self.runs.event(row["id"], "model.started", {"profile": profile, "model_identity": identity, "operation": operation, "output_token_reservation": output_tokens})
-        return WAIT
-
-    def _child(self, app, row, checkpoint, label, kind, params):
-        children = checkpoint.setdefault("children", {})
-        if label not in children:
-            child = self.runs.submit(app, kind, params, parent=row, label=label)
-            children[label] = child["id"]
-            self.runs.save(row, checkpoint, "waiting")
-        child = self.runs.row(app, children[label])
-        if child["state"] not in TERMINAL:
-            return WAIT
-        require(child["state"] == "succeeded", "CHILD_FAILED", encode(json.loads(child["error"]) if child["error"] else {"state": child["state"]})[:1024])
-        self.runs.save(row, checkpoint, "running", json.loads(child["refs"]))
-        require(self.refs_valid(app, json.loads(child["refs"])), "SOURCE_REVOKED", "child result invalidated")
-        return json.loads(child["result"]) if child["result"] else None
-
-    def step(self, app, row, request, checkpoint):
-        kind = row["kind"]
-        if kind in ("model", "embedding"):
-            value = text(request.get("input") if kind == "embedding" else request.get("prompt"), "model input", 32768)
-            result = self._model(app, row, request, checkpoint, "model", value, "embed" if kind == "embedding" else "generate", checkpoint.get("session_messages"))
-            if result is not WAIT and request.get("output_schema"):
-                schema_check(request["output_schema"])
-                result["structured"] = json.loads(result["text"])
-                schema_validate(result["structured"], request["output_schema"])
-            return result
-        if kind == "value":
-            return request.get("value")
-        if kind == "wait":
-            text(request.get("topic"), "topic", 128)
-            schema_check(request.get("schema", {}))
-            self.runs.save(row, checkpoint, "waiting_event")
-            self.runs.event(row["id"], "run.waiting_event", {"topic": request["topic"]})
-            return WAIT
-        if kind == "ingest":
-            self.documents.collection(app, request.get("collection_id"), True)
-            if not checkpoint.get("pending"):
-                self.runs.start_external(row, checkpoint, lambda: parse_document(request))
-                return WAIT
-            chunks = self.runs.external_result(row)
-            if chunks is WAIT:
-                return WAIT
-            checkpoint.pop("pending", None)
-            return self.documents.commit(app, request, chunks)
-        if kind == "index":
-            return self.step_index(app, row, request, checkpoint)
-        if kind in ("retrieve", "rag"):
-            return self.step_rag(app, row, request, checkpoint)
-        if kind == "tool":
-            return self.step_tool(app, row, request, checkpoint)
-        if kind == "mcp":
-            return self.step_mcp(app, row, request, checkpoint)
-        if kind == "memory_extract":
-            permit(app, "ai.generate")
-            value = text(request.get("content"), "content", 16384)
-            prompt = 'Extract candidate facts/preferences. Return ONLY JSON {"candidates":[{"kind":"fact","content":"..."}]}. Do not invent information.\n' + value
-            result = self._model(app, row, request, checkpoint, "extract", prompt)
-            if result is WAIT:
-                return WAIT
-            candidates = json.loads(result["text"])
-            schema_validate(candidates, {"type": "object", "required": ["candidates"], "properties": {"candidates": {"type": "array", "maxItems": 16, "items": {"type": "object", "required": ["kind", "content"], "properties": {"kind": {"enum": ["fact", "preference", "episode", "summary"]}, "content": {"type": "string", "maxLength": 16384}}, "additionalProperties": False}}}, "additionalProperties": False})
-            return {**candidates, "committed": False}
-        if kind == "skill":
-            skill, definition, payload = self.skills.prepare(app, request.get("skill_id"), request.get("input", {}))
-            request = {**request, "input": payload}
-            if skill["owner"] == "system":
-                self.runs.save(row, checkpoint, refs=[{"kind": "builtin", "id": skill["id"], "digest": skill["digest"]}])
-            else:
-                self.runs.save(row, checkpoint, refs=[{"kind": "asset", "asset_kind": "skill",
-                                                       "id": skill["id"], "digest": skill["digest"]}])
-            if "workflow" in definition:
-                result = self.step_workflow(app, row, request, checkpoint, definition["workflow"])
-            else:
-                result = self.step_agent(app, row, request, checkpoint, definition)
-            if result is not WAIT and definition.get("output_schema"):
-                schema_validate(result.get("structured", result) if isinstance(result, dict) else result, definition["output_schema"])
-            return result
-        if kind == "agent":
-            return self.step_agent(app, row, request, checkpoint, self._asset_definition(app, row, request, checkpoint, "agent"))
-        if kind == "workflow":
-            return self.step_workflow(app, row, request, checkpoint, self._asset_definition(app, row, request, checkpoint, "workflow"))
-        if kind == "team":
-            return self.step_team(app, row, request, checkpoint, self._asset_definition(app, row, request, checkpoint, "team"))
-        if kind == "evaluation":
-            return self.step_evaluation(app, row, request, checkpoint)
-        raise AiosError("NOT_SUPPORTED", "run kind unavailable")
-
-    def step_index(self, app, row, request, checkpoint):
-        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
-        return executors.index.step_index(self, app, row, request, checkpoint)
-
-    def step_rag(self, app, row, request, checkpoint):
-        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
-        return executors.index.step_rag(self, app, row, request, checkpoint)
-
-    def step_tool(self, app, row, request, checkpoint):
-        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
-        return executors.tool.step_tool(self, app, row, request, checkpoint)
-
-    def step_mcp(self, app, row, request, checkpoint):
-        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
-        return executors.mcp.step_mcp(self, app, row, request, checkpoint)
-
-    def step_agent(self, app, row, request, checkpoint, definition):
-        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
-        return executors.agent.step_agent(self, app, row, request, checkpoint, definition)
-
-    def step_workflow(self, app, row, request, checkpoint, definition):
-        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
-        return executors.workflow.step_workflow(self, app, row, request, checkpoint, definition)
-
-    def step_team(self, app, row, request, checkpoint, definition):
-        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
-        return executors.team.step_team(self, app, row, request, checkpoint, definition)
-
-    def step_evaluation(self, app, row, request, checkpoint):
-        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
-        return executors.evaluation.step_evaluation(self, app, row, request, checkpoint)
 
     def tick(self):
         self.memory.tick()
@@ -576,3 +402,7 @@ class Bus:
         self.store.db.execute("DELETE FROM chunks WHERE document_id IN (SELECT id FROM documents WHERE owner=?)", (installation_id,))
         for table in ("eval_results", "documents", "collections", "memories", "platform_assets", "artifacts", "team_messages", "run_events", "runs"):
             self.store.db.execute(f"DELETE FROM {table} WHERE owner=?", (installation_id,))
+
+    def step(self, app, row, request, checkpoint):
+        """The seam the engine calls. The router decides what one step of a run means."""
+        return self.router.step(app, row, request, checkpoint)

@@ -38,7 +38,7 @@ def step_evaluation(platform, app, row, request, checkpoint):
         return summary
     case = cases[index]
     try:
-        result = platform._child(app, row, checkpoint, "case-" + str(index), "agent", {"agent_id": agent_id, "input": case.get("input", "")})
+        result = platform.router._child(app, row, checkpoint, "case-" + str(index), "agent", {"agent_id": agent_id, "input": case.get("input", "")})
     except AiosError as error:
         if error.code != "CHILD_FAILED":
             raise

@@ -86,6 +86,16 @@ class Documents:
         self.platform = platform
         self.store = platform.core.store
 
+    @staticmethod
+    def parse(params):
+        """Turn an ingest request into chunks, with no platform state involved.
+
+        The run executor calls this through the platform rather than importing the
+        module, so the run domain does not have to reach into a service to parse the
+        document it was asked to ingest.
+        """
+        return parse_document(params)
+
     def collection(self, app, collection_id, write=False):
         text(collection_id, "collection_id", 128)
         row = self.store.db.execute("SELECT * FROM collections WHERE id=?", (collection_id,)).fetchone()

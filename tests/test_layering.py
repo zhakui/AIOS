@@ -174,6 +174,27 @@ class LayeringTests(unittest.TestCase):
         self.assertEqual(wide, [],
                         "a domain package other than services reaches as widely as the bus")
 
+    def test_the_agent_domain_does_not_import_a_service(self):
+        """The run domain reaches a service through the platform, never by importing it.
+
+        `agent/runs/router.py` needs to parse a document while ingesting one, and the
+        obvious way to get at the parser is `from ...services.knowledge.documents import
+        parse_document`. That closes a loop: `services/bus.py` imports the router, so the
+        router importing a service makes the two import each other, and the cycle only
+        survives today because `services/__init__` resolves its names lazily. The parser is
+        reached as `self.documents.parse(...)` instead, and this holds that in place.
+        """
+        offenders = []
+        for path in sorted((ROOT / "agent").rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                stripped = line.strip()
+                if re.search(r"^from\s+\.*services\b", stripped) or \
+                        re.search(r"^import\s+.*\bservices\b", stripped):
+                    offenders.append(f"{path.relative_to(ROOT).as_posix()}:{index}: {stripped}")
+        self.assertEqual(offenders, [], "the agent domain imports a service directly")
+
     def test_services_does_not_name_the_model_layer(self):
         """V2 reaches V1 only through `model_gateway`, never by calling `runtime`.
 
@@ -198,7 +219,7 @@ class LayeringTests(unittest.TestCase):
         self.assertEqual(offenders, [], "services calls the model layer directly")
 
         # and the model dispatch itself goes through the seam
-        step = (ROOT / "services/bus.py").read_text(encoding="utf-8")
+        step = (ROOT / "agent/runs/router.py").read_text(encoding="utf-8")
         self.assertIn("self.model_gateway.submit(", step)
         self.assertIn("self.model_gateway.get(", step)
 

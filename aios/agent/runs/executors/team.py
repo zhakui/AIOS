@@ -23,7 +23,7 @@ def step_team(platform, app, row, request, checkpoint, definition):
     app = copy.deepcopy(app)
     app["_team_id"] = row["id"]
     # Roles are bound to child IDs server-side in the scheduler; no caller-supplied sender.
-    result = platform.step_workflow(app, row, request, checkpoint, graph)
+    result = platform.router.step_workflow(app, row, request, checkpoint, graph)
     for name, item in checkpoint.get("nodes", {}).items():
         if item.get("run_id"):
             child = platform.runs.row(app, item["run_id"])
