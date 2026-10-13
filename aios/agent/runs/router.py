@@ -129,44 +129,89 @@ class Router:
     def _model(self, app, row, request, checkpoint, label, prompt, operation="generate", messages=None, tools=None):
         permit(app, "ai.embed" if operation == "embed" else "ai.generate")
         self.runs.save(row, checkpoint, row["state"], refs=[{"kind": "permission", "id": "ai.embed" if operation == "embed" else "ai.generate"}])
-        pending = checkpoint.get("pending")
-        if pending:
+        task = self._model_task(app, row, request, checkpoint, label, prompt, operation, messages, tools)
+        if task is WAIT:
+            return WAIT
+        require(task["state"] == "succeeded", (task.get("error") or {}).get("code", "MODEL_FAILED"), (task.get("error") or {}).get("message", "model request did not succeed"))
+        return task["result"]
+
+    def _model_task(self, app, row, request, checkpoint, label, prompt, operation, messages, tools):
+        """The model task for this step: started, reused, or WAIT while it runs.
+
+        There are two ways to arrive at a step. Either the checkpoint still points at the
+        call this step started, or it does not - the marker was lost, or the step is being
+        replayed after a recovery. In the second case the call is re-submitted under the
+        same idempotency key, and `runtime.submit` hands back the task that key already ran
+        instead of starting a second one. This is what makes a replay recoverable rather
+        than fatal, and it is why the fingerprint must not contain anything that changes
+        between two attempts of the same step.
+
+        A task that comes back already finished is consumed now. Parking it in `pending` and
+        waiting another tick would revisit the same checkpoint, which is exactly the loop the
+        oscillation guard refuses - so recovery that only stops the `CONFLICT` still killed the
+        run, one step later.
+
+        A reused task is not charged again: charging on the way out would bill one model call
+        per replay rather than per call.
+        """
+        charged = False
+        task = None
+        if checkpoint.get("pending"):
+            pending = checkpoint["pending"]
             require(pending.get("source") == "model" and pending.get("label") == label, "INVALID_STATE", "run pending step mismatch")
             task = self.model_gateway.get(app, pending["id"])
-            if task["state"] in ("queued", "running"):
-                return WAIT
-            checkpoint.pop("pending", None)
-            self.runs.save(row, checkpoint)
-            require(task["state"] == "succeeded", (task.get("error") or {}).get("code", "MODEL_FAILED"), (task.get("error") or {}).get("message", "model request did not succeed"))
-            return task["result"]
-        category = request.get("model_category") or ("embedding" if operation == "embed" else "generation")
-        profile = self.model_gateway.resolve_profile(app, category, request.get("model_profile"))
-        identity = self.model_gateway.model_identity(profile)
-        pins = checkpoint.setdefault("model_pins", {})
-        require(profile not in pins or pins[profile] == identity, "VERSION_CONFLICT", "model profile changed during a run")
-        pins[profile] = identity
-        output_tokens = 0 if operation == "embed" else integer(request.get("max_tokens", 512), "max_tokens", 1, 4096)
-        charge = {"model_calls": 1, "max_tokens": output_tokens}
-        self.runs.charge(row, charge, check_only=True)
-        # A node may ask for a longer model call than the 60s default, but never past the run deadline.
-        wanted_timeout = integer(request["timeout_ms"], "timeout_ms", 100, 300000) if "timeout_ms" in request else 60000
-        remaining = max(100, int((row["deadline"] - time.time()) * 1000))
-        params = {"input" if operation == "embed" else "prompt": prompt, "max_tokens": max(1, output_tokens),
-                  "idempotency_key": f"{row['id']}:{label}:{row['generation']}", "model_profile": profile,
-                  "timeout_ms": min(wanted_timeout, remaining),
-                  "stream": request.get("stream", False) if operation == "generate" else False}
-        self.core.router["vehicle"].admit("compute.inference", row["priority"])
-        # `messages` stays None when there is none: AIRuntime uses `is not None` to decide
-        # between the single-prompt path and the messages path, and coercing it here would
-        # silently move every plain model call onto generate_messages.
-        task = self.model_gateway.submit(app, params, operation, messages=messages, tools=tools)
-        self.runs.charge(row, charge)
-        context = self.store.db.execute("SELECT context FROM task_context WHERE task_id=?", (task["id"],)).fetchone()
-        self.store.db.execute("UPDATE task_context SET context=? WHERE task_id=?", (encode({**json.loads(context[0]), "run_id": row["id"]}), task["id"]))
-        checkpoint["pending"] = {"source": "model", "id": task["id"], "label": label}
-        self.runs.save(row, checkpoint, "waiting")
-        self.runs.event(row["id"], "model.started", {"profile": profile, "model_identity": identity, "operation": operation, "output_token_reservation": output_tokens})
-        return WAIT
+        else:
+            category = request.get("model_category") or ("embedding" if operation == "embed" else "generation")
+            profile = self.model_gateway.resolve_profile(app, category, request.get("model_profile"))
+            identity = self.model_gateway.model_identity(profile)
+            pins = checkpoint.setdefault("model_pins", {})
+            require(profile not in pins or pins[profile] == identity, "VERSION_CONFLICT", "model profile changed during a run")
+            pins[profile] = identity
+            output_tokens = 0 if operation == "embed" else integer(request.get("max_tokens", 512), "max_tokens", 1, 4096)
+            charge = {"model_calls": 1, "max_tokens": output_tokens}
+            self.runs.charge(row, charge, check_only=True)
+            # A node may ask for a longer model call than the 60s default, but never past the run deadline.
+            wanted_timeout = integer(request["timeout_ms"], "timeout_ms", 100, 300000) if "timeout_ms" in request else 60000
+            remaining = max(100, int((row["deadline"] - time.time()) * 1000))
+            key = f"{row['id']}:{label}:{row['generation']}"
+            # Whether this key has already run decides the accounting, not the submit: a
+            # replay that reuses a finished task must not bill the run a second model call.
+            # `runtime.submit` answers with the reused task either way, so the question has
+            # to be asked here, where the key is built.
+            replayed = self.store.db.execute(
+                "SELECT 1 FROM tasks WHERE app_id=? AND user_id=? AND request_key=?",
+                (app["id"], app["user_id"], key)).fetchone() is not None
+            params = {"input" if operation == "embed" else "prompt": prompt, "max_tokens": max(1, output_tokens),
+                      "idempotency_key": key, "model_profile": profile,
+                      "timeout_ms": min(wanted_timeout, remaining),
+                      "stream": request.get("stream", False) if operation == "generate" else False}
+            self.core.router["vehicle"].admit("compute.inference", row["priority"])
+            # `messages` stays None when there is none: AIRuntime uses `is not None` to decide
+            # between the single-prompt path and the messages path, and coercing it here would
+            # silently move every plain model call onto generate_messages.
+            task = self.model_gateway.submit(app, params, operation, messages=messages, tools=tools)
+            if not replayed:
+                self.runs.charge(row, charge)
+                charged = True
+                context = self.store.db.execute("SELECT context FROM task_context WHERE task_id=?", (task["id"],)).fetchone()
+                self.store.db.execute("UPDATE task_context SET context=? WHERE task_id=?", (encode({**json.loads(context[0]), "run_id": row["id"]}), task["id"]))
+        marker = {"source": "model", "id": task["id"], "label": label}
+        if task["state"] in ("queued", "running"):
+            # Still in flight. Only write when the marker is new: while a call is running this
+            # step is re-entered every tick, and rewriting the same value advances `updated`
+            # for nothing.
+            if checkpoint.get("pending") != marker:
+                checkpoint["pending"] = marker
+                self.runs.save(row, checkpoint, "waiting")
+                if charged:
+                    self.runs.event(row["id"], "model.started",
+                                    {"profile": profile, "model_identity": identity,
+                                     "operation": operation,
+                                     "output_token_reservation": output_tokens})
+            return WAIT
+        checkpoint.pop("pending", None)
+        self.runs.save(row, checkpoint)
+        return task
 
 
     def _child(self, app, row, checkpoint, label, kind, params):

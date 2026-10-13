@@ -110,7 +110,13 @@ class AIRuntime:
                     "model profile %r does not declare the 'vision' capability; "
                     "set capabilities:[\"generation\",\"vision\"] on the profile" % profile_name)
             media_parts = self._media_parts(app, media_ids)
-        fingerprint = hashlib.sha256(encode([prompt, max_tokens, timeout_ms, session_id, output_schema, operation, stream, profile_name, messages_override, tools, media_ids]).encode()).hexdigest()
+        # A timeout is a patience bound, not part of what a request *is*. Retrying the same
+        # call with longer patience is the ordinary retry, and `Router._model` clamps
+        # `timeout_ms` to the deadline a run has left, which shrinks with the wall clock -
+        # so including it made the fingerprint change between two attempts of the *same*
+        # step and refused a replay that should have reused the task. What still separates
+        # two requests is the content: prompt, messages, tools, media, limits and profile.
+        fingerprint = hashlib.sha256(encode([prompt, max_tokens, session_id, output_schema, operation, stream, profile_name, messages_override, tools, media_ids]).encode()).hexdigest()
         existing = self.store.db.execute(
             "SELECT * FROM tasks WHERE app_id=? AND user_id=? AND request_key=?",
             (app["id"], app["user_id"], key)).fetchone()

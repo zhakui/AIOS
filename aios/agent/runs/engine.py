@@ -376,19 +376,24 @@ class Runs:
                 if row["state"] == "waiting_event":
                     continue
                 request, checkpoint = json.loads(row["request"]), json.loads(row["checkpoint"])
-                outstanding = self._outstanding(row)
                 result = self.platform.step(app, row, request, checkpoint)
                 self.store.db.execute("UPDATE runs SET updated=? WHERE id=?", (time.time(), row["id"]))
+                # `outstanding` is read *after* the step, from what the step persisted. A
+                # step that starts a model call marks one outstanding in the same tick it
+                # runs, so the pre-step value is stale by then - and a stale `False` paired
+                # with a token the run has visited before is indistinguishable from an
+                # A->B->A cycle, which is how a replayed model step was failed as
+                # `LOOP_OSCILLATING` on the tick it should have recovered on.
+                fresh = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
                 if result is not WAIT:
                     self.stalls.release(row["id"])
-                    fresh = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
                     self.finish(fresh, "succeeded", result)
                     continue
                 # M3/M9: two ways a run can spin without finishing. A stall is an
                 # unchanged checkpoint with nothing outstanding; an oscillation is a
                 # cycle that keeps revisiting states it has already seen. Fail both with
                 # a specific code instead of letting the run burn its whole budget.
-                stall, oscillating = self.stalls.observe(row["id"], progress_token(checkpoint), outstanding)
+                stall, oscillating = self.stalls.observe(row["id"], progress_token(checkpoint), self._outstanding(fresh))
                 if stall >= STALL_LIMIT:
                     self._cancel_work(row)
                     self.finish(row, "failed", error={"code": "LOOP_NO_PROGRESS",
