@@ -417,7 +417,7 @@ EXPOSURE = "external"          # internal | api | external
 | `services/platform.py` | 拆为 `services/bus.py` + `services/{run,schedule,team}/` + `agent/runs/router.py` | **7** | **已完成** |
 | `core.py::_storage` | `control/router/objects.py` | 7 | 高 |
 | `core.py::_vehicle` 系 | `control/router/vehicle.py` | 7 | 中 |
-| `core.py::_transition` | `control/lifecycle.py` | 7 | 中 |
+| `core.py::_transition` | `control/lifecycle.py` | 7 | **已完成** |
 | `core.py` 其余 | `control/core.py` + `control/router/*` | 7 | 中 |
 | `adapters.SimulatedVehicle` | `simulator/vehicle.py` | 7 | **已完成**（`adapters.py` 保留契约：信号表 + `VehicleAdapter`） |
 | `interface/facades.py` | 并入 `sdk/client.py` | 7 | 高（消除 interface↔sdk 循环） |

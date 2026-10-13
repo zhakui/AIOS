@@ -8,12 +8,13 @@ import uuid
 from pathlib import Path
 from ..simulator.vehicle import SimulatedVehicle, UnavailableVehicle
 from .router import ObjectsRouter, VehicleRouter
+from .lifecycle import Lifecycle
 from .admin import Admin
 from .broker import ResourceBroker
 from ..infra.errors import AiosError, integer, require, text
 from ..models import FixtureBackend, backend_from_profile_config
 from ..models import AIRuntime
-from ..infra.database.store import Store, encode, token_hash
+from ..infra.database.store import Store, token_hash
 from .supervisor import Supervisor
 from .releases import Releases
 from ..agent.sessions.sessions import Sessions
@@ -105,6 +106,7 @@ class Core:
         self.platform.extensions.status()
         # Everything Core used to do inline that is not composition, identity or dispatch.
         self.router = {"objects": ObjectsRouter(self), "vehicle": VehicleRouter(self)}
+        self.lifecycle = Lifecycle(self)
 
     def close(self):
         self.closing = True
@@ -481,42 +483,14 @@ class Core:
             self._scheduler = None
 
     def _transition(self, app, target):
-        transitions = {
-            "installed": {"foreground", "stopped"}, "stopped": {"foreground"},
-            "foreground": {"background", "suspended", "stopped"},
-            "background": {"foreground", "suspended", "stopped"},
-            "suspended": {"foreground", "stopped"},
-        }
-        require(isinstance(target, str) and target in transitions.get(app["state"], set()),
-                "INVALID_STATE", "invalid lifecycle transition")
-        if target == "background":
-            require(app["manifest"]["lifecycle"].get("background_allowed", False),
-                    "PERMISSION_DENIED", "background execution not granted")
-        if target in ("foreground", "background"):
-            require(app["user_id"] in self.active_users, "PERMISSION_DENIED", "inactive user")
-            self.router["vehicle"].admit(None, target)
-        # Workflow checkpoints belong to the platform, not arbitrary process heap snapshots.
-        checkpoint = target == "suspended" and app["manifest"]["lifecycle"].get("suspend_policy") == "checkpoint"
-        if target in ("suspended", "stopped"):
-            self.platform.runs.suspend_owner(app["id"], checkpoint)
-            self.network.cancel_app(app["id"])
-            self.supervisor.stop(app["id"])
-            self.runtime.cancel_app(app["id"], "lifecycle transition")
-            self.broker.revoke_app(app["id"], "lifecycle transition")
-        elif app["state"] in ("foreground", "background"):
-            for lease in self.broker.leases.values():
-                if lease.app_id == app["id"]:
-                    lease.profile = target
-        release = self.releases.active(app["id"])
-        if target in ("foreground", "background") and release:
-            require(self.store.db.execute("SELECT 1 FROM meta WHERE key=?", ("android.pending." + app["id"],)).fetchone() is None,
-                    "ANDROID_RECONCILIATION_REQUIRED", "Android install intent pending; retry exact signed package")
-            trusted = self.store.db.execute("SELECT revoked FROM trust_keys WHERE id=?", (release["publisher"],)).fetchone()
-            require(trusted is not None and not trusted[0], "UNTRUSTED_PUBLISHER", "publisher revoked")
-            self.supervisor.start(app, release)
-        self.store.db.execute("UPDATE apps SET state=? WHERE id=?", (target, app["id"]))
-        self.store.event("app.state", {"state": target}, app["id"], app["user_id"])
-        return {"state": target}
+        """Move an installation between lifecycle states.
+
+        The rule itself - which transitions are legal, and what each one has to settle
+        across runs, network, processes, the runtime and resource leases - is in
+        `control/lifecycle.py`. This stays as the entry point because the vehicle router
+        reaches a transition from inside a session event.
+        """
+        return self.lifecycle.transition(app, target)
 
     def deploy(self, token, data, grants=None, grant_requested=False, user_id=None):
         with self.store.lock:

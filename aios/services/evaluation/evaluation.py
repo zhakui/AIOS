@@ -19,7 +19,7 @@ import time
 from ...agent import definitions
 from ...agent.runs.engine import PERMISSIONS
 from ...infra.errors import AiosError, integer, require, text
-from ...policy import permit, readable
+from ...policy import permit
 from ...infra.database.store import encode
 
 # A trend is a series of recorded evaluations; cap it so a long-lived installation cannot

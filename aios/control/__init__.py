@@ -12,8 +12,9 @@ from .adapters import SIGNAL_PERMISSIONS, VehicleAdapter
 from .android_host import AndroidHost
 from .broker import ResourceBroker
 from .core import Core
+from .lifecycle import Lifecycle
 from .releases import Releases
 from .supervisor import Supervisor
 
-__all__ = ["Core", "ResourceBroker", "Supervisor", "Releases", "AndroidHost",
+__all__ = ["Core", "Lifecycle", "ResourceBroker", "Supervisor", "Releases", "AndroidHost",
            "SIGNAL_PERMISSIONS", "VehicleAdapter"]

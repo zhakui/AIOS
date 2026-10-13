@@ -19,7 +19,7 @@ import base64
 import hashlib
 import time
 
-from ...infra.errors import AiosError, integer, require, text
+from ...infra.errors import AiosError, require, text
 from ...policy import permit, state_budget
 
 # Content types a still-image capture path plausibly produces. An allowlist rather than a

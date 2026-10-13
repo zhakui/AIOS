@@ -22,7 +22,7 @@ from ..infra.database.store import encode
 from ..infra.errors import AiosError, require
 from ..models.context import build_context
 from ..models.gateway import InProcessModelGateway
-from ..policy import Assets, digest, permit
+from ..policy import Assets, permit
 from .evaluation.evaluation import Evaluations
 from .extensions.extensions import Extensions
 from .knowledge.documents import Documents

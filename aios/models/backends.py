@@ -1,25 +1,18 @@
-import json
-import hashlib
-import os
-import time
-import urllib.error
-import urllib.request
-from pathlib import Path
-
 """Model backends: the transport adapters that actually talk to a provider.
 
 Nothing here reads configuration; `config.py` does that and calls in.
 """
-import os
-
-from ..infra.errors import AiosError, require
-from ..infra.egress import open_request
-from ..infra.schema import finite_number
+import hashlib
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+from ..infra.egress import open_request
+from ..infra.errors import AiosError, require
+from ..infra.schema import finite_number
 
 
 CLOUD_PROVIDERS = {

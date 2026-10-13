@@ -21,7 +21,7 @@ import time
 
 from ...agent.runs.engine import PERMISSIONS
 from ...infra.errors import AiosError, integer, require, text
-from ...policy import permit, readable
+from ...policy import permit
 from ...infra.database.store import encode
 
 # Longest interval the platform will honour, and the shortest.

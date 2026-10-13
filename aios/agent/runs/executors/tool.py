@@ -3,7 +3,7 @@ import json
 import time
 from ..engine import WAIT
 from ....policy import schema_validate
-from ...tools.registry import MAX_REASON_NOTE_CHARS, MAX_REASON_NOTES, RPC, Tools
+from ...tools.registry import MAX_REASON_NOTE_CHARS, MAX_REASON_NOTES, RPC
 from ....infra.errors import require, text
 from ....infra.database.store import encode
 

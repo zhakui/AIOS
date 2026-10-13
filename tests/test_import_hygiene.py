@@ -1,0 +1,106 @@
+"""The import block of a module must say one thing.
+
+Twice now a migration rewrote a module's imports by appending to the existing block instead
+of replacing it, and both times the damage was invisible to the suite: the module still
+imported, still ran, and still passed. What was left behind was a second import block, a
+module docstring that had stopped being the docstring because imports preceded it, and a
+set of names nothing referenced any more.
+
+None of that changes behaviour, so nothing failed. That is exactly why it needs a test
+rather than a review habit. `pyflakes` reports all of it, but it is not a declared
+dependency and CI runs `unittest`, so the checks below are written against `ast` and the
+source text alone.
+"""
+import ast
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "aios"
+
+# Names a module may import without using them, because they exist to be re-exported.
+REEXPORTED = {"annotations"}
+
+
+def sources():
+    for path in sorted(ROOT.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        yield path
+
+
+def import_bindings(tree):
+    """Every name a top-level import binds, with the statement that bound it."""
+    bindings = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bindings.append((alias.asname or alias.name.rsplit(".", 1)[-1], node))
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                bindings.append((alias.asname or alias.name, node))
+    return bindings
+
+
+class ImportHygieneTests(unittest.TestCase):
+    def test_a_module_docstring_was_not_pushed_out_of_first_position(self):
+        """A docstring after an import block is a bare string, not a docstring.
+
+        `help()` and every doc tool read `__doc__`, which Python only sets when the string
+        is the first statement. `models/backends.py` lost its this way during a migration
+        and nothing noticed, because a module without a docstring still imports and still
+        passes. A module that simply has no docstring is not flagged - only one whose
+        docstring has been displaced past an import block.
+        """
+        offenders = []
+        for path in sources():
+            body = ast.parse(path.read_text(encoding="utf-8")).body
+            if not body:
+                continue
+            first = body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) \
+                    and isinstance(first.value.value, str):
+                continue  # correctly placed
+            # A bare string later in the header, before any def or class, is a docstring
+            # that an import block got in front of.
+            for node in body[1:]:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    break
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) \
+                        and isinstance(node.value.value, str):
+                    offenders.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+                    break
+        self.assertEqual(offenders, [], "a module docstring follows an import block")
+
+    def test_a_name_is_not_imported_twice_at_the_top_level(self):
+        """Two top-level import blocks for one module is an append that forgot to replace.
+
+        Only the top level is checked. A function that imports inside its own body is the
+        lazy-import pattern - `bus.workflow_validator` imports the DAG validator rather than
+        paying for it at module load - and repeating a name there is deliberate.
+        """
+        offenders = []
+        for path in sources():
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            seen = {}
+            for node in tree.body:
+                if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                    continue
+                for alias in node.names:
+                    if alias.name == "*":
+                        continue
+                    name = alias.asname or (alias.name if isinstance(node, ast.Import)
+                                            else alias.name)
+                    if isinstance(node, ast.Import) and not alias.asname:
+                        name = alias.name.rsplit(".", 1)[-1]
+                    if name in seen:
+                        offenders.append(
+                            f"{path.relative_to(ROOT).as_posix()}:{node.lineno}: "
+                            f"{name} already imported at line {seen[name]}")
+                    seen[name] = node.lineno
+        self.assertEqual(offenders, [], "a module imports the same name twice at the top level")
+
+
+if __name__ == "__main__":
+    unittest.main()
