@@ -415,10 +415,11 @@ EXPOSURE = "external"          # internal | api | external
 | `harness/*` | `services/isolate/` | 6 | 低 |
 | `platform.{run,schedule,team}_api` | `services/{run,schedule,team}/` | 6 | **已完成** |
 | `services/platform.py` | 拆为 `services/bus.py` + `services/{run,schedule,team}/` + `agent/runs/router.py` | **7** | **已完成** |
-| `core.py::_storage` | `control/router/objects.py` | 7 | 高 |
-| `core.py::_vehicle` 系 | `control/router/vehicle.py` | 7 | 中 |
+| `core.py::_storage` | `control/router/objects.py` | 7 | **已完成** |
+| `core.py::_vehicle` 系 | `control/router/vehicle.py` | 7 | **已完成** |
 | `core.py::_transition` | `control/lifecycle.py` | 7 | **已完成** |
-| `core.py` 其余 | `control/core.py` + `control/router/*` | 7 | 中 |
+| `core.py` 其余 | `control/core.py` + `control/router/*` | 7 | **已完成**（拆出 ai / artifacts / capabilities / events / network / resource / sensing / session） |
+| `core.py::_media` 的模拟读数 | `simulator/media.py` | 7 | 未做（当前在 `control/router/sensing.py`，权限与 lease 仍在 control） |
 | `adapters.SimulatedVehicle` | `simulator/vehicle.py` | 7 | **已完成**（`adapters.py` 保留契约：信号表 + `VehicleAdapter`） |
 | `interface/facades.py` | 并入 `sdk/client.py` | 7 | 高（消除 interface↔sdk 循环） |
 | `interface/http.py` reaper | 移入 `control/core.py::start()` | 8 | 中 |

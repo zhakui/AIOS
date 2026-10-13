@@ -11,8 +11,6 @@ from ...infra.database.store import encode
 from ...infra.errors import require, text
 
 
-
-
 class ObjectsRouter:
     """Delegated from Core. Calls back for identity and the vector index."""
 

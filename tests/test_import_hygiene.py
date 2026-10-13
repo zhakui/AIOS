@@ -44,6 +44,24 @@ def import_bindings(tree):
 
 
 class ImportHygieneTests(unittest.TestCase):
+    def test_a_source_file_holds_no_control_characters(self):
+        """A stray control byte is invisible in an editor and fatal to the parser.
+
+        A regex replacement written with a non-raw string turned `\\1` into byte 0x01 and
+        rewrote four import lines into `from copy` / `from json`, which is a syntax error
+        only once the file is imported. Anything outside tab, newline and carriage return
+        means the file was written by something that was not careful with escapes.
+        """
+        offenders = []
+        for path in sources():
+            text = path.read_text(encoding="utf-8")
+            for index, line in enumerate(text.splitlines(), 1):
+                stray = [c for c in line if ord(c) < 32 and c != "\t"]
+                if stray:
+                    offenders.append(f"{path.relative_to(ROOT).as_posix()}:{index}: "
+                                     f"{[hex(ord(c)) for c in stray]}")
+        self.assertEqual(offenders, [], "a source file contains a control character")
+
     def test_a_module_docstring_was_not_pushed_out_of_first_position(self):
         """A docstring after an import block is a bare string, not a docstring.
 

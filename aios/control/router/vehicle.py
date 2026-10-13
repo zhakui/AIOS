@@ -4,8 +4,8 @@ Park BEFORE camera work; no background work below 20% charge. These are not rout
 concerns, but they are the admission rules that decide whether a request may reach
 the vehicle at all, so they live beside the dispatcher that applies them.
 """
-from ...infra.errors import AiosError, require, text
 from ...infra.database.store import encode
+from ...infra.errors import AiosError, require, text
 
 
 class VehicleRouter:

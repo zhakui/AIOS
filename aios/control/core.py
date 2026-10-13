@@ -1,3 +1,22 @@
+"""The control plane: authenticate, assemble, dispatch.
+
+`Core` is the composition root and the single door. It builds every subsystem once, turns a
+credential into an identity, and routes a method to whichever router or service owns it.
+Identity comes from the credential and nowhere else - never from `params` - and that rule
+is why `_app_call` takes an app object rather than an app id.
+
+What it deliberately does *not* do any more:
+
+* it does not implement the subsystems it constructs (`control/router/*`,
+  `control/lifecycle.py`, `aios/services/*` each own their own rules),
+* it does not decide what a lifecycle transition means (`control/lifecycle.py`),
+* it does not decide what a method means (`control/router/*`, `services/bus.py`),
+* it does not decide what the vehicle says (`aios/simulator/`),
+* it does not own process state it merely drives (`supervisor`, `releases`).
+
+What is left here is the part that has no other home: construction, authentication, the
+dispatch tables, and the scheduler loop that ticks every subsystem.
+"""
 import hmac
 import json
 import threading
@@ -7,7 +26,8 @@ import os
 import uuid
 from pathlib import Path
 from ..simulator.vehicle import SimulatedVehicle, UnavailableVehicle
-from .router import ObjectsRouter, VehicleRouter
+from .router import (AIRouter, ArtifactsRouter, CapabilitiesRouter, EventsRouter, NetworkRouter,
+                     ObjectsRouter, ResourceRouter, SensingRouter, SessionRouter, VehicleRouter)
 from .lifecycle import Lifecycle
 from .admin import Admin
 from .broker import ResourceBroker
@@ -105,7 +125,13 @@ class Core:
         self.admin = Admin(self)
         self.platform.extensions.status()
         # Everything Core used to do inline that is not composition, identity or dispatch.
-        self.router = {"objects": ObjectsRouter(self), "vehicle": VehicleRouter(self)}
+        self.router = {
+            "ai": AIRouter(self), "artifacts": ArtifactsRouter(self),
+            "capabilities": CapabilitiesRouter(self), "events": EventsRouter(self),
+            "network": NetworkRouter(self), "objects": ObjectsRouter(self),
+            "resource": ResourceRouter(self), "sensing": SensingRouter(self),
+            "session": SessionRouter(self), "vehicle": VehicleRouter(self),
+        }
         self.lifecycle = Lifecycle(self)
 
     def close(self):
@@ -210,172 +236,36 @@ class Core:
             if self.platform.handles(method):
                 return self.platform.dispatch(app, method, params)
             if method.startswith("capabilit"):
-                return self._capabilities(app, method, params)
+                return self.router["capabilities"].handle(app, method, params)
             if method.startswith("session."):
-                return self._session(app, method, params)
+                return self.router["session"].handle(app, method, params)
             if method.startswith("workflow."):
                 # Every workflow method is served by the platform's Workflow service now.
                 # The sequential `workflow.submit` engine is gone.
                 require(self.platform.handles(method), "METHOD_NOT_FOUND", "unknown workflow method")
             if method.startswith("network."):
-                return self._network(app, method, params)
+                return self.router["network"].handle(app, method, params)
             if method.startswith("vehicle."):
                 return self.router["vehicle"].handle(app, method, params)
             if method.startswith("resource."):
-                return self._resource(app, method, params)
+                return self.router["resource"].handle(app, method, params)
             if method.startswith(("ai.", "task.")):
-                return self._ai(app, method, params)
+                return self.router["ai"].handle(app, method, params)
             if method.startswith("storage.") or method.startswith("object."):
                 return self.router["objects"].handle(app, method, params)
             if method in ("audio.recognize", "audio.speak", "camera.analyze"):
-                return self._media(app, method, params)
+                return self.router["sensing"].handle(app, method, params)
             if method == "artifact.get":
                 # Paging a spilled tool result back into the model context. Scoped to runs
                 # the caller owns, so tool.invoke is the only permission that applies.
-                return self._artifact_get(app, params)
+                return self.router["artifacts"].get(app, params)
             if method.startswith("media."):
                 action = method.split(".")[1]
                 require(action in ("put", "get", "list", "delete"), "METHOD_NOT_FOUND", "unknown media method")
                 return getattr(self.media, action)(app, params)
             if method == "events.poll":
-                return self._events(app, params)
+                return self.router["events"].poll(app, params)
             raise AiosError("METHOD_NOT_FOUND", "unknown method")
-
-    def _artifact_get(self, app, params):
-        artifact_id = text(params.get("artifact_id"), "artifact_id", 128)
-        offset = integer(params.get("offset", 0), "offset", 0, 1048576)
-        limit = integer(params.get("limit", 32768), "limit", 1, 65536)
-        rows = self.store.db.execute(
-            "SELECT a.id, a.name, a.content, a.refs FROM artifacts a "
-            "JOIN runs r ON a.run_id = r.id "
-            "WHERE a.id=? AND r.owner=? AND r.user_id=?",
-            (artifact_id, app["id"], app["user_id"])).fetchall()
-        require(rows, "NOT_FOUND", "artifact not found")
-        row = rows[0]
-        require(self.platform.refs_valid(app, json.loads(row["refs"])),
-                "SOURCE_REVOKED", "artifact source invalidated")
-        body = row["content"]
-        return {"artifact_id": row["id"], "name": row["name"], "total_bytes": len(body),
-                "offset": offset, "limit": limit, "content": body[offset:offset + limit]}
-
-    def _capabilities(self, app, method, params):
-        """Discovery of callable capabilities, and invocation through an export."""
-        if method == "capabilities.list":
-            builtins = describe(app["grants"])
-            signals = [signal for signal, permission in self.vehicle.SIGNAL_PERMISSIONS.items() if permission in app["grants"]]
-            for item in builtins:
-                if item["name"] in ("vehicle.read", "vehicle.subscribe", "vehicle.unsubscribe"):
-                    item["signals"] = signals
-            return builtins + [{k: v for k, v in export.items() if k not in ("definition", "provider_grants")}
-                               for export in self._exports(app) if export["permission"] in app["grants"]]
-        require(method == "capability.invoke", "METHOD_NOT_FOUND", "unknown method")
-        name = text(params.get("name"), "name", 100)
-        provider = text(params.get("provider_id"), "provider_id", 128)
-        matches = [e for e in self._exports(app) if e["name"] == name and e["provider_id"] == provider]
-        require(bool(matches), "NOT_FOUND", "exported capability not available")
-        export = matches[0]
-        role = self._export_authority(app, export)
-        inputs = params.get("inputs", params.get("input", {}))
-        schema_validate(inputs, export["schemas"]["input"])
-        # A capability is an exported Workflow, so it runs as one: a DAG on the shared run
-        # harness, which means it gets a budget, a checkpoint, provenance revalidation and
-        # cancellation for free. It used to run on a second engine with none of those.
-        return self.platform.dispatch(role, "workflow.run", {
-            "definition": export["definition"], "input": inputs,
-            # Defaulted rather than required: a DAG node calls this without thinking about
-            # idempotency, and the parent child-run key already makes a node's own
-            # re-submission a no-op.
-            "idempotency_key": params.get("idempotency_key") or uuid.uuid4().hex})
-
-    def _invoked_by(self, role, caller):
-        """Let the caller observe a run it triggered but does not own.
-
-        A capability runs under the provider's identity, so the caller cannot poll it by
-        owner. This is read authority only: it is recorded in the run's frozen authority
-        and checked when the row is read, so it cannot widen what the run may do.
-        """
-        role = copy.deepcopy(role)
-        role["_requester_id"] = caller["id"]
-        return role
-
-    def _export_authority(self, caller, export):
-        """The provider installation, narrowed to what this caller may reach.
-
-        The provider is not the caller and never fully trusts itself here: its grants are
-        intersected with the caller's and with the grants the publisher declared, and its
-        network service list with the caller's. The result must still match the digest
-        that was signed, so swapping or revoking a release cuts the capability off.
-        """
-        self._permit(caller, export["permission"])
-        provider = self._resolve_app(export["provider_id"], caller["user_id"])
-        active = self.releases.active(provider["id"])
-        require(active is not None and active["digest"] == export["digest"],
-                "REVOKED", "provider version changed")
-        trusted = self.store.db.execute(
-            "SELECT revoked FROM trust_keys WHERE id=?", (active["publisher"],)).fetchone()
-        require(trusted is not None and not trusted[0], "REVOKED", "publisher revoked")
-        grants = sorted(set(provider["grants"]) & set(caller["grants"]) & set(export["provider_grants"]))
-        # The caller reaches the capability through `capability.invoke`, not through
-        # `workflow.execute`, so it is not expected to hold that permission. It is added
-        # back for exactly one reason: the DAG has to be runnable. The export's own
-        # permission is deliberately *not* re-added - that would let a capability invoke
-        # itself.
-        grants = sorted(set(grants) | {"workflow.execute"})
-        services = (set(provider["manifest"]["resources"].get("network", {}).get("services", []))
-                    & set(caller["manifest"]["resources"].get("network", {}).get("services", [])))
-        provider = copy.deepcopy(provider)
-        provider["grants"] = grants
-        provider["manifest"]["resources"].setdefault("network", {})["services"] = sorted(services)
-        return self._invoked_by(provider, caller)
-
-    def _session(self, app, method, params):
-        self._permit(app, "ai.session")
-        if method == "session.create":
-            return self.sessions.create(app, params)
-        if method == "session.get":
-            return self.sessions.get(app, params.get("session_id"))
-        if method == "session.close":
-            return self.sessions.close(app, params.get("session_id"))
-        if method in ("session.list", "session.attach", "session.detach", "session.compact", "session.fork"):
-            return getattr(self.sessions, method.split(".")[1])(app, params)
-        require(method in ("session.suspend", "session.resume"), "METHOD_NOT_FOUND", "unknown session method")
-        return self.sessions.transition(app, params.get("session_id"), "active" if method.endswith("resume") else "suspended")
-
-    def _network(self, app, method, params):
-        self._permit(app, "network.request")
-        if method == "network.status":
-            return self.network.status(app)
-        if method == "network.request":
-            return self.network.submit(app, params)
-        require(method in ("network.get", "network.cancel", "network.forget"), "METHOD_NOT_FOUND", "unknown method")
-        return getattr(self.network, method.split(".")[1])(app, params.get("request_id"))
-
-    def _resource(self, app, method, params):
-        """Resource leases are admitted against live vehicle state before every operation."""
-        if method == "resource.acquire":
-            profile = params.get("profile", "foreground")
-            require(app["state"] != "background" or profile in ("background", "idle"),
-                    "INVALID_ARGUMENT", "background app must request background/idle profile")
-            self.router["vehicle"].admit(params.get("resource"), profile)
-            return self.broker.acquire(app, params.get("resource"), params.get("ttl_ms", 30000), profile)
-        if method == "resource.renew":
-            lease = self.broker.get(app, params.get("lease_id"))
-            self.router["vehicle"].admit(lease.resource, lease.profile)
-            return self.broker.renew(app, lease.id, params.get("ttl_ms", 30000))
-        require(method == "resource.release", "METHOD_NOT_FOUND", "unknown resource method")
-        return self.broker.release(app, params.get("lease_id"))
-
-    def _ai(self, app, method, params):
-        if method in ("ai.generate", "ai.embed"):
-            self._permit(app, method)
-            self.router["vehicle"].admit("compute.inference", "background" if app["state"] == "background" else "foreground")
-            return self.runtime.submit(app, params, method.split(".")[1])
-        require(method in ("task.get", "task.cancel", "task.forget"), "METHOD_NOT_FOUND", "unknown method")
-        require(bool({"ai.generate", "ai.embed"} & set(app["grants"])), "PERMISSION_DENIED", "AI task permission required")
-        self.platform.guard_task(app, params.get("task_id"))
-        handler = {"task.get": self.runtime.get, "task.cancel": self.runtime.cancel,
-                   "task.forget": self.runtime.forget}[method]
-        return handler(app, params.get("task_id"))
 
     def _admin_identity(self):
         """Identity recorded for an administrative decision.
@@ -427,14 +317,6 @@ class Core:
         app = self._app(row)
         require(app["state"] in ("foreground", "background"), "INVALID_STATE", "application is not running")
         return app
-
-    def _exports(self, caller):
-        exports = []
-        rows = self.store.db.execute("SELECT a.*,r.exports,r.digest FROM apps a JOIN deployments d ON a.id=d.app_id JOIN releases r ON d.active=r.digest JOIN trust_keys t ON r.publisher=t.id WHERE a.user_id=? AND t.revoked=0 AND a.state IN ('foreground','background')", (caller["user_id"],)).fetchall()
-        for row in rows:
-            for export in json.loads(row["exports"]):
-                exports.append({**export, "provider_id": row["id"], "provider_grants": json.loads(row["grants"]), "digest": row["digest"]})
-        return exports
 
     def tick(self):
         if self.closing:
@@ -502,43 +384,3 @@ class Core:
                 require(existing["state"] in ("installed", "stopped", "suspended"), "INVALID_STATE", "stop application before upgrade")
                 self.admin.revoke(app_id, "package activation")
             return self.releases.deploy(package, package["manifest"]["permissions"] if grant_requested else (grants or []), user_id or self.active_user)
-
-    def _media(self, app, method, params):
-        resource, permission = {
-            "audio.recognize": ("audio.input", "audio.speech.input"),
-            "audio.speak": ("audio.output", "audio.speech.output"),
-            "camera.analyze": ("camera.semantic", "camera.semantic.read"),
-        }[method]
-        self._permit(app, permission)
-        lease = self.broker.get(app, params.get("lease_id"), resource)
-        self.router["vehicle"].admit(resource, lease.profile)
-        if method == "audio.recognize":
-            return {"text": self.transcript, "seat": "driver", "simulated": True}
-        if method == "audio.speak":
-            utterance = text(params.get("text"), "text", 4096)
-            return {"state": "simulated", "text": utterance, "audio_emitted": False}
-        return {"occupancy": dict(self.occupancy), "simulated": True}
-
-    def _events(self, app, params):
-        cursor = integer(params.get("cursor", 0), "cursor", 0, 2**63 - 1)
-        limit = integer(params.get("limit", 100), "limit", 1, 100)
-        rows = self.store.db.execute("SELECT * FROM events WHERE app_id=? AND user_id=? AND seq>? ORDER BY seq LIMIT ?",
-                                    (app["id"], app["user_id"], cursor, limit)).fetchall()
-        def visible(row):
-            if row["type"] == "task.delta":
-                try:
-                    self.platform.guard_task(app, json.loads(row["data"])["task_id"])
-                except AiosError:
-                    return False
-                return "ai.generate" in app["grants"]
-            if row["type"].startswith("vehicle.command."):
-                return "vehicle.climate.write" in app["grants"]
-            if row["type"] == "vehicle.signal":
-                signal = json.loads(row["data"])["signal"]
-                return self.vehicle.SIGNAL_PERMISSIONS.get(signal) in app["grants"]
-            return True
-        events = [{"cursor": r["seq"], "type": r["type"], "data": json.loads(r["data"]), "timestamp": r["created"]}
-                  for r in rows if visible(r)]
-        oldest = self.store.db.execute("SELECT MIN(seq) FROM events").fetchone()[0] or 0
-        return {"events": events, "cursor": rows[-1]["seq"] if rows else cursor,
-                "oldest_cursor": oldest, "gap": cursor > 0 and cursor < oldest - 1}
