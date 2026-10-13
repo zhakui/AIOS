@@ -527,7 +527,7 @@ python -m aios --home .aios call agent.register --params-file agent-with-prompt.
 
 | 形式 | 定义 | 校验器 | 执行者 | 入口 |
 | --- | --- | --- | --- | --- |
-| DAG workflow | `{"nodes": [...]}` | `definitions.dag` | `services/steps/workflow.py`（依赖、when、重试、补偿） | `workflow.run` |
+| DAG workflow | `{"nodes": [...]}` | `definitions.dag` | `agent/runs/executors/workflow.py`（依赖、when、重试、补偿） | `workflow.run` |
 
 表达式语言只有 `$ref` / `$json` / `$concat`，实现在 `workflows/expr.py`。
 

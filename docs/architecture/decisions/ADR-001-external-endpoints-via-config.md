@@ -2,7 +2,7 @@
 
 - **状态**：**作废**（2026-10-09）。被 ADR-004 替代。
 - **作废原因**：本 ADR 为实现空气质量查询新增了内建工具 `builtin.air.quality`、RPC 方法
-  `air.quality` 与 `path_template` 配置字段，并重构了 `services/network.py`。
+  `air.quality` 与 `path_template` 配置字段，并重构了 `services/network/network.py`。
   评审结论是改动面过大——一个领域查询不该改变五个核心文件；且实现上需要在 store 锁内
   同步等待外部 HTTP，与既有 transfer 机制冲突，只能把计量逻辑复制一份。
 - **替代**：ADR-004。同样的问题改由「声明式 Skill / Workflow 组合

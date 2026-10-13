@@ -1,29 +1,38 @@
-"""The import block of a module must say one thing.
+"""Import blocks, and the documents and tests that claim to describe them.
 
-Twice now a migration rewrote a module's imports by appending to the existing block instead
-of replacing it, and both times the damage was invisible to the suite: the module still
-imported, still ran, and still passed. What was left behind was a second import block, a
-module docstring that had stopped being the docstring because imports preceded it, and a
-set of names nothing referenced any more.
+Two kinds of drift are checked here, and both were real.
 
-None of that changes behaviour, so nothing failed. That is exactly why it needs a test
-rather than a review habit. `pyflakes` reports all of it, but it is not a declared
-dependency and CI runs `unittest`, so the checks below are written against `ast` and the
-source text alone.
+Import drift: a migration rewrote a module's imports by appending rather than replacing,
+leaving second import blocks, names nothing referenced, and in `models/backends.py` a module
+docstring pushed past the imports so it stopped being a docstring. None of it changed
+behaviour, which is exactly why the suite passed. A regex replacement written with a
+non-raw string also turned `\\1` into byte 0x01 and rewrote four import lines, which is a
+syntax error only on import.
+
+Documentation drift: 69 doc citations named files the refactor had moved, and 33 rows in
+`docs/traceability.md` named requirement IDs that no requirements document defines. Neither
+kind of stale claim causes a failure, because a wrong path and a wrong ID read exactly like
+right ones - and a traceability document whose code column points at code that is gone is
+worse than one with no code column, because it looks verified.
+
+`pyflakes` reports the import half authoritatively, but it is not a declared dependency and
+CI runs `unittest`, so these checks are written against `ast` and the source text alone.
 """
 import ast
 import re
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "aios"
+
+AIOS = Path(__file__).resolve().parents[1] / "aios"
+REPO = Path(__file__).resolve().parents[1]
 
 # Names a module may import without using them, because they exist to be re-exported.
 REEXPORTED = {"annotations"}
 
 
 def sources():
-    for path in sorted(ROOT.rglob("*.py")):
+    for path in sorted(AIOS.rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
         yield path
@@ -56,20 +65,93 @@ class ImportHygieneTests(unittest.TestCase):
         because it looks verified.
 
         Paths are matched only when they start a repo directory, so a runtime config like
-        `.aios/models.json` is not mistaken for a source citation.
+        `.aios/models.json` is not mistaken for a source citation. A path may be written
+        with the `aios/` prefix or relative to it - `services/steps/workflow.py` names a
+        file that moved just as surely as `aios/services/steps/workflow.py` does, and an
+        earlier version of this check only looked for the prefix and reported the tree
+        clean with 51 such citations still stale.
         """
-        repo = Path(__file__).resolve().parents[1]
-        cite = re.compile(r"(?<![.\w])((?:aios|tests|tools|sdk|contracts)/[\w./-]+\.(?:py|json))")
+        prefixes = (r"(?:aios/)?(?:infra|policy|agent|models|services|control|simulator|"
+                    r"interface|sdk)/|tests/|tools/|contracts/|docs/|sdk/")
+        cite = re.compile(r"(?<![.\w])((?:" + prefixes
+                          + r")[\w./-]+\.(?:py|json))")
 
-        docs = sorted((repo / "docs").rglob("*.md")) + [repo / "README.md"]
+        docs = sorted((REPO / "docs").rglob("*.md")) + [REPO / "README.md"]
+        anchored = ("tests/", "tools/", "contracts/", "docs/", "sdk/")
         stale = []
         for doc in docs:
             text = doc.read_text(encoding="utf-8", errors="replace")
             for match in cite.finditer(text):
-                if not (repo / match.group(1)).exists():
-                    line_no = text[:match.start()].count("\n") + 1
-                    stale.append(f"{doc.relative_to(repo).as_posix()}:{line_no}: {match.group(1)}")
+                cited = match.group(1)
+                as_is = REPO / cited
+                relative = as_is if cited.startswith(anchored) else REPO / "aios" / cited
+                if as_is.exists() or relative.exists():
+                    continue
+                line_no = text[:match.start()].count("\n") + 1
+                stale.append(f"{doc.relative_to(REPO).as_posix()}:{line_no}: {cited}")
         self.assertEqual(stale, [], "a document cites a path that does not exist")
+
+    def test_a_documentation_test_reference_resolves(self):
+        """A test named in a document must be a test that exists.
+
+        `docs/traceability.md` and `docs/design/` cite `tests/x.py::test_y` as the evidence
+        for a requirement. A citation that names a file with no such method reads exactly
+        like one that does, and the first version of this check was tautological for the
+        same reason - it compared names against a catalogue, which could not fail.
+
+        AGENTS.md phase 4 asks for a named test case per design item; this is what stops
+        those names from drifting away from the suite.
+
+        Fenced code blocks are skipped, and so is `AGENTS.md` itself. AGENTS.md is a process
+        specification: its phase 2/3/4 sections demonstrate the *format* of a requirement, an
+        architecture element and a design item with deliberately fictional ids (`SYS-012`,
+        `ARC-005`, `DDS-007`), so the test names in it are template placeholders and could
+        never resolve. Documents that make claims about this codebase live in `docs/` and
+        `README.md`, and those are the ones checked - the same scope as the path check
+        above.
+        """
+        cite = re.compile(r"(tests/[\w./-]+\.py)::(\w+)")
+        unresolved = []
+        for doc in sorted((REPO / "docs").rglob("*.md")) + [REPO / "README.md"]:
+            text = doc.read_text(encoding="utf-8", errors="replace")
+            spans, inside, start = [], False, 0
+            for index, line in enumerate(text.splitlines()):
+                if line.strip().startswith("```"):
+                    if inside:
+                        spans.append((start, index))
+                        inside = False
+                    else:
+                        inside, start = True, index
+            body = [line for number, line in enumerate(text.splitlines(), 1)
+                    if not any(a <= number <= b for a, b in spans)]
+            for match in cite.finditer("\n".join(body)):
+                module, name = match.group(1), match.group(2)
+                path = REPO / module
+                if not path.exists():
+                    unresolved.append(f"{doc.relative_to(REPO).as_posix()}: {module}")
+                elif f"def {name}" not in path.read_text(encoding="utf-8"):
+                    unresolved.append(f"{doc.relative_to(REPO).as_posix()}:{module}::{name}")
+        self.assertEqual(unresolved, [], "a document cites a test that does not exist")
+
+    def test_every_registered_requirement_has_an_architecture_element(self):
+        """AGENTS.md G3: every SFR/NFR must be covered by some ARC element.
+
+        This failed for real. `docs/requirements/` registered two SFR and five NFR;
+        `architecture.md` named three ARC elements and covered six of the seven, leaving
+        NFR-002 with nothing - and nothing said so, because "coverage must be 100%" was
+        asserted in prose rather than checked. Any requirement added from now on that nobody
+        writes an architecture element for will fail here instead.
+        """
+        registered = set()
+        for doc in ("system-requirements.md", "software-requirements.md"):
+            text = (REPO / "docs" / "requirements" / doc).read_text(encoding="utf-8")
+            registered |= set(re.findall(r"### (SFR-\d+|NFR-\d+)", text))
+        self.assertTrue(registered, "no requirements found - the register moved?")
+
+        architecture = (REPO / "docs" / "architecture" / "architecture.md").read_text(encoding="utf-8")
+        uncovered = sorted(name for name in registered if name not in architecture)
+        self.assertEqual(uncovered, [],
+                         "requirements with no architecture element covering them")
 
     def test_a_source_file_holds_no_control_characters(self):
         """A stray control byte is invisible in an editor and fatal to the parser.
@@ -85,7 +167,7 @@ class ImportHygieneTests(unittest.TestCase):
             for index, line in enumerate(text.splitlines(), 1):
                 stray = [c for c in line if ord(c) < 32 and c != "\t"]
                 if stray:
-                    offenders.append(f"{path.relative_to(ROOT).as_posix()}:{index}: "
+                    offenders.append(f"{path.relative_to(AIOS).as_posix()}:{index}: "
                                      f"{[hex(ord(c)) for c in stray]}")
         self.assertEqual(offenders, [], "a source file contains a control character")
 
@@ -114,7 +196,7 @@ class ImportHygieneTests(unittest.TestCase):
                     break
                 if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) \
                         and isinstance(node.value.value, str):
-                    offenders.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+                    offenders.append(f"{path.relative_to(AIOS).as_posix()}:{node.lineno}")
                     break
         self.assertEqual(offenders, [], "a module docstring follows an import block")
 
@@ -141,7 +223,7 @@ class ImportHygieneTests(unittest.TestCase):
                         name = alias.name.rsplit(".", 1)[-1]
                     if name in seen:
                         offenders.append(
-                            f"{path.relative_to(ROOT).as_posix()}:{node.lineno}: "
+                            f"{path.relative_to(AIOS).as_posix()}:{node.lineno}: "
                             f"{name} already imported at line {seen[name]}")
                     seen[name] = node.lineno
         self.assertEqual(offenders, [], "a module imports the same name twice at the top level")

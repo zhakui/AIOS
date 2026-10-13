@@ -9,8 +9,8 @@
 
 | 实现 | 数据表 | RPC | 语义 |
 |---|---|---|---|
-| `rag/documents.py::Documents` | `collections` / `documents` / `chunks` | `knowledge.collection.*`、`knowledge.document.*`、`knowledge.ingest`、`knowledge.index_document`、`knowledge.retrieve`、`rag.*` | 集合与文档知识：切块、BM25 + 余弦检索、带 ref 的 grounded answer |
-| `rag/index.py::VectorIndex` + `core._storage` | `objects` / `vectors` / `index_jobs` | `knowledge.index`、`knowledge.vector_search`、`knowledge.search`、`knowledge.derive` | 私有对象派生知识：把应用自己 `storage.put` 的对象嵌入向量并检索 |
+| `services/knowledge/documents.py::Documents` | `collections` / `documents` / `chunks` | `knowledge.collection.*`、`knowledge.document.*`、`knowledge.ingest`、`knowledge.index_document`、`knowledge.retrieve`、`rag.*` | 集合与文档知识：切块、BM25 + 余弦检索、带 ref 的 grounded answer |
+| `services/objects/index.py::VectorIndex` + `core._storage` | `objects` / `vectors` / `index_jobs` | `knowledge.index`、`knowledge.vector_search`、`knowledge.search`、`knowledge.derive` | 私有对象派生知识：把应用自己 `storage.put` 的对象嵌入向量并检索 |
 
 两者既不同源也不同生命周期，且撞名到了无法自解释的程度：
 
