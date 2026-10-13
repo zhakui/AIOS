@@ -1,11 +1,11 @@
 """Tool execution with the shared invocation gate, network/MCP awaiting, response shaping."""
 import json
 import time
-from ...agent.runs.engine import WAIT
-from ...policy import schema_validate
-from ...agent.tools.registry import MAX_REASON_NOTE_CHARS, MAX_REASON_NOTES, RPC, Tools
-from ...infra.errors import require, text
-from ...infra.database.store import encode
+from ..engine import WAIT
+from ....policy import schema_validate
+from ...tools.registry import MAX_REASON_NOTE_CHARS, MAX_REASON_NOTES, RPC, Tools
+from ....infra.errors import require, text
+from ....infra.database.store import encode
 
 
 def _structured_body(response):

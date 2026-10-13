@@ -1,9 +1,9 @@
 """Team execution: role DAG plus optional supervisor and role-bound identities."""
 import copy
 import json
-from ...agent import definitions
-from ...infra.errors import require
-from ...infra.database.store import encode
+from ... import definitions
+from ....infra.errors import require
+from ....infra.database.store import encode
 
 
 def step_team(platform, app, row, request, checkpoint, definition):

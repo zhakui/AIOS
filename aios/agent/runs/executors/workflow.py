@@ -5,13 +5,13 @@ and routes its events through the closed vocabulary in ``aios.agent.runs.loop``.
 """
 import json
 import time
-from ...agent import definitions
-from ...agent.runs.loop import event, guard, record_progress, retry_backoff, terminate
-from ...agent.runs.engine import TERMINAL, WAIT
-from ...agent.workflow.expr import resolve
-from ...policy import schema_validate
-from ...infra.errors import AiosError, require, text
-from ...infra.database.store import encode
+from ... import definitions
+from ..loop import event, guard, record_progress, retry_backoff, terminate
+from ..engine import TERMINAL, WAIT
+from ...workflow.expr import resolve
+from ....policy import schema_validate
+from ....infra.errors import AiosError, require, text
+from ....infra.database.store import encode
 
 
 def _shared_contract(definition):

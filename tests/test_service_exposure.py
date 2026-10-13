@@ -58,6 +58,15 @@ def exposed(path):
     raise AssertionError("no EXPOSURE in " + str(path))
 
 
+def exported_names(path):
+    """Read a module's `__all__` without importing it."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            return set(ast.literal_eval(node.value))
+    raise AssertionError("no __all__ in " + str(path))
+
+
 class ServiceExposureTests(unittest.TestCase):
     def test_every_service_directory_declares_its_exposure(self):
         missing = []
@@ -106,11 +115,16 @@ class ServiceExposureTests(unittest.TestCase):
                         self.fail(f"{module.relative_to(ROOT).as_posix()}:{index}: {line.strip()}")
 
     def test_the_run_executor_declares_nothing(self):
-        """`steps/` is not a service and must not be classified as one - it is the run
-        harness's executor table, and giving it an exposure would suggest applications
-        can reach it."""
-        text = (ROOT / "services" / "steps" / "__init__.py").read_text(encoding="utf-8")
-        self.assertNotIn("EXPOSURE", text)
+        """`executors/` is not a service and must not be classified as one - it is the run
+        harness's executor table, and giving it an exposure would suggest applications can
+        reach it. It also has no business being catalogued: an executor is reached only by
+        submitting a run, so none of these names may appear in `catalog.METHODS`."""
+        source = (ROOT / "agent" / "runs" / "executors" / "__init__.py").read_text(encoding="utf-8")
+        self.assertNotIn("EXPOSURE", source)
+        exported = exported_names(ROOT / "agent" / "runs" / "executors" / "__init__.py")
+        for name in sorted(exported):
+            self.assertNotIn(name, METHOD_INDEX,
+                             f"executors.{name} is catalogued as an RPC method")
 
     def test_the_bus_holds_no_namespace_router_of_its_own(self):
         """The bus routes; a service directory decides. `run_api`, `schedule_api` and

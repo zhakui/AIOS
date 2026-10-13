@@ -7,12 +7,12 @@ import copy
 import json
 import time
 
-from ...agent.runs.loop import (event, guard, record_degraded, record_progress, should_degrade,
+from ..loop import (event, guard, record_degraded, record_progress, should_degrade,
                            terminate)
-from ...agent.runs.engine import WAIT
-from ...policy import apply_guardrails, permit, schema_validate, uid
-from ...infra.errors import AiosError, require
-from ...infra.database.store import encode
+from ..engine import WAIT
+from ....policy import apply_guardrails, permit, schema_validate, uid
+from ....infra.errors import AiosError, require
+from ....infra.database.store import encode
 
 # The per-turn model context: system prompt + invariants + retrieved context + session
 # history + every tool result so far. 1 MiB is the ceiling; a coding agent's context is

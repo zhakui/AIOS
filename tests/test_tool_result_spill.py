@@ -21,7 +21,7 @@ from pathlib import Path
 
 from aios.control.core import Core
 from aios.models import OpenAICompatibleBackend
-from aios.services.steps.agent import CONTEXT_BUDGET, TOOL_RESULT_INLINE_LIMIT
+from aios.agent.runs.executors.agent import CONTEXT_BUDGET, TOOL_RESULT_INLINE_LIMIT
 from aios.infra.database.store import encode
 from tests.test_core import ADMIN, manifest
 

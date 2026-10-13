@@ -393,8 +393,8 @@ EXPOSURE = "external"          # internal | api | external
 | `assets/definitions.py` | `agent/definitions.py` | 2 | 低 |
 | `runs/runs.py` | `agent/runs/engine.py` | 4 | **高**：枢纽模块 |
 | `runs/loop.py` | `agent/runs/loop.py` | 4 | 中 |
-| `services/steps/*.py` | `agent/runs/executors/*.py` | **5（最后）** | **高**：需先解耦 `platform` 依赖 |
-| `platform.step` 路由 | `agent/runs/router.py` | 5 | 高 |
+| `services/steps/*.py` | `agent/runs/executors/*.py` | **5** | **已完成**（`platform` 依赖原样保留，函数签名未变） |
+| `platform.step` 路由 | `agent/runs/router.py` | 5 | **未做** |
 | `workflows/legacy_steps.py::resolve` | `agent/workflow/expr.py` | 4 | 低 |
 | `workflows/legacy_steps.py` 其余 | `agent/workflow/legacy.py` | 4 | 中 |
 | `workflows/root.py` | `agent/workflow/root.py` | 4 | 低 |

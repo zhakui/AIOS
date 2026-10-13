@@ -19,7 +19,7 @@ from ..policy import Assets, digest, permit, schema_check, schema_validate
 from ..models.context import build_context
 from ..agent.skills import Skills
 from ..agent.tools.registry import Tools
-from . import steps
+from ..agent.runs import executors
 from .knowledge.documents import Documents, parse_document
 from .evaluation.evaluation import Evaluations
 from .extensions.extensions import Extensions
@@ -527,36 +527,36 @@ class Bus:
         raise AiosError("NOT_SUPPORTED", "run kind unavailable")
 
     def step_index(self, app, row, request, checkpoint):
-        """Delegate to services/steps.py (see that module for the step logic)."""
-        return steps.index.step_index(self, app, row, request, checkpoint)
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.index.step_index(self, app, row, request, checkpoint)
 
     def step_rag(self, app, row, request, checkpoint):
-        """Delegate to services/steps.py (see that module for the step logic)."""
-        return steps.index.step_rag(self, app, row, request, checkpoint)
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.index.step_rag(self, app, row, request, checkpoint)
 
     def step_tool(self, app, row, request, checkpoint):
-        """Delegate to services/steps.py (see that module for the step logic)."""
-        return steps.tool.step_tool(self, app, row, request, checkpoint)
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.tool.step_tool(self, app, row, request, checkpoint)
 
     def step_mcp(self, app, row, request, checkpoint):
-        """Delegate to services/steps.py (see that module for the step logic)."""
-        return steps.mcp.step_mcp(self, app, row, request, checkpoint)
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.mcp.step_mcp(self, app, row, request, checkpoint)
 
     def step_agent(self, app, row, request, checkpoint, definition):
-        """Delegate to services/steps.py (see that module for the step logic)."""
-        return steps.agent.step_agent(self, app, row, request, checkpoint, definition)
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.agent.step_agent(self, app, row, request, checkpoint, definition)
 
     def step_workflow(self, app, row, request, checkpoint, definition):
-        """Delegate to services/steps.py (see that module for the step logic)."""
-        return steps.workflow.step_workflow(self, app, row, request, checkpoint, definition)
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.workflow.step_workflow(self, app, row, request, checkpoint, definition)
 
     def step_team(self, app, row, request, checkpoint, definition):
-        """Delegate to services/steps.py (see that module for the step logic)."""
-        return steps.team.step_team(self, app, row, request, checkpoint, definition)
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.team.step_team(self, app, row, request, checkpoint, definition)
 
     def step_evaluation(self, app, row, request, checkpoint):
-        """Delegate to services/steps.py (see that module for the step logic)."""
-        return steps.evaluation.step_evaluation(self, app, row, request, checkpoint)
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.evaluation.step_evaluation(self, app, row, request, checkpoint)
 
     def tick(self):
         self.memory.tick()
