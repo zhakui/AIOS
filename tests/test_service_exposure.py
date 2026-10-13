@@ -35,7 +35,14 @@ NAMESPACES = {
     "mcp": ("mcp",),
     "schedule": ("schedule",),
     "evaluation": ("evaluation",),
+    "run": ("run",),
+    "team": ("team",),
 }
+
+# Namespaces that moved out of the bus into a service directory of their own. Each is
+# listed here so that a new one cannot be added to the bus without also being given a
+# directory - the point of the split is that the bus routes and the service decides.
+FACADE_NAMESPACES = ("run", "schedule", "team")
 
 
 def exposed(path):
@@ -104,6 +111,30 @@ class ServiceExposureTests(unittest.TestCase):
         can reach it."""
         text = (ROOT / "services" / "steps" / "__init__.py").read_text(encoding="utf-8")
         self.assertNotIn("EXPOSURE", text)
+
+    def test_the_bus_holds_no_namespace_router_of_its_own(self):
+        """The bus routes; a service directory decides. `run_api`, `schedule_api` and
+        `team_api` lived on the bus as one method each and were the only handle on those
+        namespaces - which is why moving them into a facade broke an internal caller in
+        `steps/agent.py` before this test existed. The routing now has to live in the
+        facade, so the bus must not grow the old helper back."""
+        source = (ROOT / "services" / "bus.py").read_text(encoding="utf-8")
+        for namespace in FACADE_NAMESPACES:
+            self.assertNotIn(f"def {namespace}_api", source,
+                             f"services/bus.py still routes {namespace}.* itself")
+            self.assertIn(f"self.{namespace}.handle(app, method, params)", source,
+                          f"services/bus.py does not delegate {namespace}.* to its facade")
+
+    def test_a_facade_forwards_rather_than_copies(self):
+        """A facade forwards to the bus on lookup. Copying the bus's attributes at
+        construction time snapshots a half-built bus, because the bus wires its
+        subsystems after it builds the facades."""
+        for namespace in FACADE_NAMESPACES:
+            source = (ROOT / "services" / namespace / (namespace + ".py")).read_text(encoding="utf-8")
+            self.assertIn("def __getattr__(self, name):", source,
+                          f"services/{namespace} does not forward to the bus")
+            self.assertNotIn("vars(bus)", source,
+                             f"services/{namespace} copies the bus instead of forwarding")
 
 
 if __name__ == "__main__":

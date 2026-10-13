@@ -17,7 +17,7 @@ from ..policy import (Assets, digest, permit, readable, schema_check, schema_val
                         sharing, state_budget, uid)
 
 _LAZY = {
-    "Platform": "platform",
+    "Bus": "bus",
     "Network": "network",
     "Extensions": "extensions",
 }
@@ -34,5 +34,5 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY))
 
 
-__all__ = ["Network", "Platform", "Extensions", "Assets", "digest", "permit", "readable",
+__all__ = ["Bus", "Network", "Extensions", "Assets", "digest", "permit", "readable",
            "schema_check", "schema_validate", "sharing", "state_budget", "uid"]

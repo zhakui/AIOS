@@ -25,7 +25,7 @@ from tests.test_core import ADMIN, manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-DISPATCH_SOURCES = ("aios/control/core.py", "aios/services/platform.py",
+DISPATCH_SOURCES = ("aios/control/core.py", "aios/services/bus.py",
                     "aios/services/media/media.py", "aios/services/network/network.py")
 
 LITERAL = re.compile(r"[\"']([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)[\"']")

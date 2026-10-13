@@ -22,7 +22,7 @@ from ..policy import Approvals, Hooks, schema_validate
 from ..agent.prompts import PromptDocuments
 from ..services.objects.index import VectorIndex
 from ..infra.catalog import METHOD_INDEX, OPERATOR_PREFIXES, contract_info, describe
-from ..services.platform import Platform
+from ..services.bus import Bus
 from ..services.media.media import Media
 from ..agent.workflow.root import WorkflowRoot
 
@@ -92,7 +92,7 @@ class Core:
         # Tool hooks are administrator-configured so every tool call is observed, not
         # just the ones an agent opted into.
         self.tool_hooks = []
-        self.platform = Platform(self)
+        self.platform = Bus(self)
         # External DAG workflows: data files, not shipped-in-code Skills. Loaded after the
         # platform exists because it validates through the platform's DAG validator.
         self.workflow_root = WorkflowRoot(workflow_root or os.path.join(state_dir, "workflows"),

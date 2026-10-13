@@ -198,7 +198,7 @@ class LayeringTests(unittest.TestCase):
         self.assertEqual(offenders, [], "services calls the model layer directly")
 
         # and the model dispatch itself goes through the seam
-        step = (ROOT / "services/platform.py").read_text(encoding="utf-8")
+        step = (ROOT / "services/bus.py").read_text(encoding="utf-8")
         self.assertIn("self.model_gateway.submit(", step)
         self.assertIn("self.model_gateway.get(", step)
 

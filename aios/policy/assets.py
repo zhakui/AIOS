@@ -17,7 +17,8 @@ from ..infra.database import repos
 from ..infra.database.store import encode
 from ..infra.errors import require, text
 from .auth import digest, permit, readable, uid
-from .quotas import sharing, state_budget
+from .quotas import state_budget
+from .sharing import sharing
 
 ASSET_NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]*")
 SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")

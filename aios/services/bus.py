@@ -1,4 +1,12 @@
-"""Independently callable platform services and their shared durable execution harness."""
+"""The service bus: the router and the durable execution harness behind every method.
+
+`Bus` owns exactly two things. The first is routing - `dispatch` decides which domain owns
+a call, and the namespace facades (`run`, `schedule`, `team`, each in its own package)
+turn a method name into a call on that domain. The second is the shared execution harness:
+the step router that every run kind walks through, the model gateway seam, and the
+reference-validity checks. Everything else in `aios/services` is an independently
+callable service that this bus wires together but does not reimplement.
+"""
 import json
 import time
 
@@ -6,25 +14,31 @@ from ..agent import definitions
 from ..models.gateway import InProcessModelGateway
 from ..agent.runs.engine import Runs, WAIT, TERMINAL
 from ..infra.errors import AiosError, integer, require, text
-from .memory import Memory
-from .mcp import MCP
-from ..policy import Assets, digest, permit, schema_check, schema_validate
-from .learning import Learning
-from ..models.context import build_context
-from .knowledge.documents import Documents, parse_document
-from ..agent.skills import Skills
 from ..infra.database.store import encode
+from ..policy import Assets, digest, permit, schema_check, schema_validate
+from ..models.context import build_context
+from ..agent.skills import Skills
 from ..agent.tools.registry import Tools
 from . import steps
-from .extensions.extensions import Extensions
+from .knowledge.documents import Documents, parse_document
 from .evaluation.evaluation import Evaluations
+from .extensions.extensions import Extensions
+from .learning import Learning
+from .mcp import MCP
+from .memory import Memory
+from .run import Run
+from .schedule import Schedule
 from .schedule.scheduler import Scheduler
+from .team import Team
 
 
-class Platform:
+class Bus:
     def __init__(self, core, model_gateway=None):
         self.core, self.store = core, core.store
         self.assets = Assets(self.store)
+        self.run = Run(self)
+        self.schedule = Schedule(self)
+        self.team = Team(self)
         # The one seam between this layer and the model layer. Constructed here rather
         # than reached for as `core.runtime` so the run layer's dependency on the model
         # layer is a named, replaceable thing.
@@ -99,9 +113,9 @@ class Platform:
         domain owns the call, so adding a method means extending one domain helper.
         """
         if method.startswith("run."):
-            return self.run_api(app, method, params)
+            return self.run.handle(app, method, params)
         if method.startswith("schedule."):
-            return self.schedule_api(app, method, params)
+            return self.schedule.handle(app, method, params)
         if method.startswith("memory."):
             return self._memory(app, method, params)
         if method.startswith("knowledge.") or method.startswith("rag."):
@@ -139,7 +153,7 @@ class Platform:
         if method == "evaluation.compare":
             return self.evaluations.compare(app, params)
         if method in ("team.send", "team.messages"):
-            return self.team_api(app, method, params)
+            return self.team.handle(app, method, params)
         if method.startswith("mcp."):
             return self._mcp(app, method, params)
         # `callable` is the canonical asset kind; `tool` is the transitional alias and
@@ -307,68 +321,6 @@ class Platform:
         compiled = to_definition(params["content"].encode("utf-8"))
         return self._resolve_prompts(app, kind, {k: v for k, v in params.items() if k != "content"}
                                      | {"definition": compiled})
-        return self._resolve_prompts(app, kind, {k: v for k, v in params.items() if k != "content"}
-                                     | {"definition": compiled})
-        if action == "catalog":
-            require(kind == "skill", "METHOD_NOT_FOUND", "catalog is a Skill method")
-            return self.skills.catalog(app)
-        if action in ("get", "definition"):
-            permit(app, kind + ".read")
-            return self.skills.get(app, params["skill_id"]) if kind == "skill" else self.assets.get(app, kind, params.get(kind + "_id"))
-        if action == "list":
-            permit(app, kind + ".read")
-            return self.skills.list(app) if kind == "skill" else self.assets.list(app, kind)
-        if action == "share":
-            if kind == "skill":
-                require(self.skills.get(app, params["skill_id"])["owner"] != "system", "PERMISSION_DENIED", "built-in skills cannot be shared")
-            return self.assets.share(app, kind, params.get(kind + "_id"), params.get("readers", []))
-        if action == "revoke":
-            if kind == "skill":
-                require(self.skills.get(app, params["skill_id"])["owner"] != "system", "PERMISSION_DENIED", "built-in skills cannot be revoked")
-            return self.assets.revoke(app, kind, params.get(kind + "_id"))
-        raise AiosError("METHOD_NOT_FOUND", "unknown platform service method")
-
-    def run_api(self, app, method, params):
-        run_id = params.get("run_id")
-        if method == "run.submit":
-            return self.runs.submit(app, params.get("kind", "model"), params.get("request", {}))
-        if method == "run.list":
-            return self.runs.list(app, params)
-        if method in ("run.get", "run.cancel", "run.pause", "run.resume", "run.forget"):
-            return getattr(self.runs, method.split(".")[1])(app, run_id)
-        if method in ("run.events", "run.trace"):
-            return self.runs.events(app, params)
-        if method == "run.signal":
-            return self.runs.signal(app, params)
-        if method == "run.artifacts":
-            row = self.runs.row(app, run_id)
-            self.runs.view(app, row)
-            result = []
-            for artifact in self.store.db.execute("SELECT * FROM artifacts WHERE run_id=?", (run_id,)):
-                valid = self.refs_valid(app, json.loads(artifact["refs"]))
-                result.append({"id": artifact["id"], "name": artifact["name"], "content": json.loads(artifact["content"]) if valid else None, "redacted": not valid})
-            return result
-        if method == "run.replay":
-            row = self.runs.row(app, run_id)
-            require(row["state"] in TERMINAL, "INVALID_STATE", "replay requires a terminal run")
-            # Recorded replay does not repeat effects or call a model.
-            return {"mode": "recorded", "run": self.runs.view(app, row), "trace": self.runs.events(app, params)}
-        raise AiosError("METHOD_NOT_FOUND", "unknown run method")
-
-    def schedule_api(self, app, method, params):
-        """Periodic schedules. A schedule holds no authority: it names a run kind, and the
-        run is authorised by the owning installation's credential when it fires."""
-        if method == "schedule.create":
-            return self.scheduler.create(app, params)
-        if method == "schedule.list":
-            return self.scheduler.list(app, params)
-        if method == "schedule.get":
-            return self.scheduler.get(app, params)
-        if method == "schedule.update":
-            return self.scheduler.update(app, params)
-        if method == "schedule.delete":
-            return self.scheduler.delete(app, params)
-        raise AiosError("METHOD_NOT_FOUND", "unknown schedule method")
 
     def refs_valid(self, app, refs, seen=None):
         if not isinstance(refs, list) or len(refs) > 512:
@@ -601,28 +553,6 @@ class Platform:
     def step_team(self, app, row, request, checkpoint, definition):
         """Delegate to services/steps.py (see that module for the step logic)."""
         return steps.team.step_team(self, app, row, request, checkpoint, definition)
-
-    def team_api(self, app, method, params):
-        permit(app, "team.run")
-        run_id = app.get("_team_id", params.get("run_id"))
-        row = self.runs.row(app, run_id)
-        require(row["kind"] == "team", "INVALID_ARGUMENT", "not a Team run")
-        request = json.loads(row["request"])
-        definition = self.assets.get(app, "team", request["team_id"])["definition"]
-        names = {r["name"] for r in definition["agents"]} | ({"supervisor"} if definition.get("supervisor") else set())
-        if method == "team.send":
-            require(row["state"] not in TERMINAL, "INVALID_STATE", "Team already ended")
-            recipient = params.get("to", "*")
-            require(recipient == "*" or recipient in names, "INVALID_ARGUMENT", "unknown recipient")
-            content = text(params.get("content"), "content", 8192)
-            count = self.store.db.execute("SELECT COUNT(*) FROM team_messages WHERE run_id=?", (run_id,)).fetchone()[0]
-            require(count < 128, "QUOTA_EXCEEDED", "Team message budget exceeded")
-            sender = app.get("_role", "application")
-            self.store.db.execute("INSERT INTO team_messages(run_id,owner,user_id,sender,recipient,content,created) VALUES(?,?,?,?,?,?,?)", (run_id, app["id"], app["user_id"], sender, recipient, content, time.time()))
-            return {"sent": True, "sender": sender}
-        rows = self.store.db.execute("SELECT * FROM team_messages WHERE run_id=? ORDER BY seq", (run_id,)).fetchall()
-        return [{"sequence": r["seq"], "sender": r["sender"], "to": r["recipient"], "content": r["content"]} for r in rows
-                if not app.get("_role") or r["recipient"] in ("*", app["_role"]) or r["sender"] == app["_role"]]
 
     def step_evaluation(self, app, row, request, checkpoint):
         """Delegate to services/steps.py (see that module for the step logic)."""

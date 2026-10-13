@@ -176,7 +176,7 @@ def step_agent(platform, app, row, request, checkpoint, definition):
                         {"tool": call["name"], "iteration": checkpoint["iteration"]})
         return WAIT
     if role.get("_team_id"):
-        messages = platform.team_api(role, "team.messages", {"run_id": role["_team_id"]})
+        messages = platform.team.handle(role, "team.messages", {"run_id": role["_team_id"]})
         last = checkpoint.get("message_cursor", 0)
         new = [m for m in messages if m["sequence"] > last]
         if new:

@@ -228,9 +228,9 @@ aios/
 │   ├── knowledge/                               B  知识集合与文档   ← rag/documents.py
 │   ├── objects/                                 B  私有对象派生知识 ← rag/index.py
 │   ├── media/                                   B  静态图像存储     ← control/media.py
-│   ├── run/                                     B  run 生命周期门面 ← platform.run_api
-│   ├── schedule/                                B  周期调度         ← services/scheduler.py
-│   ├── team/                                    B  团队消息         ← platform.team_api
+│   ├── run/                                     B  run.* 生命周期门面   ← platform.run_api
+│   ├── schedule/                                B  schedule.* 门面     ← platform.schedule_api
+│   ├── team/                                    B  team.* 门面         ← platform.team_api
 │   ├── evaluation/                              B  评估查询
 │   ├── learning/                                A  策略偏好         ← learning/learning.py
 │   ├── recording/                               A  评估指标写入（evaluation 的内部 sink）
@@ -413,8 +413,8 @@ EXPOSURE = "external"          # internal | api | external
 | `services/network.py` | `services/network/` | 6 | 中 |
 | `mcp/gateway.py` | `services/mcp/` | 6 | 中 |
 | `harness/*` | `services/isolate/` | 6 | 低 |
-| `platform.{run,schedule,team}_api` | `services/{run,schedule,team}/` | 6 | 中 |
-| `services/platform.py` | 拆为 `services/bus.py` + `services/{run,schedule,team}/` + `agent/runs/router.py` | **7（最后）** | **最高** |
+| `platform.{run,schedule,team}_api` | `services/{run,schedule,team}/` | 6 | **已完成** |
+| `services/platform.py` | 拆为 `services/bus.py` + `services/{run,schedule,team}/` + `agent/runs/router.py` | **7** | **部分完成**（bus 与三个 facade 已落地；`agent/runs/router.py` 未做） |
 | `core.py::_storage` | `control/router/objects.py` | 7 | 高 |
 | `core.py::_vehicle` 系 | `control/router/vehicle.py` | 7 | 中 |
 | `core.py::_transition` | `control/lifecycle.py` | 7 | 中 |
