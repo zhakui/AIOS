@@ -3,9 +3,9 @@
     infra (errors/schema/signing/egress/catalog, database, package)
                                                     L0   stateless primitives
     policy                      L1   cross-domain rules: permissions, ACL, guardrails
-    domain packages             L2   runtime, agent, services, skills, tools, rag, memory,
-                                     session, mcp, prompt, workflows, learning
+    domain packages             L2   agent, models, services
     control                     L3   assembly, authentication, resource boundary
+    simulator                   L3   the hardware side of that boundary, fake or absent
     interface / sdk             L4   protocol adapters
 
 A violation is any module in a lower layer importing from a higher one. Three rules were
@@ -18,7 +18,9 @@ broken during the terminology work and are what this file exists to prevent:
    had to be classified together anyway - they are now one.
 
 Cross-layer imports *within* L2 are not forbidden by the rule and are not checked here:
-what matters is that nothing below reaches upward.
+what matters is that nothing below reaches upward. The same holds within L3, which is why
+``control`` may name ``simulator`` - it constructs the adapter and has to know whether the
+attached one is the simulator - while neither may reach into L2 sideways.
 """
 import ast
 import pathlib
@@ -40,6 +42,13 @@ LAYERS = {
     "policy": 1,
     "agent": 2, "models": 2, "services": 2,
     "control": 3,
+    # `simulator` is L3, not L4. It is not a protocol adapter the control plane must not
+    # know about: it is the hardware side of the control plane's own boundary, and the
+    # control plane constructs the default adapter (the one that refuses) and asks whether
+    # the attached adapter is the simulator. An L4 placement would forbid exactly the
+    # construction the design requires, and the fix would be injection at the composition
+    # root, which is a larger change than the layering question is worth on its own.
+    "simulator": 3,
     "interface": 4, "sdk": 4,
 }
 
@@ -104,16 +113,39 @@ class LayeringTests(unittest.TestCase):
                          "policy reaches a domain package")
 
     def test_adapters_do_not_import_the_control_plane(self):
-        """`interface/` is a protocol adapter: it may call into control, never the reverse."""
+        """An adapter layer may call into control; control may never call back into it.
+
+        `interface/` and `sdk/` adapt a protocol and sit above the control plane for the
+        same reason: the control plane decides what is allowed, so an adapter it imported
+        would be a dependency pointing back at the thing it exists to isolate.
+        """
+        adapter_layers = {"interface", "sdk"}
         offenders = []
         for path in sorted((ROOT / "control").rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
             relative = path.relative_to(ROOT)
             for target in imports_of(path, relative):
-                if target.startswith("aios.interface") or target.startswith("aios.sdk"):
+                if target.split(".")[1:2] and target.split(".")[1] in adapter_layers:
                     offenders.append(relative.as_posix())
-        self.assertEqual(offenders, [], "control imports a protocol adapter")
+        self.assertEqual(offenders, [], "control imports an adapter layer")
+
+    def test_the_simulator_does_not_import_a_domain(self):
+        """A simulator stands in for hardware, so it may not depend on the thing it fakes.
+
+        If `simulator/` reached into `agent/`, `models/` or `services/`, a simulated run
+        would be exercising a different code path from a real one, which is the opposite of
+        what a simulator is for."""
+        domains = {"agent", "models", "services"}
+        sideways = []
+        for path in sorted((ROOT / "simulator").rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            relative = path.relative_to(ROOT)
+            for target in imports_of(path, relative):
+                if target.split(".")[1:2] and target.split(".")[1] in domains:
+                    sideways.append(relative.as_posix())
+        self.assertEqual(sideways, [], "the simulator reaches into a domain package")
 
     def _package_reach(self, layers):
         """For each package, the set of packages it imports that sit in `layers`."""

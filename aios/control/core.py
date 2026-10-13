@@ -6,7 +6,7 @@ import copy
 import os
 import uuid
 from pathlib import Path
-from .adapters import SimulatedVehicle, UnavailableVehicle
+from ..simulator.vehicle import SimulatedVehicle, UnavailableVehicle
 from .router import ObjectsRouter, VehicleRouter
 from .admin import Admin
 from .broker import ResourceBroker

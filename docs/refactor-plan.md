@@ -419,7 +419,7 @@ EXPOSURE = "external"          # internal | api | external
 | `core.py::_vehicle` 系 | `control/router/vehicle.py` | 7 | 中 |
 | `core.py::_transition` | `control/lifecycle.py` | 7 | 中 |
 | `core.py` 其余 | `control/core.py` + `control/router/*` | 7 | 中 |
-| `adapters.SimulatedVehicle` | `simulator/vehicle.py` | 7 | 中 |
+| `adapters.SimulatedVehicle` | `simulator/vehicle.py` | 7 | **已完成**（`adapters.py` 保留契约：信号表 + `VehicleAdapter`） |
 | `interface/facades.py` | 并入 `sdk/client.py` | 7 | 高（消除 interface↔sdk 循环） |
 | `interface/http.py` reaper | 移入 `control/core.py::start()` | 8 | 中 |
 

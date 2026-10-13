@@ -24,7 +24,7 @@ from ..infra.manifest import validate_manifest
 from ..models import backend_from_profile_config
 from ..models import category_of
 from ..infra.database.store import encode, token_hash
-from .adapters import SimulatedVehicle
+from ..simulator.vehicle import SimulatedVehicle
 
 
 class Admin:

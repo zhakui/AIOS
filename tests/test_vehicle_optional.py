@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aios.control.adapters import SimulatedVehicle, UnavailableVehicle
+from aios.simulator.vehicle import SimulatedVehicle, UnavailableVehicle
 from aios.control.core import Core
 from aios.infra.errors import AiosError
 from tests.test_core import ADMIN, manifest
