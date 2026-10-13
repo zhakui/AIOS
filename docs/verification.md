@@ -54,7 +54,7 @@
 
 **P2（网络预算）**
 
-3. `aios/mcp/gateway.py:226` 用**位置式** `INSERT INTO network_usage VALUES(?,?,?,?)`，
+3. `aios/services/mcp/gateway.py:226` 用**位置式** `INSERT INTO network_usage VALUES(?,?,?,?)`，
    隐式依赖表列数。`network_usage` 增加计数字段后 MCP 全部用例崩溃——
    这是被新需求暴露的既有隐患，已改为具名列并让 MCP 与 `network.request`
    共用同一请求计数（否则可绕道 MCP 规避上限）。
@@ -72,10 +72,10 @@
 
 **P0（上一轮）**
 
-9. `aios/services/evaluations.py::record` 把 sqlite 原始行的 `request`/`usage`
+9. `aios/services/recording/recorder.py` 把 sqlite 原始行的 `request`/`usage`
    （JSON 字符串）当 dict 调用 `.get()`，抛 `AttributeError` 被兜底成
    `INTERNAL run execution failed`，导致所有评测运行失败。已改为 `json.loads()`。
-10. `aios/services/platform.py` 的 `handles()` 与资产路由漏了 `dataset.*`，
+10. `aios/services/bus.py` 的 `handles()` 与资产路由漏了 `dataset.*`，
     `dataset.register` 落到 `METHOD_NOT_FOUND`。已补。
 
 **文档漂移**

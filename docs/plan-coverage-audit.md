@@ -93,17 +93,17 @@ managed smoke、cargo、cmake、gradle。以下逐条核对 0.1 审计结论。
 
 | 编号 | 路径与位置 | 说明 |
 |---|---|---|
-| E1 | `aios/core.py:18–30,43–138` | 固定模拟车辆、身份校验、内建 RPC 路由 |
-| E2 | `aios/core.py:140–277` | 车辆准入、逻辑生命周期、管理员安装/授权/卸载/切换用户 |
-| E3 | `aios/core.py:279–360` | 模拟媒体、私有 JSON 存储、词面搜索、事件轮询 |
-| E4 | `aios/broker.py:20–81`、`aios/manifest.py:11–16` | 四种资源、固定容量、租约 |
-| E5 | `aios/runtime.py:13–139` | 两个模型 worker、单次生成、幂等/取消/超时 |
-| E6 | `aios/models.py:15–49` | fixture 回显、单一 OpenAI-compatible 非流式后端 |
-| E7 | `aios/adapters.py:9–85` | 车辆协议类型、七个模拟信号、人工确认温控命令 |
-| E8 | `aios/store.py:19–53` | SQLite、重启标记 interrupted、有限事件日志 |
-| E9 | `aios/manifest.py:19–46` | 当前清单字段与权限白名单 |
-| E10 | `aios/cli.py:24–107`、`aios/package.py:14–57` | CLI、ZIP+散列、仅注册清单 |
-| E11 | `aios/server.py:13–125` | 本地 HTTP 控制面、healthz、鉴权与请求限制 |
+| E1 | `aios/control/core.py:18–30,43–138` | 固定模拟车辆、身份校验、内建 RPC 路由 |
+| E2 | `aios/control/core.py:140–277` | 车辆准入、逻辑生命周期、管理员安装/授权/卸载/切换用户 |
+| E3 | `aios/control/core.py:279–360` | 模拟媒体、私有 JSON 存储、词面搜索、事件轮询 |
+| E4 | `aios/control/broker.py:20–81`、`aios/control/core.py:11–16` | 四种资源、固定容量、租约 |
+| E5 | `aios/models/tasks.py:13–139` | 两个模型 worker、单次生成、幂等/取消/超时 |
+| E6 | `aios/infra/catalog.py:15–49` | fixture 回显、单一 OpenAI-compatible 非流式后端 |
+| E7 | `aios/simulator/vehicle.py:9–85` | 车辆协议类型、七个模拟信号、人工确认温控命令 |
+| E8 | `aios/infra/database/store.py:19–53` | SQLite、重启标记 interrupted、有限事件日志 |
+| E9 | `aios/control/core.py:19–46` | 当前清单字段与权限白名单 |
+| E10 | `aios/interface/cli.py:24–107`、`aios/infra/package/bundle.py:14–57` | CLI、ZIP+散列、仅注册清单 |
+| E11 | `aios/interface/http.py:13–125` | 本地 HTTP 控制面、healthz、鉴权与请求限制 |
 | E12 | `sdk/android/library/src/main/java/io/aios/sdk/AiosClient.java`、`sdk/android/sample/` | Java HTTP SDK 与 Android UI 源码 |
 | E13 | `sdk/rust/src/lib.rs`、`sdk/rust/src/ffi.rs`、`sdk/c/` | Rust SDK、C ABI、C++ 封装 |
 | E14 | `deploy/systemd/`、`deploy/README.md` | 手工部署、固定隔离模板，未联动安装器 |

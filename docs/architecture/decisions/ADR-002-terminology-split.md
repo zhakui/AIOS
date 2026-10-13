@@ -9,7 +9,7 @@
 「服务」一词在本仓库有三义（平台 RPC 命名空间、外部 HTTP 端点、MCP 进程），「工具」一词同时承担
 「实现」与「受权限门控的调用契约」两个职责。更具体的两处结构问题：
 
-1. `aios/skills/definitions.py::skill` 一个 validator 里分了两支——`workflow` 型（DAG）与
+1. `aios/agent/definitions.py::skill` 一个 validator 里分了两支——`workflow` 型（DAG）与
    agent 型（instructions），两套权限推导模型共用一个 `skill.execute` 入口。
 2. Agent 定义只能引用 `tools` 与 `skills`，**没有 `workflows`**。要让模型调用一个 DAG，只能把它
    包装成 Skill。平台明明已有 `workflow.register` / `workflow.run`，却因为 agent 引用不到而被迫

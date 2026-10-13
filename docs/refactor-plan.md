@@ -1,7 +1,7 @@
 # AIOS 代码结构梳理与重构规划
 
 > 状态：**规划阶段，未修改任何代码**。本文只做盘点、分类与方案设计。
-> 依据：`aios/foundation/catalog.py`（135 个方法）、`tests/test_layering.py`（现行分层守卫）、
+> 依据：`aios/infra/catalog.py`（135 个方法）、`tests/test_layering.py`（现行分层守卫）、
 > `contracts/`（契约唯一事实源）、`AGENTS.md` §1 不变式。
 
 ---
@@ -83,7 +83,7 @@ L4  interface, sdk
 | `services/steps/*.py` (8个) | 纯内部执行器（无任何 RPC），**概念属 runs，工程上被 services 依赖阻挡**（搬到 runs 会让 runs 触达 6 个域包，测试立刻红）。 |
 | `workflows/legacy_steps.py` | **与 `steps/workflow.py` 是两套并存的工作流引擎**：DAG vs 顺序 steps，独立表，两套表达式求值器。`workflow.register/run` 在 services，`workflow.run` 在 control。 |
 | `workflows/root.py` | 外部 DAG 文档发现。定位清楚。 |
-| `tools/registry.py` (316) | Callable 注册表。类名 `Tools` 但术语已是 Callable。 |
+| `aios/agent/tools/registry.py` (316) | Callable 注册表。类名 `Tools` 但术语已是 Callable。 |
 | `skills/registry.py` | Skill 目录。与上者同名不同物；且依赖 `tools.registry.RPC`，**skills 无法独立存在**。 |
 
 ### 2.3 服务（三类）
@@ -217,7 +217,7 @@ aios/
 │   │   ├── markdown.py        ← skills/markdown.py
 │   │   └── catalog.py         ← skills/registry.py            registry → catalog
 │   ├── tools/
-│   │   └── registry.py        ← tools/registry.py             Callable 注册表
+│   │   └── registry.py        ← aios/agent/tools/registry.py             Callable 注册表
 │   └── sessions/
 │       └── sessions.py        ← session/sessions.py
 │
@@ -339,7 +339,7 @@ EXPOSURE = "external"          # internal | api | external
 
 | # | 问题 | 位置 |
 |---|---|---|
-| 10 | **L4 反向依赖 L2**：`sdk/client.py:11` 为一个 5 元素常量 import `runtime.ai_runtime`；`facades.py:132,158` 调 `tools.registry` / `skills.markdown` | 违反 `AGENTS.md`「interface/ 不含业务规则」 |
+| 10 | **L4 反向依赖 L2**：`aios/sdk/client.py:11` 为一个 5 元素常量 import `runtime.ai_runtime`；`facades.py:132,158` 调 `tools.registry` / `skills.markdown` | 违反 `AGENTS.md`「interface/ 不含业务规则」 |
 | 11 | **`interface ↔ sdk` 循环依赖** | `cli.py:10` ↔ `client.py:23` |
 | 12 | **`control/` 内含领域逻辑**：`_storage()` 63 行带事务；`media.py` 是完整 B 类服务 | 违反「control/ 只做鉴权、组装与资源/硬件边界」 |
 | 13 | **字符串导入逃过 AST 检查**：`supervisor.py:19` 的 `find_spec("aios.harness.process_host")` | 分层测试看不见这条真实边 |
@@ -365,7 +365,7 @@ EXPOSURE = "external"          # internal | api | external
 |---|---|
 | 24 | "workflow" **5 种含义**：资产种类 / run 种类 / 两种定义格式 / 引擎实例 / 文档来源 |
 | 25 | "asset" **4 种含义**：`assets/` 包（校验器）/ `policy.Assets`（存储）/ 行结构 / 溯源 ref 类型 |
-| 26 | "registry" **3 种含义**：`skills/registry.py` / `tools/registry.py` / `facades.Registry`（SDK 基类） |
+| 26 | "registry" **3 种含义**：`skills/registry.py` / `aios/agent/tools/registry.py` / `facades.Registry`（SDK 基类） |
 | 27 | `KINDS` 是两组不相交常量共用一个名字（DAG 节点种类 vs 工具实现种类） |
 | 28 | "profile" **2 种含义**：模型 profile / 推理优先级 profile（`foreground`/`background`/`idle`），两者同在 `Core` 类里 |
 | 29 | `README.md:254` 仍描述 `aios/agent/` 和 `aios/platform/` —— **两个目录都已不存在** |
@@ -399,7 +399,7 @@ EXPOSURE = "external"          # internal | api | external
 | `workflows/legacy_steps.py` 其余 | `agent/workflow/legacy.py` | 4 | 中 |
 | `workflows/root.py` | `agent/workflow/root.py` | 4 | 低 |
 | `skills/*` | `agent/skills/*`（`registry.py`→`catalog.py`） | 4 | 低 |
-| `tools/registry.py` | `agent/tools/registry.py` | 4 | 低 |
+| `aios/agent/tools/registry.py` | `agent/aios/agent/tools/registry.py` | 4 | 低 |
 | `session/sessions.py` | `agent/sessions/sessions.py` | 4 | 低 |
 | `rag/documents.py` | `services/knowledge/` | 6 | 中 |
 | `rag/index.py` | `services/objects/` | 6 | 中 |
@@ -421,7 +421,7 @@ EXPOSURE = "external"          # internal | api | external
 | `core.py` 其余 | `control/core.py` + `control/router/*` | 7 | **已完成**（拆出 ai / artifacts / capabilities / events / network / resource / sensing / session） |
 | `core.py::_media` 的模拟读数 | `simulator/media.py` | 7 | **已完成**（权限与 lease 判定留在 `control/router/sensing.py`，读数来自设备） |
 | `adapters.SimulatedVehicle` | `simulator/vehicle.py` | 7 | **已完成**（`adapters.py` 保留契约：信号表 + `VehicleAdapter`） |
-| `interface/facades.py` | 并入 `sdk/client.py` | 7 | 高（消除 interface↔sdk 循环） |
+| `interface/facades.py` | 并入 `aios/sdk/client.py` | 7 | 高（消除 interface↔sdk 循环） |
 | `interface/http.py` reaper | 移入 `control/core.py::start()` | 8 | 中 |
 
 ---
@@ -516,7 +516,7 @@ EXPOSURE = "external"          # internal | api | external
 
 | 项 | 内容 |
 |---|---|
-| 改动 | `interface/facades.py` 并入 `sdk/client.py`，消除 `interface ↔ sdk` 循环；`http.py` 的 10Hz reaper 线程移入 `core.start()`；`client.py:11` 对 `runtime.ai_runtime` 的 import 去掉（`TERMINAL` 提到 `infra/`） |
+| 改动 | `interface/facades.py` 并入 `aios/sdk/client.py`，消除 `interface ↔ sdk` 循环；`http.py` 的 10Hz reaper 线程移入 `core.start()`；`client.py:11` 对 `runtime.ai_runtime` 的 import 去掉（`TERMINAL` 提到 `infra/`） |
 | 新增守卫 | L4 不得 import L2 域包；全仓 import 图无环；字符串形式的动态 import 必须声明 |
 | 门禁 | `test_sdk_surface.py` + 全量 |
 | 风险 | 中。C/Rust/Android 三套 SDK 方法表需同步 |

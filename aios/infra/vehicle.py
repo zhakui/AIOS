@@ -1,13 +1,13 @@
-"""The hardware boundary: the signals a platform speaks and the grant each one needs.
+"""The vehicle signal vocabulary, and what an adapter must be able to do.
 
-This is the contract half of the boundary and nothing else. Which signals exist, which
-permission reading one requires, and what an adapter must be able to do are all fixed by
-the platform and are read by the vehicle router, so they live here rather than beside any
-one implementation.
+This is the contract half of the hardware boundary and it belongs here, below both sides.
+`control/` reads it to decide whether a caller may read a signal, and `simulator/`
+implements it; if the table lived in either of those, the two would import each other,
+because the control plane has to construct the default adapter while the adapter has to know
+which signals exist. Keeping it down here means both sides point the same way.
 
-The adapters themselves are not here. `simulator/vehicle.py` has the one that invents
-readings and the one that refuses; a real adapter speaks the same `VehicleAdapter`
-protocol from whatever process the vehicle bus lives in.
+It is a table and a protocol - no behaviour, no state - which is the same kind of thing as
+`states.py` next to it.
 """
 from typing import Protocol
 
@@ -27,6 +27,11 @@ __all__ = ["SIGNAL_PERMISSIONS", "VehicleAdapter"]
 
 
 class VehicleAdapter(Protocol):
+    """What the control plane requires of anything it will read vehicle state from.
+
+    `confirm` is here because a commanded change is only real once the vehicle has reported
+    it back; a simulator that never confirms would leave every climate command pending.
+    """
     name: str
     SIGNAL_PERMISSIONS: dict
 

@@ -37,12 +37,29 @@ NAMESPACES = {
     "evaluation": ("evaluation",),
     "run": ("run",),
     "team": ("team",),
+    "learning": ("learning",),
+}
+
+# Service directories that own no RPC namespace at all. This list is not a convenience: a
+# directory that is in neither `NAMESPACES` nor here is unclassified, and
+# `test_every_service_directory_is_classified` fails. `learning` sat in neither while owning
+# a catalogued namespace and declaring itself `internal`, and nothing objected - the audit
+# only ever looked at the directories somebody remembered to write down.
+NO_NAMESPACE = {
+    "isolate",     # the subprocess boundary; reached by the host, not over RPC
+    "extensions",  # loaded by the extension host, named by a manifest on disk
+    "recording",   # the internal write sink behind `evaluation.run`
 }
 
 # Namespaces that moved out of the bus into a service directory of their own. Each is
 # listed here so that a new one cannot be added to the bus without also being given a
 # directory - the point of the split is that the bus routes and the service decides.
 FACADE_NAMESPACES = ("run", "schedule", "team")
+
+
+def service_directories():
+    return sorted(path.parent.name for path in (ROOT / "services").glob("*/__init__.py")
+                  if path.parent.name != "steps")
 
 
 def exposed(path):
@@ -68,6 +85,23 @@ def exported_names(path):
 
 
 class ServiceExposureTests(unittest.TestCase):
+    def test_every_service_directory_is_classified(self):
+        """A directory in neither list is an unaudited service.
+
+        Every other test in this file walks `NAMESPACES`, so a directory missing from it is
+        checked for having an EXPOSURE constant and for nothing else. `services/learning/`
+        declared itself `internal` while owning the catalogued `learning.*` namespace, and
+        because it was not in the map that no test looked at, the declaration passed. A new
+        service directory has to say which it is.
+        """
+        classified = set(NAMESPACES) | NO_NAMESPACE
+        unclassified = [name for name in service_directories() if name not in classified]
+        self.assertEqual(unclassified, [],
+                         f"service directories neither owning a namespace nor listed in "
+                         f"NO_NAMESPACE: {unclassified}")
+        self.assertEqual(sorted(classified - set(service_directories())), [],
+                         "NAMESPACES/NO_NAMESPACE name a directory that does not exist")
+
     def test_every_service_directory_declares_its_exposure(self):
         missing = []
         for path in sorted((ROOT / "services").glob("*/__init__.py")):

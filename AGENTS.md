@@ -169,7 +169,7 @@ python -m aios --home .aios serve        # 启动 Core（127.0.0.1:8765）
 ```markdown
 ### DDS-007 详细设计：IndexerWorker.index_document
 - **实现**：ARC-005
-- **文件 / 符号**：`aios/services/steps/index.py::IndexerWorker.index_document`
+- **文件 / 符号**：`aios/agent/runs/executors/index.py::IndexerWorker.index_document`
 - **输入**：document_id, expected_revision
 - **输出**：IndexResult{document_id, revision, chunk_count, retrieval_mode}
 - **处理步骤**：
@@ -259,7 +259,7 @@ SYS-###  →  SFR/NFR-###  →  ARC-###  →  DDS-###  →  文件::符号  → 
 
 | 需求 | 架构元素 | 详细设计 | 代码位置 | 测试 |
 |---|---|---|---|---|
-| SYS-012 | ARC-005 | DDS-007 | `aios/services/steps/index.py:120` | `tests/test_index.py::test_index_quota_exceeded` |
+| SYS-012 | ARC-005 | DDS-007 | `aios/agent/runs/executors/index.py:120` | `tests/test_index.py::test_index_quota_exceeded` |
 | NFR-018 | ARC-005 | DDS-007 | 同上 | `tests/test_index.py::test_index_latency_p95` |
 
 规则：

@@ -259,7 +259,7 @@ aios/
 ├── platform/                    # 跨层公共规则：权限、digest、schema、配额、版本化资产
 ├── prompt/                      # 提示文档（system.md/workflow.md）解析渲染 + 上下文装配
 ├── memory/  mcp/  session/  prompt/  harness/  storage/  packaging/  foundation/
-├── sdk/client.py                # Python SDK
+├── aios/sdk/client.py                # Python SDK
 contracts/                       # 01~13 契约与清单/RPC schema；名词定义唯一权威来源 00-glossary.md
 deploy/                          # 部署说明、systemd 模板、车机脚本、模型配置模板
 examples/                        # 参考应用、Skill/扩展/对话示例、提示文档、Android Demo
@@ -343,7 +343,7 @@ python -m aios --home .aios call ai.generate --params '{
 
 每一次运行（含每次从 `WAIT` 恢复）都必须走同一个六阶段循环，规范见
 [`contracts/08-execution-loop.md`](contracts/08-execution-loop.md)，
-实现在 `aios/runs/loop.py`。`agent`、`workflow` 及其余 15 种 run kind 共用，
+实现在 `aios/agent/runs/loop.py`。`agent`、`workflow` 及其余 15 种 run kind 共用，
 执行器不自行实现迭代纪律。
 
 ```

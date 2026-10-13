@@ -12,6 +12,7 @@ dependency and CI runs `unittest`, so the checks below are written against `ast`
 source text alone.
 """
 import ast
+import re
 import unittest
 from pathlib import Path
 
@@ -44,6 +45,32 @@ def import_bindings(tree):
 
 
 class ImportHygieneTests(unittest.TestCase):
+    def test_a_documentation_citation_resolves(self):
+        """A doc that names a file must name one that exists.
+
+        `docs/traceability.md` cited `aios/services/steps/agent.py:82` after that file had
+        moved to `aios/agent/runs/executors/agent.py`, and there were 69 such citations
+        across nine documents by the end of the refactor. None of them caused a failure,
+        because a stale path reads exactly like a true one - and a traceability document
+        whose code column points at code that is gone is worse than one with no code column,
+        because it looks verified.
+
+        Paths are matched only when they start a repo directory, so a runtime config like
+        `.aios/models.json` is not mistaken for a source citation.
+        """
+        repo = Path(__file__).resolve().parents[1]
+        cite = re.compile(r"(?<![.\w])((?:aios|tests|tools|sdk|contracts)/[\w./-]+\.(?:py|json))")
+
+        docs = sorted((repo / "docs").rglob("*.md")) + [repo / "README.md"]
+        stale = []
+        for doc in docs:
+            text = doc.read_text(encoding="utf-8", errors="replace")
+            for match in cite.finditer(text):
+                if not (repo / match.group(1)).exists():
+                    line_no = text[:match.start()].count("\n") + 1
+                    stale.append(f"{doc.relative_to(repo).as_posix()}:{line_no}: {match.group(1)}")
+        self.assertEqual(stale, [], "a document cites a path that does not exist")
+
     def test_a_source_file_holds_no_control_characters(self):
         """A stray control byte is invisible in an editor and fatal to the parser.
 

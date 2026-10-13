@@ -41,7 +41,7 @@ systemd 模板是手工部署起点，尚未自动对接清单和逻辑生命周
 ## 强制执行循环
 
 所有 run kind 共用同一套循环纪律，规范见 `contracts/08-execution-loop.md`，
-可执行实现在 `aios/runs/loop.py`。执行器**不得**自行实现迭代纪律。
+可执行实现在 `aios/agent/runs/loop.py`。执行器**不得**自行实现迭代纪律。
 
 ```
 G Guard → S Select → A Act → O Observe → P Progress → T Terminate
@@ -60,7 +60,7 @@ G Guard → S Select → A Act → O Observe → P Progress → T Terminate
 ## 提示文档
 
 系统提示不写在代码里，而是以可评审的 Markdown 文档（`system.md` /
-`workflow.md`）存在，由 `aios/prompt/documents.py` 解析、校验并确定性渲染
+`workflow.md`）存在，由 `aios/agent/prompts/documents.py` 解析、校验并确定性渲染
 （规范见 `contracts/07-prompt-documents.md`）。
 
 - **解析时机**：在 `agent.register` / `workflow.register` 时解析并内联为

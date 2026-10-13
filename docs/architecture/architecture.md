@@ -44,7 +44,7 @@
 - **状态**：接受（替代 2026-10-09 的首版实现）
 - **背景**：首版为空气质量新增了内建工具 `builtin.air.quality`、RPC 方法 `air.quality`、
   `path_template` 配置字段，并重构了 `services/network.py` 的计量与读响应逻辑、
-  改动了 `prompt/context.py`、`services/steps/agent.py`、`tools/registry.py`、`control/core.py`。
+  改动了 `prompt/context.py`、`services/steps/agent.py`、`aios/agent/tools/registry.py`、`control/core.py`。
   评审结论：改动面过大，且平台已经有等价的表达能力。
 - **备选方案**：
   1. **新增内建工具 + RPC 方法**（首版，已回退）——实现最直白，但一次领域查询就要动

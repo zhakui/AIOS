@@ -13,9 +13,9 @@ import time
 import uuid
 
 from ..infra.errors import AiosError, require
-from ..control.adapters import SIGNAL_PERMISSIONS
+from ..infra.vehicle import SIGNAL_PERMISSIONS, VehicleAdapter
 
-__all__ = ["SimulatedVehicle", "UnavailableVehicle"]
+__all__ = ["SimulatedVehicle", "UnavailableVehicle", "VehicleAdapter"]
 
 
 class SimulatedVehicle:

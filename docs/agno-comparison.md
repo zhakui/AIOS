@@ -158,7 +158,7 @@
    关键取舍：每条指标同时归因 **agent digest** 与 **数据集三元组**，
    只记 agent id 会把"改了提示词"混进"换了模型"的对比里；
    对比拒绝跨数据集版本或跨未命名（位置）用例，避免报出一个看似合理的错数。
-   实现见 `aios/services/evaluations.py`。
+   实现见 `aios/services/evaluation/evaluation.py`。
 
 8. **学习（LearningMachine 等价物）** ✅ 已实现（按前述边界）
    契约 `contracts/11-scheduling-and-learning.md` §3，测试 `tests/test_learning.py`(15)。

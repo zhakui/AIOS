@@ -8,7 +8,7 @@
 
 首版为空气质量查询新增了内建工具 `builtin.air.quality`、RPC 方法 `air.quality`、
 `path_template` 配置字段，并重构了 `services/network.py` 的计量与读响应逻辑，同时改动
-`prompt/context.py`、`services/steps/agent.py`、`tools/registry.py`、`control/core.py`、
+`prompt/context.py`、`services/steps/agent.py`、`aios/agent/tools/registry.py`、`control/core.py`、
 `foundation/catalog.py` 与两份契约。
 
 评审结论是改动面过大：一个领域查询不该改变五个核心文件。而且其中一处实现困难恰好说明了
