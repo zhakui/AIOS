@@ -143,8 +143,7 @@ class Admin:
         self.core.active_users = {user}
         self.core.store.db.execute("INSERT OR REPLACE INTO meta VALUES('active_user',?)", (user,))
         # Cached media samples and unconfirmed commands belong to the prior user.
-        self.core.transcript = ""
-        self.core.occupancy = {}
+        self.core.media_device.set("", {})
         self.core.command_owners.clear()
         if isinstance(self.core.vehicle, SimulatedVehicle):
             self.core.vehicle.commands.clear()
@@ -400,12 +399,10 @@ class Admin:
         return result
 
     def _simulator_media_set(self, params):
-        transcript = text(params.get("transcript", self.core.transcript), "transcript", 4096)
-        occupancy = params.get("occupancy", self.core.occupancy)
-        require(isinstance(occupancy, dict) and set(occupancy) <= {"driver", "front_passenger", "rear_left", "rear_right"}
-                and all(type(v) is bool for v in occupancy.values()), "INVALID_ARGUMENT", "invalid occupancy")
-        self.core.transcript, self.core.occupancy = transcript, occupancy
-        return {"updated": True, "simulated": True}
+        device = self.core.media_device
+        transcript = text(params["transcript"], "transcript", 4096) if "transcript" in params else None
+        occupancy = params.get("occupancy", dict(device.occupancy))
+        return device.set(transcript, occupancy)
 
     # ------------------------------------------------------- authority revocation
     def suspend_all(self, reason):

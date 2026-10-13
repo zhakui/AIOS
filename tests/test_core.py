@@ -187,7 +187,7 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(self.core.broker.leases)
         self.core.dispatch(other, "app.transition", {"state": "foreground"})
         self.error("NOT_FOUND", lambda: self.core.dispatch(other, "storage.get", {"key": "secret"}))
-        self.assertEqual(self.core.transcript, "")
+        self.assertEqual(self.core.media_device.transcript, "")
 
     def test_restart_preserves_storage_and_terminal_tasks_but_stops_apps(self):
         self.call("storage.put", key="persistent", value=42)

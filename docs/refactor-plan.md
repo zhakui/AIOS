@@ -261,7 +261,7 @@ aios/
 │
 ├── simulator/                               # 模拟器（显式化，不再混入 control）
 │   ├── vehicle.py             ← adapters.SimulatedVehicle
-│   └── media.py               ← admin 的 simulator.* 状态
+│   └── media.py               ← 模拟麦克风/摄像头设备（原 Core.transcript / occupancy）
 │
 ├── interface/                               # 协议适配 (L4)
 │   ├── cli.py
@@ -419,7 +419,7 @@ EXPOSURE = "external"          # internal | api | external
 | `core.py::_vehicle` 系 | `control/router/vehicle.py` | 7 | **已完成** |
 | `core.py::_transition` | `control/lifecycle.py` | 7 | **已完成** |
 | `core.py` 其余 | `control/core.py` + `control/router/*` | 7 | **已完成**（拆出 ai / artifacts / capabilities / events / network / resource / sensing / session） |
-| `core.py::_media` 的模拟读数 | `simulator/media.py` | 7 | 未做（当前在 `control/router/sensing.py`，权限与 lease 仍在 control） |
+| `core.py::_media` 的模拟读数 | `simulator/media.py` | 7 | **已完成**（权限与 lease 判定留在 `control/router/sensing.py`，读数来自设备） |
 | `adapters.SimulatedVehicle` | `simulator/vehicle.py` | 7 | **已完成**（`adapters.py` 保留契约：信号表 + `VehicleAdapter`） |
 | `interface/facades.py` | 并入 `sdk/client.py` | 7 | 高（消除 interface↔sdk 循环） |
 | `interface/http.py` reaper | 移入 `control/core.py::start()` | 8 | 中 |

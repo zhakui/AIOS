@@ -11,4 +11,6 @@ simulator attached is indistinguishable at runtime from one with real hardware, 
 simulation is always something you ask for.
 """
 
-__all__ = []
+from .media import SimulatedMedia
+
+__all__ = ["SimulatedMedia"]

@@ -25,6 +25,7 @@ import copy
 import os
 import uuid
 from pathlib import Path
+from ..simulator.media import SimulatedMedia
 from ..simulator.vehicle import SimulatedVehicle, UnavailableVehicle
 from .router import (AIRouter, ArtifactsRouter, CapabilitiesRouter, EventsRouter, NetworkRouter,
                      ObjectsRouter, ResourceRouter, SensingRouter, SessionRouter, VehicleRouter)
@@ -80,11 +81,7 @@ class Core:
         self.active_user = row[0] if row else "driver"
         self.active_users = {self.active_user}
         self.command_owners = {}
-        # Simulated media samples start empty: a fresh Core has heard nothing until an
-        # operator (or a simulator client) sets them via simulator.media.set. Seeding a
-        # sample utterance here would put demo content into the control plane.
-        self.transcript = ""
-        self.occupancy = {"driver": True, "front_passenger": False}
+        self.media_device = SimulatedMedia()
         self.supervisor = Supervisor(app_root, process_mode, endpoint, android_host)
         self.releases = Releases(self.store, self.supervisor)
         self.sessions = Sessions(self.store)

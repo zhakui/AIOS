@@ -1,11 +1,20 @@
-"""Microphone and camera. The readings are simulated; the gate around them is not.
+"""Microphone and camera: the gate, not the reading.
 
-Reached from `Core._app_call`, which decides only which router owns a method. The body is
-what it always was; what changed is that it is no longer sitting in the middle of the
-control plane's method table.
+What an application must hold to use the microphone or the camera, and which resource lease
+must be admitted against live vehicle state before it is used, are decisions this router
+owns. What the device actually heard or saw is not a decision at all - it comes from the
+simulated media device in `aios/simulator/media.py`, which says so on every answer.
+
+Reached from `Core._app_call`, which decides only which router owns a method.
 """
-
 from ...infra.errors import text
+
+# Which resource each method draws on, and the grant it needs to draw on it.
+METHODS = {
+    "audio.recognize": ("audio.input", "audio.speech.input"),
+    "audio.speak": ("audio.output", "audio.speech.output"),
+    "camera.analyze": ("camera.semantic", "camera.semantic.read"),
+}
 
 
 class SensingRouter:
@@ -20,17 +29,13 @@ class SensingRouter:
         return getattr(self.core, name)
 
     def handle(self, app, method, params):
-        resource, permission = {
-            "audio.recognize": ("audio.input", "audio.speech.input"),
-            "audio.speak": ("audio.output", "audio.speech.output"),
-            "camera.analyze": ("camera.semantic", "camera.semantic.read"),
-        }[method]
+        resource, permission = METHODS[method]
         self._permit(app, permission)
         lease = self.broker.get(app, params.get("lease_id"), resource)
         self.router["vehicle"].admit(resource, lease.profile)
+        device = self.media_device
         if method == "audio.recognize":
-            return {"text": self.transcript, "seat": "driver", "simulated": True}
+            return device.recognize()
         if method == "audio.speak":
-            utterance = text(params.get("text"), "text", 4096)
-            return {"state": "simulated", "text": utterance, "audio_emitted": False}
-        return {"occupancy": dict(self.occupancy), "simulated": True}
+            return device.speak(text(params.get("text"), "text", 4096))
+        return device.analyze()
