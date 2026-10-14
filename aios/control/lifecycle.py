@@ -11,6 +11,7 @@ the dispatch table.
 to suspend an installation from inside the vehicle router.
 """
 from ..infra.errors import require
+from ..infra.trace import trace
 
 __all__ = ["Lifecycle"]
 
@@ -37,6 +38,9 @@ class Lifecycle:
         return getattr(self.core, name)
 
     def transition(self, app, target):
+        # Each settle step is traced because a transition touches every subsystem at once,
+        # and "which of the six refused" is the question a stuck app always asks.
+        trace("lifecycle", "transition.enter", app=app["id"], state=app["state"], target=target)
         require(isinstance(target, str) and target in TRANSITIONS.get(app["state"], set()),
                 "INVALID_STATE", "invalid lifecycle transition")
         if target == "background":
@@ -66,4 +70,7 @@ class Lifecycle:
             self.supervisor.start(app, release)
         self.store.db.execute("UPDATE apps SET state=? WHERE id=?", (target, app["id"]))
         self.store.event("app.state", {"state": target}, app["id"], app["user_id"])
+        trace("lifecycle", "transition.settled", app=app["id"], target=target,
+              runs_suspended=target in ("suspended", "stopped"),
+              supervisor_started=bool(target in ("foreground", "background") and release))
         return {"state": target}

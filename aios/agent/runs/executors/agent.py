@@ -12,6 +12,7 @@ from ..loop import (event, guard, record_degraded, record_progress, should_degra
 from ..engine import WAIT
 from ....policy import apply_guardrails, permit, schema_validate, uid
 from ....infra.errors import AiosError, require
+from ....infra.trace import trace
 from ....infra.database.store import encode
 
 # The per-turn model context: system prompt + invariants + retrieved context + session
@@ -244,6 +245,8 @@ def step_agent(platform, app, row, request, checkpoint, definition):
     checkpoint["iteration"] += 1
     checkpoint["call_index"] = 0
     platform.runs.save(row, checkpoint)
+    trace("run", "agent.planned_tools", run_id=row["id"],
+          iteration=checkpoint["iteration"], tools=[c["name"] for c in calls])
     event(platform.runs, row, "agent.planned_tools", {"count": len(calls), "iteration": checkpoint["iteration"]})
     record_progress(platform.runs, row, checkpoint, "select", {"iteration": checkpoint["iteration"]})
     return WAIT

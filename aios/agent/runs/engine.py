@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ...infra.states import TERMINAL
 from ...infra.errors import AiosError, integer, require, text
+from ...infra.trace import trace
 from .loop import STALL_LIMIT, StallDetector, progress_token
 from ...policy import digest, permit, uid, state_budget
 from ...infra.database.store import encode
@@ -191,6 +192,9 @@ class Runs:
         self.store.db.execute("UPDATE runs SET checkpoint=?,state=?,updated=? WHERE id=?", (encode(checkpoint), state, time.time(), row["id"]))
 
     def finish(self, row, state, result=None, error=None):
+        trace("run", "run.finished", run_id=row["id"], kind=row["kind"], state=state,
+              error_code=error.get("code") if error else None,
+              usage=json.loads(row["usage"]) if row["usage"] else None)
         if state != "succeeded":
             for child in self.store.db.execute("SELECT id FROM runs WHERE parent_id=? AND state NOT IN ('succeeded','failed','cancelled','timed_out','interrupted')", (row["id"],)).fetchall():
                 self.cancel({"id": row["owner"], "user_id": row["user_id"]}, child[0])
@@ -245,6 +249,17 @@ class Runs:
             self.pause(app, child["id"])
         checkpoint = self._cancel_work(row)
         pending = checkpoint.pop("pending", None)
+        # A pause that lands after a model call finished drops a marker whose task is
+        # already terminal: `_cancel_work` is a no-op on it, so nothing is cancelled, and
+        # the marker is simply gone. This is one of the two paths that can leave a run
+        # pointing at nothing for a call it already made - the other is a replay after a
+        # recovery, which `_model_task` traces separately. Tracing here means the next
+        # occurrence names which of the two it was instead of surfacing as a bare CONFLICT.
+        if pending and pending.get("source") == "model":
+            task = self.store.db.execute("SELECT state FROM tasks WHERE id=?", (pending["id"],)).fetchone()
+            trace("run", "run.pending_dropped", run_id=run_id, source=pending.get("source"),
+                  label=pending.get("label"), cancelled_task=pending["id"],
+                  task_state=task[0] if task else "gone")
         if pending and pending.get("source") == "external" and pending.get("side_effect") not in ("none", "read"):
             checkpoint["indeterminate"] = True
         self.save(row, checkpoint, "paused")
@@ -264,6 +279,14 @@ class Runs:
         checkpoint = json.loads(row["checkpoint"])
         pending = checkpoint.pop("pending", None)
         checkpoint.pop("approval", None)
+        # The resume counterpart of `run.pending_dropped`: a resume always drops the
+        # marker and bumps `generation`, which is why a run that has been resumed cannot
+        # collide with its own earlier model calls. Traced so a replay investigation can
+        # tell "this run was resumed" from "this run never paused".
+        if pending and pending.get("source") == "model":
+            trace("run", "run.resumed_marker_dropped", run_id=run_id,
+                  label=pending.get("label"), generation=row["generation"] + 1,
+                  cancelled_task=pending["id"])
         require(not checkpoint.get("indeterminate") and not checkpoint.get("write_intent") and not (pending and pending.get("source") == "external" and pending.get("side_effect") not in ("none", "read")),
                 "INDETERMINATE_SIDE_EFFECT", "external write outcome must be reconciled; not replaying it")
         for child in self.store.db.execute("SELECT * FROM runs WHERE parent_id=? AND state='paused'", (run_id,)).fetchall():
@@ -376,6 +399,9 @@ class Runs:
                 if row["state"] == "waiting_event":
                     continue
                 request, checkpoint = json.loads(row["request"]), json.loads(row["checkpoint"])
+                trace("run", "step.enter", run_id=row["id"], kind=row["kind"],
+                      state=row["state"], generation=row["generation"],
+                      iteration=checkpoint.get("iteration"))
                 result = self.platform.step(app, row, request, checkpoint)
                 self.store.db.execute("UPDATE runs SET updated=? WHERE id=?", (time.time(), row["id"]))
                 # `outstanding` is read *after* the step, from what the step persisted. A
@@ -394,6 +420,8 @@ class Runs:
                 # cycle that keeps revisiting states it has already seen. Fail both with
                 # a specific code instead of letting the run burn its whole budget.
                 stall, oscillating = self.stalls.observe(row["id"], progress_token(checkpoint), self._outstanding(fresh))
+                trace("run", "step.wait", run_id=row["id"], stall=stall, oscillating=oscillating,
+                      outstanding=self._outstanding(fresh))
                 if stall >= STALL_LIMIT:
                     self._cancel_work(row)
                     self.finish(row, "failed", error={"code": "LOOP_NO_PROGRESS",

@@ -8,6 +8,7 @@ from ..infra.states import TERMINAL
 from ..infra.errors import AiosError, integer, require, text
 from ..infra.database.store import encode
 from ..infra.schema import check_schema, validate
+from ..infra.trace import trace
 from ..policy import state_budget
 
 
@@ -122,7 +123,18 @@ class AIRuntime:
             (app["id"], app["user_id"], key)).fetchone()
         if existing:
             require(existing["fingerprint"] == fingerprint, "CONFLICT", "idempotency key reused with different request")
+            # A repeated key with a matching request is the idempotent path: the caller
+            # gets the task that key already ran, in whatever state it is in. Traced
+            # because it is also the recovery path for a run replaying a step, and
+            # "reused" vs "started" is exactly the distinction a truncation or a
+            # cost investigation needs.
+            trace("model", "task.reused", task_id=existing["id"], state=existing["state"],
+                  operation=operation, profile=profile_name, app=app["id"])
             return self._view(existing)
+        trace("model", "task.submit", app=app["id"], operation=operation,
+              profile=profile_name, max_tokens=max_tokens,
+              prompt_chars=len(prompt), messages=len(messages_override or []),
+              tools=len(tools or []))
         count = self.store.db.execute("SELECT COUNT(*) FROM tasks WHERE app_id=?", (app["id"],)).fetchone()[0]
         require(count < 1000, "QUOTA_EXCEEDED", "task history full; forget terminal tasks")
         # Count physical work even if its logical task has been cancelled.

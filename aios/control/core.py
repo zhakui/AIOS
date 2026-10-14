@@ -26,6 +26,7 @@ import os
 import uuid
 from pathlib import Path
 from ..simulator.media import SimulatedMedia
+from ..infra.trace import enable as trace_enable, environment_sink, trace
 from ..simulator.vehicle import SimulatedVehicle, UnavailableVehicle
 from .router import (AIRouter, ArtifactsRouter, CapabilitiesRouter, EventsRouter, NetworkRouter,
                      ObjectsRouter, ResourceRouter, SensingRouter, SessionRouter, VehicleRouter)
@@ -58,9 +59,14 @@ class Core:
     def __init__(self, db_path, admin_token, backend=None, vehicle=None,
                  app_root=None, process_mode="disabled", endpoint="http://127.0.0.1:8765", android_host=None,
                  extension_root=None, model_config=None, prompt_root=None, workflow_root=None,
-                 simulate_vehicle=False):
+                 simulate_vehicle=False, debug=False):
         require(isinstance(admin_token, str) and len(admin_token) >= 32,
                 "INVALID_ARGUMENT", "admin token must contain at least 32 characters")
+        if debug:
+            # A sink is what `--debug` attaches; without one the ring still records, which
+            # is what makes a failure dumpable after the fact rather than only live.
+            trace_enable(environment_sink() if debug == "environment" else None)
+        self.debug = bool(debug)
         self.store = Store(db_path)
         self.admin_hash = token_hash(admin_token)
         self.broker = ResourceBroker(self.store.event, store=self.store)
@@ -132,6 +138,13 @@ class Core:
         self.lifecycle = Lifecycle(self)
 
     def close(self):
+        try:
+            pending = self.store.db.execute(
+                "SELECT COUNT(*) FROM runs WHERE state NOT IN "
+                "('succeeded','failed','cancelled','timed_out','interrupted')").fetchone()[0]
+        except Exception:
+            pending = -1          # a second close, or a store already gone
+        trace("lifecycle", "core.closed", runs=pending)
         self.closing = True
         self.platform.close()
         self.supervisor.close()
@@ -164,6 +177,33 @@ class Core:
         require(permission in app["grants"], "PERMISSION_DENIED", f"missing grant: {permission}")
 
     def dispatch(self, token, method, params):
+        trace("dispatch", "dispatch.enter", method=method,
+              param_names=sorted(params)[:12])
+        try:
+            return self._dispatch(token, method, params)
+        except BaseException as error:
+            # Every failure is traced, with the code and not the message: a message may
+            # quote a caller's input, and the code is what a caller branches on.
+            trace("error", "dispatch.failed", method=method,
+                  code=getattr(error, "code", type(error).__name__))
+            raise
+
+    def _forwarder(self, method):
+        """Which subsystem answers a method, named for the trace only.
+
+        Kept as data rather than logging each branch, so the routing table stays the single
+        place a new method is wired and the trace never disagrees with it.
+        """
+        if self.platform.handles(method):
+            return "services.bus"
+        for name in ("capabilities", "session", "network", "vehicle", "resource", "ai",
+                     "objects", "sensing", "artifacts", "events", "media"):
+            prefix = name + "." if name != "ai" else "ai."
+            if method.startswith(prefix) and name in self.router:
+                return "control.router." + name
+        return "control.core"
+
+    def _dispatch(self, token, method, params):
         require(isinstance(method, str), "INVALID_ARGUMENT", "method must be a string")
         require(isinstance(params, dict), "INVALID_ARGUMENT", "params must be an object")
         # The catalog is the source of truth for what exists. Without this check a typo'd
@@ -176,7 +216,10 @@ class Core:
             app = self._authenticate(token)
             if method.startswith(OPERATOR_PREFIXES):
                 require(app is None, "PERMISSION_DENIED", "administrator credential required")
+                trace("dispatch", "dispatch.operator", method=method)
                 return self.admin.handle(method, params)
+            trace("dispatch", "dispatch.app", method=method, app=app["id"],
+                  user=app["user_id"], state=app["state"])
             if method == "system.info":
                 return {"api_version": "1", "version": "0.3.0", "backend": self.runtime.backend.name,
                         "vehicle_adapter": self.vehicle.name, "isolation": self.supervisor.mode,
@@ -223,6 +266,9 @@ class Core:
     def _app_call(self, app, method, params):
         """Route one application RPC. Invoked only with a server-resolved identity
         or a narrowed workflow authority - never with identity taken from params."""
+        owner = "control.router" if self.router else "services.bus"
+        trace("dispatch", "route.app_call", method=method, app=app["id"],
+              forwarded_to=self._forwarder(method))
         with self.store.lock:
             if method == "app.self":
                 return {**{k: app[k] for k in ("id", "application_id", "installation_id", "manifest", "grants", "user_id", "state")},

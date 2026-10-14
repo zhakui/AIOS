@@ -16,6 +16,7 @@ import time
 from ..definitions import dag
 from ...infra.database.store import encode
 from ...infra.errors import AiosError, integer, require, text
+from ...infra.trace import trace
 from ...policy import permit, schema_check, schema_validate
 from .engine import TERMINAL, WAIT
 from . import executors
@@ -146,16 +147,16 @@ class Router:
         than fatal, and it is why the fingerprint must not contain anything that changes
         between two attempts of the same step.
 
-        A task that comes back already finished is consumed now. Parking it in `pending` and
+        A task that comes back already finished is consumed now. Parking it in pending and
         waiting another tick would revisit the same checkpoint, which is exactly the loop the
-        oscillation guard refuses - so recovery that only stops the `CONFLICT` still killed the
-        run, one step later.
+        oscillation guard refuses - so recovery that only stops the CONFLICT still killed
+        the run, one step later.
 
         A reused task is not charged again: charging on the way out would bill one model call
         per replay rather than per call.
         """
-        charged = False
         task = None
+        charged = False
         if checkpoint.get("pending"):
             pending = checkpoint["pending"]
             require(pending.get("source") == "model" and pending.get("label") == label, "INVALID_STATE", "run pending step mismatch")
@@ -174,19 +175,32 @@ class Router:
             wanted_timeout = integer(request["timeout_ms"], "timeout_ms", 100, 300000) if "timeout_ms" in request else 60000
             remaining = max(100, int((row["deadline"] - time.time()) * 1000))
             key = f"{row['id']}:{label}:{row['generation']}"
-            # Whether this key has already run decides the accounting, not the submit: a
-            # replay that reuses a finished task must not bill the run a second model call.
-            # `runtime.submit` answers with the reused task either way, so the question has
+            # Whether this key has already run decides the accounting, not the submit:
+            # runtime.submit answers with the reused task either way, so the question has
             # to be asked here, where the key is built.
             replayed = self.store.db.execute(
                 "SELECT 1 FROM tasks WHERE app_id=? AND user_id=? AND request_key=?",
                 (app["id"], app["user_id"], key)).fetchone() is not None
+            if replayed:
+                # The forensic point. A model call whose key has already run, reached from a
+                # step with no pending marker, means the marker was lost: the run either
+                # re-entered a step it had already started, or was replayed after a
+                # recovery. This is the state that killed an agent run - the marker was
+                # gone, the step was re-entered, and the replay was refused with
+                # CONFLICT from runtime.submit, which named nothing about the run
+                # having been here before.
+                existing = self.store.db.execute(
+                    "SELECT id, state FROM tasks WHERE app_id=? AND user_id=? AND request_key=?",
+                    (app["id"], app["user_id"], key)).fetchone()
+                trace("run", "model.marker_absent", run_id=row["id"], label=label,
+                      generation=row["generation"], key=key,
+                      previous_task=existing["id"], previous_state=existing["state"])
             params = {"input" if operation == "embed" else "prompt": prompt, "max_tokens": max(1, output_tokens),
                       "idempotency_key": key, "model_profile": profile,
                       "timeout_ms": min(wanted_timeout, remaining),
                       "stream": request.get("stream", False) if operation == "generate" else False}
             self.core.router["vehicle"].admit("compute.inference", row["priority"])
-            # `messages` stays None when there is none: AIRuntime uses `is not None` to decide
+            # messages stays None when there is none: AIRuntime uses is not None to decide
             # between the single-prompt path and the messages path, and coercing it here would
             # silently move every plain model call onto generate_messages.
             task = self.model_gateway.submit(app, params, operation, messages=messages, tools=tools)
@@ -195,10 +209,14 @@ class Router:
                 charged = True
                 context = self.store.db.execute("SELECT context FROM task_context WHERE task_id=?", (task["id"],)).fetchone()
                 self.store.db.execute("UPDATE task_context SET context=? WHERE task_id=?", (encode({**json.loads(context[0]), "run_id": row["id"]}), task["id"]))
+            trace("model", "model.submitted", run_id=row["id"], label=label,
+                  operation=operation, replayed=replayed, task_id=task["id"],
+                  state=task["state"], max_tokens=max(1, output_tokens),
+                  timeout_ms=min(wanted_timeout, remaining))
         marker = {"source": "model", "id": task["id"], "label": label}
         if task["state"] in ("queued", "running"):
             # Still in flight. Only write when the marker is new: while a call is running this
-            # step is re-entered every tick, and rewriting the same value advances `updated`
+            # step is re-entered every tick, and rewriting the same value advances updated
             # for nothing.
             if checkpoint.get("pending") != marker:
                 checkpoint["pending"] = marker
@@ -211,8 +229,9 @@ class Router:
             return WAIT
         checkpoint.pop("pending", None)
         self.runs.save(row, checkpoint)
+        trace("model", "model.consumed", run_id=row["id"], label=label,
+              task_id=task["id"], state=task["state"])
         return task
-
 
     def _child(self, app, row, checkpoint, label, kind, params):
         children = checkpoint.setdefault("children", {})

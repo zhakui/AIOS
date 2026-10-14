@@ -6,6 +6,7 @@ the vehicle at all, so they live beside the dispatcher that applies them.
 """
 from ...infra.database.store import encode
 from ...infra.errors import AiosError, require, text
+from ...infra.trace import trace
 
 
 class VehicleRouter:
@@ -20,6 +21,10 @@ class VehicleRouter:
                 "STATE_RESTRICTED", "background work disabled at low battery")
 
     def vehicle_value(self, signal):
+        # Traced before the read because a read on an unattached vehicle raises, and the
+        # refusal is what every inference, transition and lease acquisition surfaces as -
+        # naming the adapter and the signal turns "VEHICLE_UNAVAILABLE" into a diagnosis.
+        trace("vehicle", "signal.read", signal=signal, adapter=self.core.vehicle.name)
         reading = self.core.vehicle.read(signal)
         require(reading.get("quality") in ("valid", "simulated"), "STATE_UNAVAILABLE", "vehicle policy state unavailable")
         return reading["value"]

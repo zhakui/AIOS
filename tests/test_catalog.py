@@ -51,6 +51,18 @@ NOT_METHODS = {
     "app.id", "app.version", "user.id", "database.engine", "state.restricted",
     "vehicle.signal", "object.index", "object.vector_search", "schema.json",
     "workflow.json", "export.schema", "export.workflow", "export.name", "runtime.android",
+    # trace event and owner names emitted by `Core._forwarder` and the instrumented
+    # flows. Same kind of literal as the run_events names above: a name for the log, not
+    # a method anything dispatches.
+    "services.bus", "control.core", "control.router",
+    "dispatch.enter", "dispatch.app", "dispatch.operator", "dispatch.failed",
+    "route.app_call", "error.dispatch.failed", "core.closed",
+    "trace.enabled", "trace.disabled",
+    "step.enter", "step.wait", "run.finished", "run.pending_dropped",
+    "run.resumed_marker_dropped",
+    "model.marker_absent", "model.submitted", "model.consumed",
+    "task.submit", "task.reused", "agent.planned_tools", "signal.read",
+    "transition.enter", "transition.settled",
 }
 
 # Reached through a dynamic `kind.action` dispatch, so no literal names them.

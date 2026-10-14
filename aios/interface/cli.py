@@ -30,6 +30,10 @@ def parser():
     root.add_argument("--home", type=Path, default=Path(".aios"))
     root.add_argument("--endpoint", default="http://127.0.0.1:8765")
     root.add_argument("--token-file", type=Path)
+    root.add_argument("--debug", action="store_true",
+                      help="record an execution trace: which router answered, which step ran, "
+                           "why a call was reused. Printed to stderr; the last 2000 events "
+                           "stay readable in process. Never logs a credential")
     commands = root.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="create local state and administrator credential")
     serve = commands.add_parser("serve", help="start loopback control-plane server")
@@ -147,11 +151,12 @@ def run(args):
                 api_key=os.environ.get("AIOS_MODEL_API_KEY", ""),
                 credential_env="AIOS_MODEL_API_KEY",
             )
-        core = Core(args.home / "core.db", token, backend, app_root=args.home / "apps", process_mode=args.process_mode,
-                    endpoint=f"http://127.0.0.1:{args.port}", model_config=model_config,
-                    extension_root=args.home / "extensions",
-                    simulate_vehicle=args.simulate_vehicle,
-                    android_host=AndroidHost(args.android_serial, args.android_user, args.adb) if args.android_serial else None)
+            core = Core(args.home / "core.db", token, backend, app_root=args.home / "apps", process_mode=args.process_mode,
+                        endpoint=f"http://127.0.0.1:{args.port}", model_config=model_config,
+                        extension_root=args.home / "extensions",
+                        simulate_vehicle=args.simulate_vehicle,
+                        debug=args.debug,
+                        android_host=AndroidHost(args.android_serial, args.android_user, args.adb) if args.android_serial else None)
         try:
             server = Server(("127.0.0.1", args.port), core)
             def terminate(signum, frame):
