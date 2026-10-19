@@ -18,8 +18,8 @@ EVAL_PERMISSIONS = ["agent.register", "agent.read", "agent.run", "ai.generate", 
 class EvalTrendCase(PlatformCase):
     def install_eval_app(self, application_id="com.example.eval"):
         m = manifest(application_id, list(EVAL_PERMISSIONS))
-        m["resources"].update({"ai": {"model_calls": 32, "tool_calls": 32, "child_runs": 64,
-                                      "max_tokens": 16384, "timeout_ms": 120000}})
+        m["resources"].update({"ai": {"model_calls": 1024, "tool_calls": 32, "child_runs": 64,
+                                      "max_tokens": 134217728, "timeout_ms": 120000}})
         installed = self.core.dispatch(ADMIN, "admin.apps.install",
                                        {"manifest": m, "grants": m["permissions"]})
         token = installed["token"]

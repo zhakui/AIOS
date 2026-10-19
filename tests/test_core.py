@@ -10,6 +10,48 @@ from aios.infra.manifest import PERMISSIONS
 
 ADMIN = "test-administrator-credential-32-characters"
 
+# A run/task that has stopped moving. `interrupted` is terminal too: it means a paused run
+# was released, which is an outcome a test may legitimately assert on.
+TERMINAL_STATES = ("succeeded", "failed", "cancelled", "timed_out", "interrupted")
+# The states a task is still moving through; used in the mirror-image form where the test
+# waits for the task to *finish*.
+TASK_STATES = ("queued", "running")
+
+
+def wait_settled(core, poll, states=TERMINAL_STATES, what="work",
+                 timeout=30.0, tick=False):
+    """Poll ``poll()`` until the row's state is in ``states``, yielding between attempts.
+
+    The suite used to spell this as `for _ in range(500): dispatch(...)`. That has two
+    defects that only show up on a loaded machine, which is exactly when a test suite is
+    least welcome to fail:
+
+    * **It never yields.** Model calls run on a worker thread, and a tight dispatch loop
+      starves them: the loop can burn its entire iteration budget - seconds of wall clock -
+      without the worker getting scheduled once. It then reports "task did not finish" for a
+      task that is perfectly healthy, and passes on a rerun on an idle machine.
+    * **It counts iterations, not time.** `range(200)` means a different wall-clock budget
+      on every machine and under every load, so the same loop is simultaneously too slow to
+      finish and too quick to give up.
+
+    Both come from using a loop counter as a timeout. A deadline is the same question on
+    every machine, and the sleep makes the wait a wait rather than a spin.
+
+    ``tick`` additionally drives the scheduler each round, for the tests that submit work
+    the dispatcher does not advance on its own.
+    """
+    give_up = time.time() + timeout
+    row = poll()
+    while row["state"] not in states:
+        if time.time() >= give_up:
+            raise AssertionError(
+                "%s did not settle: still %r after %.0fs" % (what, row["state"], timeout))
+        if tick:
+            core.tick()
+        time.sleep(0.005)
+        row = poll()
+    return row
+
 
 def manifest(app_id="com.example.test", permissions=None):
     return {"app": {"id": app_id, "version": "1.0.0", "api_version": "1"},

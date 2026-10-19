@@ -81,6 +81,7 @@ class ImportHygieneTests(unittest.TestCase):
         stale = []
         for doc in docs:
             text = doc.read_text(encoding="utf-8", errors="replace")
+            pending = self._pending_lines(text)
             for match in cite.finditer(text):
                 cited = match.group(1)
                 as_is = REPO / cited
@@ -88,8 +89,31 @@ class ImportHygieneTests(unittest.TestCase):
                 if as_is.exists() or relative.exists():
                     continue
                 line_no = text[:match.start()].count("\n") + 1
+                if line_no in pending:
+                    continue
                 stale.append(f"{doc.relative_to(REPO).as_posix()}:{line_no}: {cited}")
         self.assertEqual(stale, [], "a document cites a path that does not exist")
+
+    # A design that has not been implemented yet names files and tests that do not exist
+    # yet. AGENTS.md phase 4 says a design item's test name may be pending as long as it is
+    # decided ("可以是待建，但名称必须确定"), so demanding existence contradicts the
+    # process this check exists to protect.
+    #
+    # The exemption is deliberately narrow: it begins at an explicit marker line and runs to
+    # the end of the document, so a document that also describes shipped work keeps full
+    # coverage as long as the pending material is appended at the end - which is where
+    # appending it is the only sane option anyway. A typo cannot hide in a document nobody
+    # marked, and removing the marker re-arms the check on everything below it.
+    PENDING = "**实现状态**：设计完成，代码未实现"
+
+    @classmethod
+    def _pending_lines(cls, text):
+        """Line numbers from the pending marker to the end of the document."""
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if cls.PENDING in line:
+                return set(range(index + 1, len(lines) + 1))
+        return set()
 
     def test_a_documentation_test_reference_resolves(self):
         """A test named in a document must be a test that exists.
@@ -114,6 +138,7 @@ class ImportHygieneTests(unittest.TestCase):
         unresolved = []
         for doc in sorted((REPO / "docs").rglob("*.md")) + [REPO / "README.md"]:
             text = doc.read_text(encoding="utf-8", errors="replace")
+            pending = self._pending_lines(text)
             spans, inside, start = [], False, 0
             for index, line in enumerate(text.splitlines()):
                 if line.strip().startswith("```"):
@@ -126,6 +151,9 @@ class ImportHygieneTests(unittest.TestCase):
                     if not any(a <= number <= b for a, b in spans)]
             for match in cite.finditer("\n".join(body)):
                 module, name = match.group(1), match.group(2)
+                line_no = text[:match.start()].count("\n") + 1
+                if line_no in pending:
+                    continue
                 path = REPO / module
                 if not path.exists():
                     unresolved.append(f"{doc.relative_to(REPO).as_posix()}: {module}")

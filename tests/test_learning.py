@@ -45,8 +45,8 @@ class LearningCase(PlatformCase):
         granted = permissions or ["agent.register", "agent.read", "agent.run", "ai.generate",
                                   "tool.read", "tool.invoke", "vehicle.energy.read"]
         m = manifest(application_id, granted)
-        m["resources"].update({"ai": {"model_calls": 16, "tool_calls": 32, "child_runs": 32,
-                                      "max_tokens": 8192, "timeout_ms": 120000}})
+        m["resources"].update({"ai": {"model_calls": 1024, "tool_calls": 32, "child_runs": 32,
+                                      "max_tokens": 134217728, "timeout_ms": 120000}})
         installed = self.core.dispatch(ADMIN, "admin.apps.install",
                                        {"manifest": m, "grants": m["permissions"]})
         token = installed["token"]

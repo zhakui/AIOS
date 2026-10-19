@@ -247,7 +247,11 @@ class LiveCloudModelTests(unittest.TestCase):
             self.skipTest(self.reason)
         backend = backend_from_config(self.config)
         try:
-            out = backend.generate("Reply with exactly: AIOS_CLOUD_OK", 256, 60.0)
+            # No `max_tokens`: the backend fills in the profile's ceiling. Passing a small
+            # literal here asked a reasoning model for that many tokens of *total* output,
+            # and reasoning comes out of the same budget - so it could think through the
+            # whole allowance and return nothing, which surfaces as MODEL_NO_CONTENT.
+            out = backend.generate("Reply with exactly: AIOS_CLOUD_OK")
         except AiosError as exc:
             if "HTTP 429" in exc.message:
                 self.skipTest("cloud quota exhausted")

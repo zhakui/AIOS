@@ -8,6 +8,7 @@ quietly change behaviour - AIRuntime branches on it to choose between the single
 path and the messages path.
 """
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -78,8 +79,19 @@ class GatewayTests(unittest.TestCase):
         run = self.core.dispatch(self.token, "run.submit",
                                  {"kind": "model",
                                   "request": {"prompt": "via-gateway", "idempotency_key": "g-3"}})
-        self.core.tick()
-        row = self.core.dispatch(self.token, "run.get", {"run_id": run["id"]})
+
+        # Drive the run to a terminal state instead of assuming one tick settles it. A model
+        # run is several steps - submit, task queued, task settled, run finished - and any
+        # of them may hand off to a worker thread. A single tick happened to drain them all
+        # on an idle machine and left the run `waiting` under load. `waiting` is the honest
+        # answer there, so the wait was wrong, not the platform.
+        give_up = time.time() + 30
+        while time.time() < give_up:
+            self.core.tick()
+            row = self.core.dispatch(self.token, "run.get", {"run_id": run["id"]})
+            if row["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
+                break
+            time.sleep(0.005)
         self.assertEqual(calls, ["via-gateway"])
         self.assertEqual(row["state"], "succeeded")
 

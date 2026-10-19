@@ -26,8 +26,9 @@ OPERATOR = {name for name in PLATFORM if name.startswith(("admin.", "simulator."
 GENERIC_ONLY = {
     "system.info", "system.support", "system.contracts", "app.self", "app.transition",
     "capabilities.list", "capability.invoke", "task.get", "task.cancel", "task.forget",
-    "run.submit", "run.get", "run.list", "run.events", "run.cancel", "run.pause",
-    "run.resume", "run.forget", "run.signal", "run.trace", "run.artifacts", "run.replay",
+    "run.submit", "run.get", "run.list", "run.tree", "run.events", "run.cancel",
+    "run.pause", "run.resume", "run.forget", "run.signal", "run.trace", "run.artifacts",
+    "run.replay",
 }
 
 

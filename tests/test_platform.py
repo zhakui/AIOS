@@ -24,8 +24,12 @@ class PlatformCase(unittest.TestCase):
 
     def install(self, application_id, user="driver", permissions=None, resources=None):
         m = manifest(application_id, permissions)
+        # A run's token budget must cover the per-call default, which is now the profile
+        # ceiling. Anything below that and the second call of a multi-call run cannot be
+        # reserved - see docs/design/long-output-governance.md.
         m["resources"].update({"storage_quota_bytes": 1048576, "max_concurrent_tasks": 2,
-                               "ai": {"model_calls": 32, "tool_calls": 32, "child_runs": 64, "max_tokens": 16384}})
+                               "ai": {"model_calls": 1024, "tool_calls": 32, "child_runs": 64,
+                                      "max_tokens": 134217728}})
         if resources:
             m["resources"].update(resources)
         m["lifecycle"]["suspend_policy"] = "checkpoint"

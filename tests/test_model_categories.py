@@ -44,7 +44,7 @@ class ModelCategoryTests(unittest.TestCase):
     def install(self, application_id="com.example.models", permissions=None, resources=None):
         m = manifest(application_id, permissions)
         m["resources"].update({"storage_quota_bytes": 1048576,
-                               "ai": {"model_calls": 16, "tool_calls": 16, "child_runs": 16, "max_tokens": 8192}})
+                               "ai": {"model_calls": 1024, "tool_calls": 16, "child_runs": 16, "max_tokens": 134217728}})
         if resources:
             m["resources"]["ai"].update(resources)
         result = self.core.dispatch(ADMIN, "admin.apps.install", {"manifest": m, "grants": m["permissions"]})

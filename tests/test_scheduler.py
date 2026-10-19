@@ -13,8 +13,8 @@ from tests.test_platform import PlatformCase
 class SchedulerCase(PlatformCase):
     def install_scheduler_app(self, application_id="com.example.sched", permissions=None):
         m = manifest(application_id, permissions or ["ai.generate", "ai.session", "tool.read", "agent.run"])
-        m["resources"].update({"ai": {"model_calls": 16, "tool_calls": 32, "child_runs": 32,
-                                      "max_tokens": 8192, "timeout_ms": 120000, "max_schedules": 2}})
+        m["resources"].update({"ai": {"model_calls": 1024, "tool_calls": 32, "child_runs": 32,
+                                      "max_tokens": 134217728, "timeout_ms": 120000, "max_schedules": 2}})
         installed = self.core.dispatch(ADMIN, "admin.apps.install",
                                        {"manifest": m, "grants": m["permissions"]})
         token = installed["token"]
