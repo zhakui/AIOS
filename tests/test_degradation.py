@@ -20,7 +20,7 @@ from pathlib import Path
 
 from aios.control.core import Core
 from aios.models import OpenAICompatibleBackend
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 
 class StubEndpoint:
@@ -93,10 +93,7 @@ class DegradationTests(unittest.TestCase):
                            "tools": ["builtin.vehicle.read"]}})["id"]
 
     def _wait(self, run_id):
-        for _ in range(500):
-            row = self.core.dispatch(self.token, "run.get", {"run_id": run_id})
-            if row["state"] in ("succeeded", "failed", "cancelled", "timed_out", "interrupted"):
-                return row
+        return wait_settled(self.core, lambda: self.core.dispatch(self.token, "run.get", {"run_id": run_id}), ("succeeded", "failed", "cancelled", "timed_out", "interrupted"), what=run_id)
         self.fail("run did not finish: " + str(row))
 
     def _run(self, endpoint, agent_id, key):

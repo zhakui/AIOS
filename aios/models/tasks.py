@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ..infra.states import TERMINAL
 from ..infra.errors import AiosError, integer, require, text
 from ..infra.database.store import encode
+from ..infra.manifest import INFERENCE_CAPACITY
 from ..infra.schema import check_schema, validate
 from ..infra.trace import trace
 from ..policy import state_budget
@@ -20,7 +21,11 @@ class AIRuntime:
         self.store = store
         self.broker = broker
         self.backend = backend
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="aios-model")
+        # Sized to the platform's inference capacity. The pool and the admission gate have
+        # to agree: 32 admitted runs against 2 workers is a queue of 30 waiting for a
+        # worker, and against a 120s deadline that is 30 timeouts rather than 32 answers.
+        self.pool = ThreadPoolExecutor(max_workers=INFERENCE_CAPACITY,
+                                       thread_name_prefix="aios-model")
         self.active = {}
         self.sessions = None
         # Injected by the kernel: media resolution needs the blob store and the broker,
@@ -217,10 +222,16 @@ class AIRuntime:
         count = self.store.db.execute("SELECT COUNT(*) FROM tasks WHERE app_id=?", (app["id"],)).fetchone()[0]
         require(count < 1000, "QUOTA_EXCEEDED", "task history full; forget terminal tasks")
         # Count physical work even if its logical task has been cancelled.
-        require(len(self.active) < 2, "RESOURCE_BUSY", "inference workers occupied")
+        require(len(self.active) < INFERENCE_CAPACITY, "RESOURCE_BUSY",
+                "inference workers occupied")
+        # Exceeding an application's own inference concurrency is a *wait*, not a verdict:
+        # the run is legal, it simply arrived when the app's slot was busy. It is reported
+        # as RESOURCE_BUSY, which the run layer retries, because the alternative - a
+        # terminal QUOTA_EXCEEDED - turns a busy moment into a failed run, and a queue of
+        # admitted runs is exactly the situation where that happens most.
         require(sum(x["app_id"] == app["id"] for x in self.active.values()) <
                 app["manifest"]["resources"].get("max_concurrent_tasks", 1),
-                "QUOTA_EXCEEDED", "application inference concurrency exceeded")
+                "RESOURCE_BUSY", "application inference concurrency exceeded")
         messages = messages_override or [{"role": "user", "content": prompt}]
         if media_parts:
             # Attach to the final user turn only. Parts stay out of the session history and
@@ -241,11 +252,31 @@ class AIRuntime:
         task_id = uuid.uuid4().hex
         now = time.time()
         try:
-            self.store.db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)",
-                                  (task_id, app["id"], app["user_id"], key, fingerprint,
-                                   "queued", None, None, now, now))
-            self.store.db.execute("INSERT INTO task_context VALUES(?,?)", (task_id, encode({"operation": "embed" if operation == "embed" else "generate", "model_identity": self.model_identity(profile_name),
-                "refs": [ref for message in messages for ref in message.get("refs", [])]})))
+            # The insert is guarded by the store lock, and so is the existence check it
+            # depends on. Between them a second thread can insert the same request key -
+            # the check said "new", the insert says "already exists" - and the caller sees
+            # a bare `UNIQUE constraint failed` instead of the task it asked for. Two
+            # inference workers made that a near-miss; the wider admission gate makes it
+            # routine.
+            with self.store.lock:
+                clash = self.store.db.execute(
+                    "SELECT * FROM tasks WHERE app_id=? AND user_id=? AND request_key=?",
+                    (app["id"], app["user_id"], key)).fetchone()
+                if clash is not None:
+                    # Someone else got there first. Their task is the one this call means.
+                    self.broker.release(app, lease["id"])
+                    require(clash["fingerprint"] == fingerprint, "CONFLICT",
+                            "idempotency key reused with different request")
+                    trace("model", "task.reused", task_id=clash["id"],
+                          state=clash["state"], operation=operation,
+                          profile=profile_name, app=app["id"])
+                    return self._view(clash)
+                self.store.db.execute(
+                    "INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (task_id, app["id"], app["user_id"], key, fingerprint,
+                     "queued", None, None, now, now))
+                self.store.db.execute("INSERT INTO task_context VALUES(?,?)", (task_id, encode({"operation": "embed" if operation == "embed" else "generate", "model_identity": self.model_identity(profile_name),
+                    "refs": [ref for message in messages for ref in message.get("refs", [])]})))
         except Exception:
             self.broker.release(app, lease["id"])
             raise
@@ -305,6 +336,21 @@ class AIRuntime:
             self.active.pop(task_id, None)
 
     def _finish(self, task_id, state, result=None, error=None):
+        # The store lock is taken here, not only by the caller.
+        #
+        # `_finish` opens a transaction on the one shared connection, so two threads inside
+        # it at once is "cannot start a transaction within a transaction" - or worse, a
+        # half-interleaved commit. Only `settle` took the lock; `cancel`, `cancel_app` and
+        # the deadline sweep called this directly, so a worker finishing a task could
+        # interleave with a cancellation of another one. With two inference workers that
+        # was rare enough to look like noise; the admission gate now admits 32 concurrent
+        # runs, and it is exactly then that the race becomes reachable.
+        #
+        # The lock is an RLock, so the caller that already holds it is unaffected.
+        with self.store.lock:
+            self._finish_locked(task_id, state, result=result, error=error)
+
+    def _finish_locked(self, task_id, state, result=None, error=None):
         info = self.active.get(task_id)
         result_json = encode(result) if result is not None else None
         error_json = encode(error) if error is not None else None

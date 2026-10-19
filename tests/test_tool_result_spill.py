@@ -23,7 +23,7 @@ from aios.control.core import Core
 from aios.models import OpenAICompatibleBackend
 from aios.agent.runs.executors.agent import CONTEXT_BUDGET, TOOL_RESULT_INLINE_LIMIT
 from aios.infra.database.store import encode
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 SIGNAL = {"signal": "vehicle.state.speed_kph"}
 
@@ -116,10 +116,7 @@ class ToolResultSpillTests(unittest.TestCase):
             "definition": {"instructions": "answer", "tools": tools, "max_steps": max_steps}})["id"]
 
     def _wait(self, run_id):
-        for _ in range(500):
-            row = self.core.dispatch(self.token, "run.get", {"run_id": run_id})
-            if row["state"] in ("succeeded", "failed", "cancelled", "timed_out", "interrupted"):
-                return row
+        return wait_settled(self.core, lambda: self.core.dispatch(self.token, "run.get", {"run_id": run_id}), ("succeeded", "failed", "cancelled", "timed_out", "interrupted"), what=run_id)
         self.fail("run did not finish: " + str(row))
 
     def _events(self, run_id):

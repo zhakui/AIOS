@@ -18,13 +18,38 @@ PERMISSIONS = frozenset({
     "dataset.read", "dataset.register", "dataset.share",
     "workflow.read", "workflow.register", "workflow.share", "team.read", "team.register", "team.share",
 })
+PROFILES = ("interactive", "foreground", "background", "idle")
+
+# How many root runs an application may have in flight at once, and how many may wait
+# behind them.
+#
+# These were 2 and 32, and they were too small for the workload rather than merely
+# conservative: a stress run at `max_active_runs` 8 and `queue_limit` 128 still saw a third
+# of its submissions time out, because a run that cannot be given a slot waits for a slot
+# rather than a worker. 32 and 256 are the values that make the queue a queue instead of a
+# wall.
+#
+# They are named constants rather than literals because the run scheduler falls back to
+# them when a manifest is silent, and a literal in each place is how the scheduler and the
+# manifest end up disagreeing about how many runs may run.
+MAX_ACTIVE_RUNS = 32
+QUEUE_LIMIT = 256
+
+# How many inferences the platform runs at once, across every application.
+#
+# This is the execution capacity that `max_active_runs` admits work toward, and it has to
+# be at least as large as the per-app admission gate or the gate is a lie: 32 admitted runs
+# against 2 inference workers is a queue of 30, and a queue of 30 against a 120s deadline
+# is 30 timeouts. It is one number in three places - the worker pool, the count of active
+# tasks, and the resource capacity the broker enforces - so it is named once here rather
+# than written as `2` in each.
+INFERENCE_CAPACITY = 32
 RESOURCES = {
-    "compute.inference": ("ai.generate", 2),
+    "compute.inference": ("ai.generate", INFERENCE_CAPACITY),
     "audio.input": ("audio.speech.input", 1),
     "audio.output": ("audio.speech.output", 1),
     "camera.semantic": ("camera.semantic.read", 2),
 }
-PROFILES = ("interactive", "foreground", "background", "idle")
 
 
 def fields(value, allowed, name):
@@ -91,7 +116,8 @@ def validate_manifest(manifest):
         integer(ai["compact_keep_last"], "compact_keep_last", 1, 32)
     require(isinstance(ai.get("model_profiles", []), list) and len(ai.get("model_profiles", [])) <= 16 and
             all(isinstance(p, str) and 0 < len(p) <= 128 for p in ai.get("model_profiles", [])), "INVALID_ARGUMENT", "invalid model profile allowlist")
-    for key, default, low, high in (("max_active_runs", 2, 1, 8), ("queue_limit", 32, 1, 128),
+    for key, default, low, high in (("max_active_runs", MAX_ACTIVE_RUNS, 1, MAX_ACTIVE_RUNS),
+            ("queue_limit", QUEUE_LIMIT, 1, QUEUE_LIMIT),
             ("model_calls", 1024, 1, 65536), ("tool_calls", 32, 1, 256), ("child_runs", 32, 1, 128),
             ("max_tokens", 134217728, 128, 8589934592), ("timeout_ms", 120000, 1000, 3600000),
             ("state_bytes", 1099511627776, 65536, 1099511627776)):
@@ -112,8 +138,12 @@ def validate_manifest(manifest):
     for key, value in aliases:
         require(key not in r or r[key] == value, "INVALID_ARGUMENT", f"conflicting {key} declarations")
         r[key] = value
-    r["max_leases"] = integer(r.get("max_leases", 2), "max_leases", 1, 8)
-    r["max_concurrent_tasks"] = integer(r.get("max_concurrent_tasks", 1), "max_concurrent_tasks", 1, 2)
+    # Leases and per-app inference concurrency are the *execution* side of the admission
+    # gate. A lease is what a model call holds while it runs, so an app that may have 32
+    # runs in flight and may only hold 2 leases cannot use the gate it was given.
+    r["max_leases"] = integer(r.get("max_leases", MAX_ACTIVE_RUNS), "max_leases", 1, 64)
+    r["max_concurrent_tasks"] = integer(r.get("max_concurrent_tasks", MAX_ACTIVE_RUNS),
+                                        "max_concurrent_tasks", 1, 64)
     r["storage_quota_bytes"] = integer(r.get("storage_quota_bytes", 1048576), "storage_quota_bytes", 1, 1073741824)
     for name, low, high in (("memory_limit_mb", 32, 32768), ("cpu_quota_percent", 1, 800), ("tasks_limit", 1, 256)):
         if name in r:

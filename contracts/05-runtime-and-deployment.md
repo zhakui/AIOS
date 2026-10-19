@@ -8,7 +8,7 @@
 ## 清单 revision 2
 
 - `storage.quota_mb` 使用 MiB 单位转换为 `storage_quota_bytes`，上限 1024 MiB。
-- `inference.max_concurrent_requests` 转换为 `max_concurrent_tasks`；并发范围 1..2。
+- `inference.max_concurrent_requests` 转换为 `max_concurrent_tasks`；并发范围 1..64。
 - 同时声明旧字段与新字段时，数值必须一致；未知策略字段返回 UNSUPPORTED_FIELD。
 - 非策略扩展数据放在 `extensions`。
 - `memory_limit_mb / cpu_quota_percent / tasks_limit` 仅 Linux systemd 宿主实施。

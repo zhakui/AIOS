@@ -577,3 +577,76 @@
 - **测试用例**：
   - `tests/test_queue_starvation.py::test_runs_stuck_behind_a_full_queue_still_time_out`
   - `tests/test_queue_starvation.py::test_a_timed_out_queue_names_its_reason`
+### DDS-027 详细设计：准入闸门与执行容量同步放宽
+- **实现**：ARC-022
+- **文件 / 符号**：
+  - `aios/infra/manifest.py::MAX_ACTIVE_RUNS`、`QUEUE_LIMIT`、`INFERENCE_CAPACITY`
+  - `aios/agent/runs/engine.py::Runs.tick`、`Runs.cancel`、`Runs.close`
+  - `aios/models/tasks.py::AIRuntime._finish`、`AIRuntime.submit`
+  - `aios/control/admin.py`（无改动）
+- **来源**：压测（`docs/verification.md` 压测验证（2026-10-19）P6）
+- **问题**：`max_active_runs` 为 2、`queue_limit` 为 32。压测中把闸门放宽到 8/128
+  仍有三分之一提交超时——因为排不到槽位的 run 只能等，而队列本身是**硬准入上限**。
+- **改动**：
+  | 项目 | 旧 | 新 | 位置 |
+  |---|---|---|---|
+  | `max_active_runs` | 2（1..8） | **32**（1..32） | 准入闸门，每应用 |
+  | `queue_limit` | 32（1..128） | **256**（1..256） | 排队深度，每应用 |
+  | `max_concurrent_tasks` | 1（1..2） | **32**（1..64） | 每应用推理并发 |
+  | `max_leases` | 2（1..8） | **32**（1..64） | 每应用租约 |
+  | `INFERENCE_CAPACITY` | 2 | **32** | 全局推理容量 / worker 池 |
+- **关键点**：这五个数字是**一个**概念。准入闸门是执行容量的上游：
+  32 个被放行的 run 配 2 个推理 worker，是 30 个在排队，
+  而 30 个排队 run 配 120s deadline 就是 30 次超时。
+  只改其中两个会让另外三个成为新的瓶颈。
+- **并发安全（本次一并修掉的三处）**：
+  1. `_finish` 自己取 store 锁。原先只有 `settle` 取锁，`cancel` / `cancel_app` /
+     deadline sweep 直接调用——两个线程在**同一条连接**上各开一个事务，
+     即 "cannot start a transaction within a transaction"。worker 从 2 涨到 32 后
+     从罕见变成可达。
+  2. `submit` 的「查已存在」与「插入」在同一把锁内。两线程都判定键不存在时，
+     后插入者撞唯一约束，调用方看到裸的 `sqlite3.IntegrityError` 而不是它要的 task。
+  3. 引擎的 `pause` 对已终态的 run 变成幂等。run 可能在步骤报错与处理之间结束，
+     此时 `pause` 抛错会让异常逃出调度器。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 应用自身推理槽位被占 | `RESOURCE_BUSY`（可重试），不再 `QUOTA_EXCEEDED` | run 等待重试 |
+  | 全局 worker 占满 | `RESOURCE_BUSY` | run 等待重试 |
+  | 同一 request_key 并发提交 | 锁内查重，后到者复用先到者的 task | 幂等 |
+  | run 在报错与处理之间结束 | `pause` 幂等跳过 | 不抛异常 |
+  | 超出上限 | 仍按清单校验 | `INVALID_ARGUMENT` |
+- **不做什么**：不改变 `max_concurrent_tasks` 的语义（它仍是每应用的并发上限）；
+  不放宽 512 的历史上限；不引入优先级或公平性调度
+- **测试用例**：
+  - `tests/test_capacity_limits.py::test_the_admission_gate_is_wide_enough_to_be_a_queue`
+  - `tests/test_capacity_limits.py::test_the_execution_capacity_is_not_smaller_than_the_gate`
+  - `tests/test_capacity_limits.py::test_a_manifest_may_declare_the_new_limits`
+  - `tests/test_capacity_limits.py::test_a_busy_slot_is_a_wait_and_not_a_verdict`
+  - `tests/test_capacity_limits.py::test_concurrent_finishes_and_cancellations_do_not_interleave`
+### DDS-028 详细设计：把剩余的忙等待收敛到 `wait_settled`
+- **实现**：ARC-019
+- **文件 / 符号**：`tests/test_core.py::wait_settled`（既有），以及 19 处调用点
+- **来源**：压测复跑时 `test_air_quality_workflow` 偶发失败（`workflow run never finished`）
+- **问题**：`for _ in range(N): dispatch("run.get", ...)` 且**没有 sleep** 的等待方式，
+  全仓还剩 19 处。它轮询得如此之快，以至于会把承载工作的工作线程饿死：
+  满载时循环可以在工作线程获得任何一次调度之前就耗尽预算——
+  而那点预算其实是数秒墙钟。随后它以「never finished」「did not finish」的名义失败，
+  指着一个从未发生过的超时。
+- **处理步骤**：
+  1. 逐处改写为 `wait_settled(core, poll, states, what=...)`
+  2. 状态元组**原样保留**：有几处等待的是更窄的集合
+     （`("waiting", "waiting_approval")`、`("succeeded", "failed")`），
+     归一化成终态集合会改变被测语义
+  3. 需要驱动调度器的四处（`test_execution_loop`）加 `tick=True`
+  4. 改写脚本加了四道保险：跳过范围只限循环体、行数变动超过阈值则放弃、
+     写回前用 `ast` 解析、解析失败则保留原文件
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 等待超过墙钟预算 | `wait_settled` 抛 `AssertionError` | 明确指出超时对象 |
+  | 状态元组较窄 | 原样保留 | 语义不变 |
+  | 需要驱动调度器 | `tick=True` | 每轮推进一次 |
+  | 改写产生语法错误 | 放弃该文件并保留原文 | 不落坏文件 |
+- **不做什么**：不改变任何测试的断言与期望值，只改等待方式
+- **测试用例**：`tests/test_capacity_limits.py` 与全量套件（645 项）

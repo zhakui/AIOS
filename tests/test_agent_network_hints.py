@@ -18,7 +18,7 @@ from pathlib import Path
 
 from aios.control.core import Core
 from aios.models import OpenAICompatibleBackend
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 HINT = "?name=PLACEHOLDER&count=1&language=zh&format=json"
 PLAIN_TEXT = {"choices": [{"message": {"role": "assistant", "content": "done"}}],
@@ -98,10 +98,7 @@ class NetworkServiceHintTests(unittest.TestCase):
             "definition": {"instructions": "answer", "tools": tools, "max_steps": 2}})["id"]
         run = self.core.dispatch(token, "agent.run", {"agent_id": agent, "input": "Chengdu",
                                                       "max_tokens": 256, "idempotency_key": "hint-1"})
-        for _ in range(500):
-            row = self.core.dispatch(token, "run.get", {"run_id": run["id"]})
-            if row["state"] in ("succeeded", "failed", "cancelled", "timed_out", "interrupted"):
-                return row
+        return wait_settled(self.core, lambda: self.core.dispatch(token, "run.get", {"run_id": run["id"]}), ("succeeded", "failed", "cancelled", "timed_out", "interrupted"), what=run["id"])
         self.fail("run did not finish: " + str(row))
 
     def test_hints_reach_the_model_when_a_network_tool_is_declared(self):

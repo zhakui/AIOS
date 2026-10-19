@@ -24,7 +24,7 @@ from pathlib import Path
 
 from aios.control.core import Core
 from aios.models import FixtureBackend
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 
 class ReplayedModelStepTests(unittest.TestCase):
@@ -73,17 +73,13 @@ class ReplayedModelStepTests(unittest.TestCase):
                                   "idempotency_key": "a-1", "max_tokens": 32})
         run_id = run["id"]
         # Drive the run until its first model call is outstanding, then lose the marker.
-        for _ in range(20):
-            row = self.core.dispatch(self.token, "run.get", {"run_id": run_id})
-            if row["state"] in ("waiting", "waiting_approval"):
-                break
+        row = wait_settled(self.core, lambda: self.core.dispatch(self.token, "run.get", {"run_id": run_id}),
+                           ("waiting", "waiting_approval"), what=run_id)
         self.assertIn(row["state"], ("waiting", "waiting_approval"))
         self.forget_pending(run_id)
 
-        for _ in range(200):
-            row = self.core.dispatch(self.token, "run.get", {"run_id": run_id})
-            if row["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
-                break
+        row = wait_settled(self.core, lambda: self.core.dispatch(self.token, "run.get", {"run_id": run_id}),
+                           ("succeeded", "failed", "cancelled", "timed_out"), what=run_id)
         self.assertEqual(row["state"], "succeeded", row["error"])
         # One model call, not two: the replay reused the task instead of re-submitting it
         # under the same key, and it was not billed a second time either.

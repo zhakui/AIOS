@@ -11,6 +11,7 @@ from ...infra.errors import AiosError, integer, require, text
 from ...infra.trace import trace
 from .loop import STALL_LIMIT, StallDetector, awaiting_retry, progress_token
 from ...policy import digest, permit, uid, state_budget
+from ...infra.manifest import MAX_ACTIVE_RUNS, QUEUE_LIMIT
 from ...infra.database.store import encode
 
 WAIT = object()
@@ -177,7 +178,9 @@ class Runs:
         policy = app["manifest"]["resources"].get("ai", {})
         if not parent:
             queued = self.store.db.execute("SELECT COUNT(*) FROM runs WHERE owner=? AND parent_id IS NULL AND state NOT IN ('succeeded','failed','cancelled','timed_out','interrupted')", (app["id"],)).fetchone()[0]
-            require(queued < policy.get("queue_limit", 32) + policy.get("max_active_runs", 2), "QUOTA_EXCEEDED", "root run queue full")
+            require(queued < policy.get("queue_limit", QUEUE_LIMIT)
+                    + policy.get("max_active_runs", MAX_ACTIVE_RUNS),
+                    "QUOTA_EXCEEDED", "root run queue full")
         budget_request = request.get("budget", {})
         require(isinstance(budget_request, dict) and set(budget_request) <= set(DEFAULTS), "INVALID_ARGUMENT", "invalid run budget")
         budget = {k: integer(budget_request.get(k, policy.get(k, default)), k, 1, policy.get(k, default)) for k, default in DEFAULTS.items()}
@@ -616,12 +619,12 @@ class Runs:
                         continue
                 elif row["state"] == "queued":
                     occupied = self.store.db.execute("SELECT COUNT(*) FROM runs WHERE owner=? AND parent_id IS NULL AND state IN ('running','waiting','waiting_event','compensating')", (row["owner"],)).fetchone()[0]
-                    if occupied >= app["manifest"]["resources"].get("ai", {}).get("max_active_runs", 2):
+                    if occupied >= app["manifest"]["resources"].get("ai", {}).get("max_active_runs", MAX_ACTIVE_RUNS):
                         continue
                     self.store.db.execute("UPDATE runs SET state='running' WHERE id=?", (row["id"],))
                 if not self.platform.refs_valid(app, json.loads(row["refs"])):
                     raise AiosError("SOURCE_REVOKED", "context source changed or authorization revoked")
-                limit = app["manifest"]["resources"].get("ai", {}).get("max_active_runs", 2)
+                limit = app["manifest"]["resources"].get("ai", {}).get("max_active_runs", MAX_ACTIVE_RUNS)
                 coordinator = row["kind"] in ("workflow", "team", "evaluation", "skill", "agent")
                 if not coordinator and visited.get(row["owner"], 0) >= limit:
                     continue
@@ -681,7 +684,14 @@ class Runs:
                     self.finish(row, "timed_out", error=error.as_dict())
                     continue
                 if error.code == "INVALID_STATE":
-                    self.pause({"id": row["owner"], "user_id": row["user_id"]}, row["id"])
+                    # Pausing a run that has already finished is not an error here: the
+                    # run may have reached a terminal state between the step that raised
+                    # and this handler, and there is nothing left to pause. Raising it
+                    # would turn a finished run into an exception escaping the scheduler.
+                    current = self.store.db.execute(
+                        "SELECT state FROM runs WHERE id=?", (row["id"],)).fetchone()
+                    if current is not None and current[0] not in TERMINAL:
+                        self.pause({"id": row["owner"], "user_id": row["user_id"]}, row["id"])
                 elif error.code == "BUDGET_EXCEEDED" and self._carries_text(row):
                     # The run already produced text and then ran out of budget to finish
                     # it. Handing back nothing makes the caller pay for an answer it never
@@ -721,5 +731,10 @@ class Runs:
     def close(self):
         with self.store.lock:
             for row in self.store.db.execute("SELECT * FROM runs WHERE parent_id IS NULL AND state NOT IN ('succeeded','failed','cancelled','timed_out','interrupted','paused')").fetchall():
-                self.pause({"id": row["owner"], "user_id": row["user_id"]}, row["id"])
+                # The query excludes terminal runs, but a worker finishing one between the
+                # query and here would make `pause` raise and stop the shutdown.
+                current = self.store.db.execute(
+                    "SELECT state FROM runs WHERE id=?", (row["id"],)).fetchone()
+                if current is not None and current[0] not in TERMINAL:
+                    self.pause({"id": row["owner"], "user_id": row["user_id"]}, row["id"])
         self.pool.shutdown(wait=True)

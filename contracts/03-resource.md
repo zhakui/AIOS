@@ -9,19 +9,20 @@
 租约字段：`id, app_id, user_id, resource, expires_at, profile, granted_service_level`。
 `expires_at` 为 Unix 秒；租约仅在当前服务实例内有效，重启不恢复。
 内部 TTL 使用单调时钟，系统校时不延长或提前结束租约。
-ttl_ms 为 100..60000，默认 30000；同一时间内每应用 max_leases 默认 2，可配置 1..8。
+ttl_ms 为 100..60000，默认 30000；同一时间内每应用 max_leases 默认 32，可配置 1..64。
 使用/续租/释放都验证应用和用户归属；过期/撤销不可续租，必须重新申请。
 
 | 资源 | 权限 | 全局容量 | 实际功能 |
 |---|---|---|---|
-| compute.inference | ai.generate | 2 | 模型调用准入 |
+| compute.inference | ai.generate | 32 | 模型调用准入 |
 | audio.input | audio.speech.input | 1 | 模拟驾驶位语义会话 |
 | audio.output | audio.speech.output | 1 | 模拟语音输出请求 |
 | camera.semantic | camera.semantic.read | 2 | 模拟舱内语义结果 |
 
 AI Runtime 自动申请内部计算租约，应用通常不应先自行占用 compute.inference。
 租约容量与实际模型 worker 容量共同约束准入。忙时直接返回 RESOURCE_BUSY，不建立无界队列。
-应用 max_concurrent_tasks 默认 1，上限 2。
+应用 max_concurrent_tasks 默认 32，上限 64。
+超过应用自身的推理并发时返回 RESOURCE_BUSY 而非 QUOTA_EXCEEDED：并发被占满是「等一会儿」，不是「这个请求不合法」，run 层会重试而不是把 run 判死。
 
 ## 服务等级
 

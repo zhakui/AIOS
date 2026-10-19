@@ -20,7 +20,7 @@ from pathlib import Path
 
 from aios.control.core import Core
 from aios.infra.errors import AiosError
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 WORKFLOW_FILE = (Path(__file__).resolve().parents[1]
                  / "examples" / "chat_demo" / "workflow-air-quality.json")
@@ -88,11 +88,11 @@ class AirQualityWorkflowTests(unittest.TestCase):
                                   "idempotency_key": "aq-1"})
         # `workflow.run` executes through the shared run harness, so it is a Run.
         # `workflow.get` reads the legacy step-workflow table, not this one.
-        for _ in range(200):
-            row = self.core.dispatch(token or self.token, "run.get", {"run_id": run["id"]})
-            if row["state"] in ("succeeded", "failed", "cancelled", "timed_out", "interrupted"):
-                return row
-        raise AssertionError("workflow run never finished")
+        return wait_settled(
+            self.core,
+            lambda: self.core.dispatch(token or self.token, "run.get", {"run_id": run["id"]}),
+            ("succeeded", "failed", "cancelled", "timed_out", "interrupted"),
+            what=run["id"])
 
     def test_city_resolves_and_returns_measurements(self):
         workflow_id = self.register_workflow()

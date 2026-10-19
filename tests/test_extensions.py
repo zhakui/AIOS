@@ -5,7 +5,7 @@ from pathlib import Path
 
 from aios.infra.errors import AiosError
 from aios.control.core import Core
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 EXTENSION_MODULE = '''
 """Third-party AIOS SDK extension: declarative Skill, Workflow and Tool declarations.
@@ -107,10 +107,8 @@ class ExtensionTests(unittest.TestCase):
         self.assertIn("weather_report", ids)
         result = self.call("workflow.run", workflow_id="battery_check", input={},
                            idempotency_key="root-1")
-        for _ in range(200):
-            state = self.call("run.get", run_id=result["id"])
-            if state["state"] in ("succeeded", "failed"):
-                break
+        state = wait_settled(self.core, lambda: self.call("run.get", run_id=result["id"]),
+                             ("succeeded", "failed"), what=result["id"])
         self.assertEqual(state["state"], "succeeded", state)
         self.assertEqual(state["result"]["battery_percent"], 65)
         self.assertEqual(state["result"]["range_km"], 280)
@@ -128,10 +126,8 @@ class ExtensionTests(unittest.TestCase):
         # payload fails the run rather than firing a request with a hole in it.
         result = self.call("workflow.run", workflow_id="weather_report", input={},
                            idempotency_key="bad-input")
-        for _ in range(200):
-            state = self.call("run.get", run_id=result["id"])
-            if state["state"] in ("succeeded", "failed"):
-                break
+        state = wait_settled(self.core, lambda: self.call("run.get", run_id=result["id"]),
+                             ("succeeded", "failed"), what=result["id"])
         self.assertEqual(state["state"], "failed")
         self.assertEqual(state["error"]["code"], "SCHEMA_MISMATCH")
 
@@ -151,19 +147,15 @@ class ExtensionTests(unittest.TestCase):
 
         result = self.call("workflow.run", workflow_id="acme.trip_summary", input={},
                            idempotency_key="ext-1")
-        for _ in range(200):
-            state = self.call("run.get", run_id=result["id"])
-            if state["state"] in ("succeeded", "failed"):
-                break
+        state = wait_settled(self.core, lambda: self.call("run.get", run_id=result["id"]),
+                             ("succeeded", "failed"), what=result["id"])
         self.assertEqual(state["state"], "succeeded", state)
         self.assertEqual(state["result"]["battery_percent"], 65)
 
         invoked = self.call("tool.invoke", tool_id="sdk.acme.battery_label",
                             arguments={"signal": "vehicle.energy.battery_percent"}, idempotency_key="ext-tool-1")
-        for _ in range(200):
-            tool_run = self.call("run.get", run_id=invoked["id"])
-            if tool_run["state"] in ("succeeded", "failed"):
-                break
+        tool_run = wait_settled(self.core, lambda: self.call("run.get", run_id=invoked["id"]),
+                                ("succeeded", "failed"), what=invoked["id"])
         self.assertEqual(tool_run["state"], "succeeded", tool_run)
         self.assertEqual(tool_run["result"]["value"], 65)
 
@@ -228,10 +220,8 @@ class ExtensionTests(unittest.TestCase):
                       "output": {"$ref": "steps.battery.value"}}
         asset = self.call("workflow.register", name="app.local_flow", definition=definition)
         run = self.call("workflow.run", workflow_id=asset["id"], input={}, idempotency_key="app-flow-1")
-        for _ in range(200):
-            state = self.call("run.get", run_id=run["id"])
-            if state["state"] in ("succeeded", "failed"):
-                break
+        state = wait_settled(self.core, lambda: self.call("run.get", run_id=run["id"]),
+                             ("succeeded", "failed"), what=run["id"])
         self.assertEqual(state["state"], "succeeded", state)
         self.assertEqual(state["result"], 65)
         listed = {item["id"] for item in self.call("workflow.list")}

@@ -190,3 +190,6 @@
 | NFR-022 | ARC-020 | DDS-025 | `aios/control/admin.py::Admin._system_metrics` | `tests/test_run_history_eviction.py::test_eviction_is_announced` |
 | SYS-019 | ARC-021 | DDS-026 | `aios/agent/runs/engine.py::Runs.tick` | `tests/test_queue_starvation.py::test_runs_stuck_behind_a_full_queue_still_time_out` |
 | NFR-022 | ARC-021 | DDS-026 | `aios/agent/runs/engine.py::Runs.tick` | `tests/test_queue_starvation.py::test_a_timed_out_queue_names_its_reason` |
+| SYS-019 | ARC-022 | DDS-027 | `aios/infra/manifest.py::MAX_ACTIVE_RUNS` | `tests/test_capacity_limits.py::test_the_admission_gate_is_wide_enough_to_be_a_queue` |
+| SFR-023 | ARC-022 | DDS-027 | `aios/models/tasks.py::AIRuntime._finish` | `tests/test_capacity_limits.py::test_concurrent_finishes_and_cancellations_do_not_interleave` |
+| NFR-022 | ARC-022 | DDS-027 | `aios/models/tasks.py::AIRuntime.submit` | `tests/test_capacity_limits.py::test_a_busy_slot_is_a_wait_and_not_a_verdict` |

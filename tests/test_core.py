@@ -174,7 +174,12 @@ class CoreTests(unittest.TestCase):
         task = self.call("ai.generate", prompt="hi", idempotency_key="cancel")
         self.assertTrue(backend.entered.wait(1))
         self.call("task.cancel", task_id=task["id"])
-        self.error("QUOTA_EXCEEDED", lambda: self.call("ai.generate", prompt="again", idempotency_key="next"))
+        # The refusal is RESOURCE_BUSY, not QUOTA_EXCEEDED: the app's inference slot is
+        # busy, which is a condition that clears by itself. A quota code would say "this
+        # request is not allowed", and a caller obeying that would give up on work that
+        # becomes possible a moment later. What is under test here is that the cancelled
+        # task still holds its physical slot, and the refusal is what proves it.
+        self.error("RESOURCE_BUSY", lambda: self.call("ai.generate", prompt="again", idempotency_key="next"))
         backend.release.set()
         self.core.runtime.pool.shutdown(wait=True)
         result = self.call("task.get", task_id=task["id"])

@@ -19,7 +19,7 @@ from pathlib import Path
 from aios.control.core import Core
 from aios.infra import trace as tracelib
 from aios.infra.trace import disable, enable, enabled, recent, trace
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 
 class TraceTests(unittest.TestCase):
@@ -109,10 +109,8 @@ class TraceTests(unittest.TestCase):
         run = core.dispatch(token, "agent.run",
                             {"agent_id": agent["id"], "input": "hello",
                              "idempotency_key": "t-1", "max_tokens": 16})
-        for _ in range(50):
-            row = core.dispatch(token, "run.get", {"run_id": run["id"]})
-            if row["state"] in ("succeeded", "failed", "cancelled"):
-                break
+        row = wait_settled(core, lambda: core.dispatch(token, "run.get", {"run_id": run["id"]}),
+                           ("succeeded", "failed", "cancelled"), what=run["id"])
         self.assertEqual(row["state"], "succeeded", row["error"])
 
         events = [r["event"] for r in recent()]

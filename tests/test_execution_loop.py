@@ -14,7 +14,7 @@ from aios.agent.runs.loop import (EVENTS, OUTCOMES, StallDetector, event, guard,
 from aios.infra.errors import AiosError
 from aios.control.core import Core
 from aios.models import FixtureBackend
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 
 class VocabularyTests(unittest.TestCase):
@@ -168,11 +168,9 @@ class BackstopTests(unittest.TestCase):
                 "request": {"definition": {"nodes": [{"id": "a", "kind": "wait",
                                                       "params": {"topic": "never"}}]}, "idempotency_key": "spin"}})["id"]
             state = None
-            for _ in range(400):
-                state = core.dispatch(token, "run.get", {"run_id": run_id})
-                if state["state"] in ("failed", "succeeded", "cancelled", "timed_out"):
-                    break
-                core.tick()
+            state = wait_settled(core, lambda: core.dispatch(token, "run.get", {"run_id": run_id}),
+                                 ("failed", "succeeded", "cancelled", "timed_out"),
+                                 what=run_id, tick=True)
         finally:
             core.platform.step = original
         self.assertEqual(state["state"], "failed")
@@ -213,11 +211,9 @@ class BackstopTests(unittest.TestCase):
                 "request": {"definition": {"nodes": [{"id": "a", "kind": "wait",
                                                       "params": {"topic": "never"}}]}, "idempotency_key": "cyc"}})["id"]
             state = None
-            for _ in range(400):
-                state = core.dispatch(token, "run.get", {"run_id": run_id})
-                if state["state"] in ("failed", "succeeded", "cancelled", "timed_out"):
-                    break
-                core.tick()
+            state = wait_settled(core, lambda: core.dispatch(token, "run.get", {"run_id": run_id}),
+                                 ("failed", "succeeded", "cancelled", "timed_out"),
+                                 what=run_id, tick=True)
         finally:
             core.platform.step = original
         self.assertEqual(state["state"], "failed")
@@ -239,11 +235,9 @@ class BackstopTests(unittest.TestCase):
             {"id": "c", "kind": "value", "params": {"value": 3}, "depends_on": ["b"]}]}})
         run_id = core.dispatch(token, "workflow.run", {
             "workflow_id": asset["id"], "input": {}, "idempotency_key": "chain"})["id"]
-        for _ in range(400):
-            state = core.dispatch(token, "run.get", {"run_id": run_id})
-            if state["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
-                break
-            core.tick()
+        state = wait_settled(core, lambda: core.dispatch(token, "run.get", {"run_id": run_id}),
+                             ("succeeded", "failed", "cancelled", "timed_out"),
+                             what=run_id, tick=True)
         self.assertEqual(state["state"], "succeeded", state.get("error"))
         self.assertEqual(state["result"], {"a": 1, "b": 2, "c": 3})
 
@@ -320,11 +314,9 @@ class LoopEventTests(unittest.TestCase):
             "name": "a", "definition": {"instructions": "say OK", "max_steps": 1, "tools": []}})
         run_id = core.dispatch(token, "agent.run", {
             "agent_id": agent["id"], "input": "hi", "max_steps": 1, "idempotency_key": "e"})["id"]
-        for _ in range(400):
-            state = core.dispatch(token, "run.get", {"run_id": run_id})
-            if state["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
-                break
-            core.tick()
+        state = wait_settled(core, lambda: core.dispatch(token, "run.get", {"run_id": run_id}),
+                             ("succeeded", "failed", "cancelled", "timed_out"),
+                             what=run_id, tick=True)
         self.assertEqual(state["state"], "succeeded", state.get("error"))
         events = [e["type"] for e in core.dispatch(token, "run.events", {"run_id": run_id})["events"]]
         self.assertIn("loop.terminated", events)

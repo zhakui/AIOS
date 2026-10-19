@@ -361,11 +361,20 @@ class OrchestrationTests(PlatformCase):
             {"id": "event", "kind": "wait", "depends_on": ["a", "b"], "params": {"topic": "continue", "schema": {"type": "string"}}}
         ]}
         run = self.submit("workflow.run", definition=definition, input={})
-        for _ in range(20):
+        # Waiting for the child to reach `waiting_event` so it can be signalled. Polled on a
+        # wall clock: a fixed iteration count is not the same number of seconds on every
+        # machine, and a tight loop here can exhaust its budget before the child is
+        # scheduled at all.
+        give_up = time.time() + 30
+        children = []
+        while time.time() < give_up:
             self.call("run.get", run_id=run["id"])
-            children = self.core.store.db.execute("SELECT id FROM runs WHERE root_id=? AND state='waiting_event'", (run["id"],)).fetchall()
+            children = self.core.store.db.execute(
+                "SELECT id FROM runs WHERE root_id=? AND state='waiting_event'",
+                (run["id"],)).fetchall()
             if children:
                 break
+            time.sleep(0.005)
         self.assertTrue(children)
         self.call("run.signal", run_id=children[0][0], topic="continue", value="done")
         result = self.success(run)
