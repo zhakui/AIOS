@@ -1,0 +1,10 @@
+{
+  "app": {"id": "com.example.ragdemo", "version": "1.0.0", "api_version": "1"},
+  "runtime": {"type": "agent", "entrypoint": "main.py"},
+  "permissions": ["ai.generate", "ai.embed", "knowledge.read", "knowledge.write", "rag.read",
+    "workflow.register", "workflow.read", "workflow.execute"],
+  "resources": {"max_leases": 2, "max_concurrent_tasks": 2, "storage_quota_bytes": 4194304,
+    "ai": {"max_active_runs": 8, "queue_limit": 128,
+           "model_calls": 1024, "tool_calls": 32, "child_runs": 32, "max_tokens": 134217728}},
+  "lifecycle": {"background_allowed": false}
+}

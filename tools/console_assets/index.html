@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>AIOS dashboard</title>
+<style>
+:root{
+  --bg:#05070d;--bg2:#080b14;--elev:#0c111d;--elev2:#111725;
+  --line:rgba(125,160,255,.14);--line2:rgba(125,160,255,.30);
+  --fg:#e8eefb;--dim:#7f8dab;--dim2:#5b6884;
+  --accent:#38bdf8;--accent2:#818cf8;--grad:linear-gradient(135deg,var(--accent),var(--accent2));
+  --ok:#34d399;--run:#fbbf24;--err:#fb7185;--skip:#64748b;--pend:#60a5fa;
+  --r:14px;--tap:44px;
+  --sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;font:14px/1.55 var(--sans);color:var(--fg);background:var(--bg);overflow:hidden;
+     -webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(900px 500px at 82% -8%,rgba(56,189,248,.13),transparent 62%),
+    radial-gradient(760px 460px at 4% 104%,rgba(129,140,248,.11),transparent 60%),
+    linear-gradient(transparent 95%,rgba(125,160,255,.04) 95%) 0 0/100% 34px,
+    linear-gradient(90deg,transparent 95%,rgba(125,160,255,.04) 95%) 0 0/34px 100%;}
+body>*{position:relative;z-index:1}
+
+.top{height:56px;display:flex;align-items:center;gap:12px;padding:0 14px;
+     border-bottom:1px solid var(--line);background:rgba(8,11,20,.72);
+     backdrop-filter:blur(14px);position:sticky;top:0;z-index:40}
+.brand{display:flex;align-items:center;gap:9px;font-weight:650;white-space:nowrap}
+.mark{width:26px;height:26px;border-radius:9px;background:var(--grad);display:grid;place-items:center;
+      font:700 12px/1 var(--sans);color:#04121e;box-shadow:0 0 18px rgba(56,189,248,.45)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dim2);flex:none}
+.dot.ok{background:var(--ok);animation:pulse 2.6s infinite}
+.dot.bad{background:var(--err)}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
+.grow{flex:1}
+.iconbtn{height:var(--tap);min-width:var(--tap);border:1px solid var(--line);border-radius:11px;
+  background:rgba(255,255,255,.03);color:var(--fg);cursor:pointer;font-size:15px;display:grid;
+  place-items:center;transition:.15s}
+.iconbtn:hover{border-color:var(--line2);background:rgba(255,255,255,.07)}
+.only-mobile{display:none}
+
+.layout{display:grid;grid-template-columns:330px 1fr;height:calc(100vh - 56px)}
+.side{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;
+      background:rgba(8,11,20,.4)}
+.side .search{padding:12px;border-bottom:1px solid var(--line)}
+.side input{width:100%;height:var(--tap);padding:0 13px;border-radius:11px;border:1px solid var(--line);
+  background:rgba(255,255,255,.04);color:var(--fg);font:13px var(--sans);outline:none}
+.side input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(56,189,248,.14)}
+.chips{display:flex;gap:6px;padding:0 12px 10px;flex-wrap:wrap}
+.chip{padding:5px 11px;border-radius:999px;border:1px solid var(--line);cursor:pointer;font:12px var(--mono);
+  color:var(--dim);transition:.15s;user-select:none}
+.chip:hover{color:var(--fg);border-color:var(--line2)}
+.chip.on{color:#04121e;background:var(--grad);border-color:transparent;font-weight:600}
+.list{overflow:auto;flex:1;padding-bottom:24px;-webkit-overflow-scrolling:touch}
+.grp{display:flex;align-items:center;gap:8px;padding:9px 14px 5px;cursor:pointer;
+  font:11px var(--mono);letter-spacing:.5px;text-transform:uppercase;color:var(--dim2);user-select:none}
+.grp:hover{color:var(--fg)}
+.grp .car{transition:transform .18s;display:inline-block}
+.grp.closed .car{transform:rotate(-90deg)}
+.grp .n{margin-left:auto;color:var(--dim2)}
+.sess{padding:11px 14px 9px 30px;border-bottom:1px solid rgba(125,160,255,.08);cursor:pointer;
+  display:grid;gap:4px;user-select:none}
+.sess:hover{background:rgba(125,160,255,.045)}
+.sess .top{display:flex;align-items:center;gap:8px;font:12px var(--mono)}
+.sess .sid{color:var(--fg);font-weight:600;letter-spacing:.3px}
+.sess .n{margin-left:auto;color:var(--dim2)}
+.sess .car{transition:transform .18s;display:inline-block;color:var(--dim2);font-size:10px}
+.sess.closed .car{transform:rotate(-90deg)}
+.sess .meta{display:flex;gap:12px;flex-wrap:wrap;font:10px var(--mono);color:var(--dim2)}
+.sess .meta b{color:var(--dim);font-weight:600}
+.sess .dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
+.sess.live .dot{animation:blink 1s steps(2,start) infinite}
+.item{padding:9px 14px 9px 30px;border-bottom:1px solid rgba(125,160,255,.06);cursor:pointer;
+  display:grid;gap:3px;position:relative}
+.item:hover{background:rgba(255,255,255,.035)}
+.item.on{background:rgba(56,189,248,.08)}
+.item.on::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--grad)}
+.item.live{background:rgba(251,191,36,.05)}
+.r1{display:flex;align-items:center;gap:7px}
+.r2{font:11px var(--mono);color:var(--dim2);display:flex;gap:8px;flex-wrap:wrap}
+.kind{font:600 11px var(--mono);letter-spacing:.3px;text-transform:uppercase}
+.pill{font:11px/1 var(--mono);padding:3px 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+.p-succeeded{color:var(--ok)}.p-failed,.p-timed_out,.p-interrupted{color:var(--err)}
+.p-running,.p-waiting,.p-queued{color:var(--run)}
+.p-skipped{color:var(--skip)}.p-pending{color:var(--pend)}
+.p-cancelled,.p-paused{color:var(--dim2)}.p-retry,.p-compensating{color:var(--run)}
+
+/* ---------- main ---------- */
+.main{overflow:auto;padding:18px 22px 70px;-webkit-overflow-scrolling:touch}
+.empty{color:var(--dim2);padding:40px 0;text-align:center}
+.tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:14px}
+.tile{border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;cursor:pointer;
+  background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.012));transition:.15s;
+  position:relative;overflow:hidden}
+.tile:hover{border-color:var(--line2);transform:translateY(-1px)}
+.tile.on{border-color:var(--accent);box-shadow:0 0 0 1px rgba(56,189,248,.3)}
+.tile .v{font:600 22px/1.1 var(--mono);letter-spacing:-.5px}
+.tile .l{font:11px var(--mono);color:var(--dim2);margin-top:5px;letter-spacing:.4px;text-transform:uppercase}
+.tile .s{position:absolute;right:0;top:0;width:3px;height:100%}
+.grid2{display:grid;grid-template-columns:2fr 1fr;gap:10px;margin-bottom:14px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px}
+.card{border:1px solid var(--line);border-radius:var(--r);background:rgba(255,255,255,.02);
+  padding:14px;min-width:0}
+.card h3{margin:0 0 2px;font:600 12px var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--dim)}
+.card .sub{font:11px var(--mono);color:var(--dim2);margin-bottom:10px}
+.legend{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;font:11px var(--mono);color:var(--dim)}
+.legend i{width:8px;height:8px;border-radius:2px;display:inline-block;margin-right:5px}
+.hbar{display:grid;grid-template-columns:74px 1fr 42px;gap:8px;align-items:center;margin:5px 0;
+  font:11px var(--mono);cursor:pointer}
+.hbar .track{height:7px;border-radius:4px;background:rgba(255,255,255,.06);overflow:hidden;display:block}
+.hbar .fill{height:100%;border-radius:4px;display:block}
+.hbar .n{text-align:right;color:var(--dim)}
+.donutwrap{display:flex;align-items:center;gap:14px}
+.donut{position:relative;flex:none}
+.donut .mid{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.donut .mid b{font:600 18px var(--mono);display:block}
+.donut .mid span{font:10px var(--mono);color:var(--dim2)}
+
+.hero{border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:14px;
+  background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012))}
+.hero h2{margin:0 0 8px;font-size:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.meta{display:flex;gap:8px;flex-wrap:wrap;color:var(--dim);font:12px var(--mono)}
+.meta span{background:rgba(255,255,255,.04);border:1px solid var(--line);padding:3px 9px;border-radius:8px}
+.alert{margin-top:12px;padding:9px 12px;border-radius:10px;font:12px var(--mono);
+  border:1px solid rgba(251,113,133,.35);background:rgba(251,113,133,.1);color:#ffc4cd;word-break:break-word}
+.acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.btn{height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line);cursor:pointer;
+  background:rgba(255,255,255,.04);color:var(--fg);font:12px var(--mono);transition:.15s}
+.btn:hover{border-color:var(--line2);background:rgba(255,255,255,.08)}
+.btn.warn{border-color:rgba(251,191,36,.5);color:var(--run)}
+.btn.danger{border-color:rgba(251,113,133,.55);color:var(--err);background:rgba(251,113,133,.1)}
+.tabs{display:flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px;
+  background:rgba(255,255,255,.03);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{padding:9px 15px;border-radius:9px;cursor:pointer;font:13px var(--sans);color:var(--dim);
+  white-space:nowrap;transition:.15s;user-select:none}
+.tab:hover{color:var(--fg)}
+.tab.on{background:var(--grad);color:#04121e;font-weight:600}
+
+.dag{display:flex;flex-direction:column;margin:4px 0 8px}
+.layer{display:flex;gap:10px;align-items:stretch;position:relative;padding:9px 0}
+.layer+.layer::before{content:"";position:absolute;left:19px;top:-9px;height:18px;
+  border-left:1px dashed rgba(125,160,255,.3)}
+.lnum{width:22px;flex:none;display:grid;place-items:center;font:11px var(--mono);color:var(--dim2)}
+.node{flex:1 1 210px;max-width:340px;border:1px solid var(--line);border-left-width:3px;
+  border-radius:12px;padding:10px 13px;background:var(--elev);cursor:pointer;transition:.15s}
+.node:hover{transform:translateY(-1px);border-color:var(--line2)}
+.n-succeeded{border-left-color:var(--ok)}
+.n-failed{border-left-color:var(--err);box-shadow:0 0 0 1px rgba(251,113,133,.22)}
+.n-running,.n-queued,.n-retry{border-left-color:var(--run);box-shadow:0 0 22px -6px rgba(251,191,36,.5)}
+.n-skipped{border-left-color:var(--skip);opacity:.55}
+.n-pending{border-left-color:var(--pend);opacity:.4;border-left-style:dashed}
+.n-compensating{border-left-color:var(--err)}
+.ntop{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.nname{font:600 13px var(--mono)}
+.nsub{font:11px var(--mono);color:var(--dim2);margin-top:4px;display:flex;gap:8px;flex-wrap:wrap}
+.tag{border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--dim)}
+.note{color:var(--dim);font:12px var(--mono);margin:6px 0 0}
+.rrow{display:grid;grid-template-columns:96px 1fr;gap:12px;padding:11px 14px;
+  border-bottom:1px solid rgba(125,160,255,.08);align-items:start}
+.rrow:last-child{border-bottom:0}
+.rrow:hover{background:rgba(255,255,255,.03)}
+.rrow .k{font:11px var(--mono);color:var(--dim2);padding-top:2px}
+.ev{cursor:pointer}.ev .x{display:none;margin-top:8px}.ev.open .x{display:block}
+pre{margin:0;background:#070a12;border:1px solid var(--line);border-radius:10px;padding:12px;
+  font:12px/1.5 var(--mono);overflow:auto;max-height:58vh;white-space:pre-wrap;word-break:break-word}
+.sect{font:600 12px var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--dim);margin:16px 0 8px}
+
+/* ---------- node-and-light graph ---------- */
+.graph{border:1px solid var(--line);border-radius:var(--r);background:
+  radial-gradient(700px 320px at 30% 0%,rgba(56,189,248,.06),transparent 70%),rgba(255,255,255,.015);
+  overflow:auto;padding:8px;position:relative}
+.graph svg{display:block}
+.gnode{cursor:pointer}
+.gnode .halo{fill:currentColor;opacity:.16}
+.gnode .core{fill:currentColor;stroke:rgba(255,255,255,.35);stroke-width:1.2}
+.gnode .lbl{fill:var(--fg);font:600 11px var(--mono);text-anchor:middle;pointer-events:none}
+.gnode .sub{fill:var(--dim2);font:9px var(--mono);text-anchor:middle;pointer-events:none}
+.gnode:hover .core{stroke:#fff;stroke-width:2}
+.gnode:focus{outline:none}
+.gnode:focus .core{stroke:#fff;stroke-width:2.4}
+.gnode.dim{opacity:.5}
+/* A run in flight is neither green nor red yet: it alternates, so a glance at the graph
+   says "still going" without having to read the label. */
+.gnode.blink .core,.gnode.blink .halo{animation:blink 1.05s steps(1,end) infinite}
+@keyframes blink{
+  0%,49%   {fill:#34d399} 50%,100% {fill:#fb7185}
+}
+.gedge{fill:none;stroke:rgba(125,160,255,.30);stroke-width:1.4}
+.gedge.hot{stroke-width:2}
+.gnode:hover + .gedge,.gedge.hot{stroke:rgba(125,160,255,.6)}
+.tip{
+  position:fixed;z-index:70;pointer-events:none;opacity:0;transform:translateY(4px);
+  transition:opacity .12s,transform .12s;max-width:340px;
+  background:rgba(10,14,24,.97);border:1px solid var(--line2);border-radius:11px;
+  padding:11px 13px;box-shadow:0 14px 44px rgba(0,0,0,.62);backdrop-filter:blur(10px);
+}
+.tip.on{opacity:1;transform:none}
+.tip b{display:block;font:600 12px var(--mono);margin-bottom:6px}
+.tip .kv2{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font:11px var(--mono)}
+.tip .kv2 .k{color:var(--dim2)}
+.tip .tip-err{margin-top:7px;color:#ffc4cd;font:11px var(--mono);word-break:break-word}
+.glegend{display:flex;gap:14px;flex-wrap:wrap;margin:10px 2px 0;font:11px var(--mono);color:var(--dim)}
+.glegend i{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px;
+  vertical-align:middle}
+.gtoolbar{display:flex;gap:8px;align-items:center;margin:0 2px 10px;flex-wrap:wrap}
+.gtoolbar .note{margin:0;flex:1}
+.toast{position:fixed;right:18px;bottom:18px;z-index:60;display:grid;gap:8px}
+.toast div{background:var(--elev2);border:1px solid var(--line2);border-radius:10px;padding:9px 14px;
+  font:12px var(--mono);box-shadow:0 10px 34px rgba(0,0,0,.5);animation:in .2s}
+.toast div.bad{border-color:rgba(251,113,133,.5);color:#ffc4cd}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+
+@media(max-width:1080px){
+  .tiles{grid-template-columns:repeat(3,1fr)}
+  .grid3{grid-template-columns:1fr 1fr}
+}
+@media(max-width:860px){
+  .layout{grid-template-columns:1fr}
+  .only-mobile{display:grid}
+  .side{position:fixed;inset:56px 0 0 0;z-index:30;transform:translateX(-102%);
+    transition:transform .26s cubic-bezier(.4,0,.2,1);background:var(--bg2);box-shadow:0 0 60px rgba(0,0,0,.6)}
+  body.nav .side{transform:none}
+  body.nav::after{content:"";position:fixed;inset:56px 0 0 0;background:rgba(0,0,0,.55);z-index:20}
+  .main{padding:14px 12px 70px}
+  .tiles{grid-template-columns:repeat(2,1fr)}
+  .grid2,.grid3{grid-template-columns:1fr}
+  .tile .v{font-size:19px}
+  .tab{padding:11px 14px}
+  .node{flex:1 1 100%;max-width:none}
+  .lnum{display:none}
+  .layer+.layer::before{display:none}
+  .rrow{grid-template-columns:1fr;gap:3px}
+  .item{padding:11px 14px 11px 30px}
+}
+@media(hover:none){.item:hover,.node:hover,.tile:hover{transform:none}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <button class="iconbtn only-mobile" id="nav" aria-label="菜单">☰</button>
+  <div class="brand"><span class="mark">AI</span><span>AIOS dashboard</span></div>
+  <span class="dot" id="dot"></span>
+  <span class="grow"></span>
+  <button class="iconbtn" id="refresh" title="刷新">⟳</button>
+  <button class="iconbtn" id="live" title="自动刷新" aria-pressed="true">◉</button>
+</header>
+
+<div class="layout">
+  <aside class="side">
+    <div class="search"><input id="q" placeholder="搜索 kind / id / 错误码…" autocomplete="off"></div>
+    <div class="chips" id="chips"></div>
+    <div class="chips" id="groupchips"></div>
+    <div class="list" id="runs"></div>
+  </aside>
+  <main class="main" id="main"></main>
+</div>
+<div class="toast" id="toast"></div>
+<div class="tip" id="tip"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let runs = [], cur = null, tab = 'graph', tree = null, filter = 'all', query = '', group = 'session';
+const collapsed = new Set();
+let armForget = null;
+
+const FILTERS = ['all','running','failed','succeeded','workflow','agent','model'];
+const GROUPS  = [['session','按会话'],['time','按时间'],['kind','按类型'],['none','不分组']];
+const KC = {agent:'#38bdf8',workflow:'#a78bfa',model:'#34d399',retrieve:'#fbbf24',
+            ingest:'#f472b6',tool:'#22d3ee',evaluation:'#facc15',team:'#fb923c',
+            skill:'#4ade80',rag:'#818cf8',embedding:'#2dd4bf',default:'#94a3b8'};
+const SC = {succeeded:'#34d399',failed:'#fb7185',timed_out:'#fb7185',interrupted:'#fb7185',
+            running:'#fbbf24',waiting:'#fbbf24',queued:'#fbbf24',skipped:'#64748b',
+            pending:'#60a5fa',cancelled:'#64748b',paused:'#94a3b8',retry:'#fbbf24',
+            compensating:'#fb7185'};
+const LIVE = new Set(['running','waiting','queued']);
+const ACTIVE = new Set(['running','waiting','queued','retry']);
+const TERMINAL = ['succeeded','failed','cancelled','timed_out','interrupted'];
+
+async function rpc(method, params = {}) {
+  const r = await fetch('/rpc', {method:'POST', headers:{'Content-Type':'application/json'},
+                                  body: JSON.stringify({method, params})});
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.code + ': ' + j.error.message);
+  return j.result;
+}
+/* Escapes for HTML *text and attribute* use. The quote matters: `data-tip` carries a JSON
+   payload, and a bare `"` inside a double-quoted attribute terminates it - the DOM then
+   holds `data-tip="{"`, `JSON.parse` throws, and the tooltip silently never appears. */
+const esc = s => String(s ?? '')
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+  .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const pill = s => `<span class="pill p-${s}">${s}</span>`;
+const kc = k => KC[k] || KC.default;
+const sc = s => SC[s] || '#64748b';
+const num = n => n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'k' : String(n ?? 0);
+const ago = t => { const d = Date.now()/1000 - t;
+  if (d < 60) return '刚刚'; if (d < 3600) return Math.floor(d/60)+'分前';
+  if (d < 86400) return Math.floor(d/3600)+'小时前'; return Math.floor(d/86400)+'天前'; };
+const hh = t => new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+
+function toast(msg, bad) {
+  const el = document.createElement('div');
+  el.textContent = msg; if (bad) el.className = 'bad';
+  $('#toast').append(el);
+  setTimeout(() => el.remove(), 3600);
+}
+
+/* ---------------- data ---------------- */
+async function load() {
+  try {
+    runs = await rpc('run.list', {limit: 100});
+    $('#dot').className = 'dot ok';
+  } catch (e) {
+    $('#dot').className = 'dot bad';
+    $('#main').innerHTML = `<p class="alert">${esc(e.message)}</p>`;
+    return;
+  }
+  if (!cur) {
+    const wanted = new URLSearchParams(location.search).get('run');
+    cur = (wanted && runs.some(r => r.id === wanted)) ? wanted : (runs[0] && runs[0].id) || null;
+  }
+  render();
+  if (cur) open();
+}
+function markUrl() {
+  if (cur) history.replaceState(null, '', location.pathname + '?run=' + cur);
+}
+
+/* ---------------- filtering / grouping ---------------- */
+function visible() {
+  const q = query.toLowerCase();
+  return runs.filter(r => {
+    if (filter !== 'all') {
+      if (ACTIVE.has(filter) || filter === 'succeeded') { if (r.state !== filter) return false; }
+      else if (filter === 'running') { if (!LIVE.has(r.state)) return false; }
+      else if (r.kind !== filter) return false;
+    }
+    if (!q) return true;
+    return (r.kind + ' ' + r.id + ' ' + (r.session_id || '') + ' '
+            + (r.error ? r.error.code : '')).toLowerCase().includes(q);
+  });
+}
+/* One way to name a session. The sidebar and the detail pane used to slice different
+   ranges of the same id, so the same conversation read as two different sessions. */
+const sessLabel = id => 'session ' + String(id).slice(0, 12);
+function bucketOf(r) {
+  const d = Date.now()/1000 - r.created;
+  if (d < 3600) return '最近 1 小时';
+  if (d < 21600) return '最近 6 小时';
+  if (d < 86400) return '最近 24 小时';
+  return '更早';
+}
+/* Cost per conversation, not per call. The sidebar is organised by session, so a chart
+   beside it that ranked individual runs answered a question nobody was asking - and with
+   one long conversation it was five bars of the same conversation. The single most
+   expensive turn is kept in the tooltip so "which run did this" is still answerable. */
+function sessionCosts(list) {
+  const m = new Map();
+  for (const r of list) {
+    const k = r.session_id || '无会话';
+    let e = m.get(k);
+    if (!e) { e = {key: k, total: 0, turns: 0, max: 0, live: false}; m.set(k, e); }
+    const t = (r.usage && r.usage.max_tokens) || 0;
+    e.total += t;
+    e.turns += 1;
+    if (t > e.max) e.max = t;
+    if (LIVE.has(r.state)) e.live = true;
+  }
+  return [...m.values()].sort((a, b) => b.total - a.total);
+}
+
+/* A session is the unit an operator thinks in: one conversation, its turns, its cost.
+   Everything shown for a session is derived from the runs themselves rather than from a
+   second source, so a session that produced no runs cannot appear with invented totals. */
+function sessionSummary(items) {
+  const sorted = [...items].sort((a, b) => a.created - b.created);
+  const ok = items.filter(r => r.state === 'succeeded').length;
+  const bad = items.filter(r => r.state === 'failed' || r.state === 'timed_out').length;
+  const live = items.some(r => LIVE.has(r.state));
+  const sum = k => items.reduce((a, r) => a + ((r.usage && r.usage[k]) || 0), 0);
+  const first = sorted[0], last = sorted[sorted.length - 1];
+  return {sorted, ok, bad, live, items,
+          models: sum('model_calls'), tools: sum('tool_calls'), tokens: sum('max_tokens'),
+          first: first.created, last: last.created};
+}
+function groupRuns(list) {
+  if (group === 'none') return [['', list]];
+  if (group === 'session') {
+    const m = new Map();
+    for (const r of list) {
+      const k = r.session_id || '无会话';
+      (m.get(k) || m.set(k, []).get(k)).push(r);
+    }
+    // Newest conversation first. Ordering by size would bury the run that just failed
+    // behind a long session from earlier, which is the opposite of what an operator
+    // opening the console after an incident wants to see.
+    return [...m.entries()]
+      .map(([label, items]) => [label, items, sessionSummary(items)])
+      .sort((a, b) => b[2].last - a[2].last);
+  }
+  const key = r => group === 'kind' ? r.kind : bucketOf(r);
+  const m = new Map();
+  for (const r of list) { const k = key(r); (m.get(k) || m.set(k, []).get(k)).push(r); }
+  if (group === 'time') {
+    const order = ['最近 1 小时','最近 6 小时','最近 24 小时','更早'];
+    return order.filter(k => m.has(k)).map(k => [k, m.get(k)]);
+  }
+  return [...m.entries()].sort((a,b) => b[1].length - a[1].length);
+}
+
+/* ---------------- charts ---------------- */
+function stackedBars(list, hours) {
+  const now = Date.now()/1000, W = 640, H = 168, pad = 6;
+  const buckets = [];
+  for (let i = hours - 1; i >= 0; i--) {
+    const s = now - (i+1)*3600, e = now - i*3600;
+    buckets.push({s, e, runs: list.filter(r => r.created >= s && r.created < e)});
+  }
+  const max = Math.max(1, ...buckets.map(b => b.runs.length));
+  const kinds = [...new Set(list.map(r => r.kind))];
+  const bw = (W - pad*2) / hours;
+  let bars = '', xlabels = '';
+  buckets.forEach((b, i) => {
+    const x = pad + i*bw, byKind = {};
+    for (const r of b.runs) byKind[r.kind] = (byKind[r.kind]||0)+1;
+    let y = H - 18;
+    for (const k of kinds) {
+      const n = byKind[k] || 0; if (!n) continue;
+      const h = (n / max) * (H - 34);
+      y -= h;
+      bars += `<rect x="${(x+bw*0.16).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw*0.68).toFixed(1)}"
+        height="${Math.max(1.5,h).toFixed(1)}" fill="${kc(k)}" rx="2"><title>${esc(k)}: ${n}</title></rect>`;
+    }
+    if (!b.runs.length)
+      bars += `<rect x="${(x+bw*0.16).toFixed(1)}" y="${H-19}" width="${(bw*0.68).toFixed(1)}"
+        height="1.5" fill="rgba(255,255,255,.1)" rx="1"/>`;
+    if (i % Math.ceil(hours/6) === 0 || i === hours-1)
+      xlabels += `<text x="${(x+bw/2).toFixed(1)}" y="${H-4}" fill="#5b6884" font-size="9"
+        font-family="ui-monospace,monospace" text-anchor="middle">${hh(b.e)}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none">
+    ${bars}${xlabels}</svg>`;
+}
+function donut(counts, total, center) {
+  const R = 42, C = 2*Math.PI*R, S = 96;
+  let off = 0, arcs = '';
+  for (const [k, n] of counts) {
+    if (!n) continue;
+    const len = (n/Math.max(1,total)) * C;
+    arcs += `<circle cx="${S/2}" cy="${S/2}" r="${R}" fill="none" stroke="${sc(k)}" stroke-width="13"
+      stroke-dasharray="${len.toFixed(2)} ${(C-len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"
+      transform="rotate(-90 ${S/2} ${S/2})"><title>${esc(k)}: ${n}</title></circle>`;
+    off += len;
+  }
+  return `<svg class="donut" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">
+    <circle cx="${S/2}" cy="${S/2}" r="${R}" fill="none" stroke="rgba(255,255,255,.05)" stroke-width="13"/>
+    ${arcs}</svg>
+    <div class="mid"><b>${center}</b><span>runs</span></div>`;
+}
+function hbars(list) {
+  const m = new Map();
+  for (const r of list) m.set(r.kind, (m.get(r.kind)||0)+1);
+  const rows = [...m.entries()].sort((a,b) => b[1]-a[1]).slice(0,7);
+  const max = Math.max(1, ...rows.map(r => r[1]));
+  if (!rows.length) return '<p class="empty">无数据</p>';
+  return rows.map(([k,n]) => `
+    <div class="hbar" data-kind="${esc(k)}">
+      <span style="color:${kc(k)}">${esc(k)}</span>
+      <span class="track"><span class="fill" style="width:${(n/max*100).toFixed(0)}%;background:${kc(k)}"></span></span>
+      <span class="n">${n}</span>
+    </div>`).join('');
+}
+
+/* ---------------- tiles ---------------- */
+function tiles() {
+  const v = visible();
+  const running = v.filter(r => LIVE.has(r.state)).length;
+  const failed = v.filter(r => ['failed','timed_out','interrupted'].includes(r.state)).length;
+  const done = v.filter(r => TERMINAL.includes(r.state)).length;
+  const rate = done ? Math.round((v.filter(r => r.state==='succeeded').length / done) * 100) : 0;
+  const tok = v.reduce((a,r) => a + (r.usage.max_tokens||0), 0);
+  const calls = v.reduce((a,r) => a + (r.usage.model_calls||0), 0);
+  const sess = new Set(v.filter(r => r.session_id).map(r => r.session_id)).size;
+  const T = (id, val, label, color, f) =>
+    `<div class="tile ${filter===id?'on':''}" data-f="${id}">
+       <span class="s" style="background:${color}"></span>
+       <div class="v" style="color:${color}">${val}</div><div class="l">${label}</div></div>`;
+  return `<div class="tiles">
+    ${T('all', v.length, '当前视图 run', '#38bdf8')}
+    ${T('running', running, '进行中', '#fbbf24', 1)}
+    ${T('failed', failed, '失败 / 超时', '#fb7185')}
+    <div class="tile" style="cursor:default"><div class="v">${rate}%</div><div class="l">成功率</div></div>
+    ${T('model', calls, '模型调用', '#34d399')}
+    <div class="tile" style="cursor:default"><div class="v">${num(tok)}</div><div class="l">token · ${sess} 会话</div></div>
+  </div>`;
+}
+
+/* ---------------- sidebar ---------------- */
+function chips() {
+  $('#chips').innerHTML = FILTERS.map(k =>
+    `<div class="chip ${filter===k?'on':''}" data-k="${k}">${k}</div>`).join('');
+  $('#chips').querySelectorAll('.chip').forEach(c => c.onclick = () => { filter = c.dataset.k; chips(); render(); });
+  $('#groupchips').innerHTML = GROUPS.map(([k,l]) =>
+    `<div class="chip ${group===k?'on':''}" data-g="${k}">${l}</div>`).join('');
+  $('#groupchips').querySelectorAll('.chip').forEach(c => c.onclick = () => { group = c.dataset.g; chips(); render(); });
+}
+
+function render() {
+  tiles();
+  const v = visible();
+  const groups = groupRuns(v);
+  $('#runs').innerHTML = groups.map(([label, items, sum]) => {
+    const key = group + '|' + label;
+    const open = !collapsed.has(key);
+    let head;
+    if (group === 'session') {
+      const real = label !== '无会话';
+      const dot = sum.live ? '#34d399' : (sum.bad ? '#fb7185' : (sum.ok ? '#34d399' : '#64748b'));
+      const span = sum.items.length > 1
+        ? `${hh(sum.first)} → ${hh(sum.last)}` : hh(sum.first);
+      head = `<div class="sess ${open?'':'closed'} ${sum.live?'live':''}" data-g="${esc(label)}">
+        <div class="top"><span class="car">▾</span>
+          <span class="dot" style="background:${dot}"></span>
+          <span class="sid">${real ? esc(sessLabel(label)) : esc(label)}</span>
+          <span class="n">${sum.items.length} 轮</span></div>
+        <div class="meta">
+          <span><b>${span}</b></span>
+          <span>${ago(sum.last)}</span>
+          ${sum.ok?`<span style="color:var(--ok)">${sum.ok} 成功</span>`:''}
+          ${sum.bad?`<span style="color:var(--err)">${sum.bad} 失败</span>`:''}
+          <span>${sum.models}m · ${sum.tools}t · ${num(sum.tokens)}tok</span>
+        </div></div>`;
+      items = sum.sorted;
+    } else {
+      head = label ? `<div class="grp ${open?'':'closed'}" data-g="${esc(label)}">
+        <span class="car">▾</span><span>${esc(label)}</span><span class="n">${items.length}</span></div>` : '';
+    }
+    const body = open ? items.map(r => `
+      <div class="item ${cur===r.id?'on':''} ${LIVE.has(r.state)?'live':''}" data-id="${r.id}">
+        <div class="r1">${pill(r.state)}<span class="kind" style="color:${kc(r.kind)}">${esc(r.kind)}</span>
+          <span class="grow"></span><span class="r2">${ago(r.created)}</span></div>
+        <div class="r2"><span>${r.id.slice(4,14)}</span>
+          <span>${r.usage.model_calls}m·${r.usage.tool_calls}t·${num(r.usage.max_tokens)}tok</span></div>
+        ${r.error?`<div class="r2" style="color:var(--err)">${esc(r.error.code)}</div>`:''}
+      </div>`).join('') : '';
+    return head + body;
+  }).join('') || '<p class="empty">没有匹配的 run</p>';
+
+  $('#runs').querySelectorAll('.item').forEach(el => el.onclick = () => {
+    cur = el.dataset.id; markUrl(); document.body.classList.remove('nav'); render(); open();
+  });
+  $('#runs').querySelectorAll('.grp,.sess').forEach(el => el.onclick = () => {
+    const key = group + '|' + el.dataset.g;
+    collapsed.has(key) ? collapsed.delete(key) : collapsed.add(key);
+    render();
+  });
+  $('#main').querySelectorAll('.tile[data-f]').forEach(el => el.onclick = () => {
+    filter = el.dataset.f; chips(); render();
+  });
+  $('#main').querySelectorAll('.hbar[data-kind]').forEach(el => el.onclick = () => {
+    filter = el.dataset.kind; chips(); render();
+  });
+  // Drill into one conversation. Reuses the search box rather than adding a second filter,
+  // so there is exactly one place on screen that says what is being narrowed to. Clicking
+  // the same session again clears it.
+  $('#main').querySelectorAll('.hbar[data-sess]').forEach(el => el.onclick = () => {
+    const k = el.dataset.sess;
+    query = query === k ? '' : k;
+    $('#q').value = query;
+    group = 'session';
+    chips(); render();
+  });
+}
+
+/* ---------------- graph: node-and-light ---------------- */
+const G = {cx:120, cy:74, r:9};           /* column pitch, row pitch, node radius */
+const STATE_C = {succeeded:'#34d399', failed:'#fb7185', timed_out:'#fb7185',
+  interrupted:'#fb7185', running:'#34d399', waiting:'#34d399', queued:'#34d399',
+  retry:'#34d399', skipped:'#64748b', pending:'#60a5fa', cancelled:'#64748b',
+  paused:'#94a3b8', compensating:'#fb7185'};
+const stateColor = s => STATE_C[s] || '#64748b';
+const blinking = s => ['running','waiting','queued','retry'].includes(s);
+const fmtUsage = u => u ? `${u.model_calls}m · ${u.tool_calls}t · ${num(u.max_tokens)}tok` : '—';
+
+function edge(x1,y1,x2,y2,hot) {
+  const dx = Math.max(34, Math.abs(x2-x1)*0.45);
+  return `<path class="gedge${hot?' hot':''}" d="M${x1} ${y1} C${x1+dx} ${y1}, ${x2-dx} ${y2}, ${x2} ${y2}"/>`;
+}
+function lamp(x, y, opts) {
+  const {label, sub, state, tip, dim} = opts;
+  const c = stateColor(state);
+  const cls = `gnode${blinking(state)?' blink':''}${dim?' dim':''}`;
+  return `<g class="${cls}" tabindex="0" style="color:${c}" data-tip="${esc(tip)}"
+      transform="translate(${x},${y})">
+    <circle class="halo" r="${G.r+9}"/>
+    <circle class="core" r="${G.r}"/>
+    <text class="lbl" y="${G.r+17}">${esc(label)}</text>
+    ${sub ? `<text class="sub" y="${G.r+30}">${esc(sub)}</text>` : ''}
+  </g>`;
+}
+const DEFS = `<defs>
+  <filter id="gsm" x="-160%" y="-160%" width="420%" height="420%">
+    <feGaussianBlur stdDeviation="5" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter></defs>`;
+
+/* Tree of actual runs: parent_id edges, leaves get a row, parents centre on children. */
+function graphTree(runs, rootId) {
+  const by = new Map(runs.map(r => [r.id, r]));
+  const kids = new Map();
+  let root = by.get(rootId);
+  for (const r of runs) {
+    if (r.parent_id && by.has(r.parent_id) && r.parent_id !== rootId) {
+      (kids.get(r.parent_id) || kids.set(r.parent_id, []).get(r.parent_id)).push(r);
+    }
+  }
+  if (!root) return '<p class="empty">运行树不可用</p>';
+  const kidsOf = id => kids.get(id) || [];
+  /* children of the selected root are its direct children; deeper ones hang below */
+  const topKids = kidsOf(rootId).length ? kidsOf(rootId) : runs.filter(r => r.id !== rootId);
+  let rows = 0;
+  const pos = new Map();
+  /* Leaves take the next row; a parent then centres on the span of its children, so the
+     root sits over its subtree instead of pinned above it. */
+  const place = (r, depth) => {
+    const cs = depth === 0 ? topKids : kidsOf(r.id);
+    if (!cs.length) { pos.set(r.id, {x: depth*G.cx, y: (rows++)*G.cy + G.cy/2}); return; }
+    cs.forEach(c => place(c, depth+1));
+    const ys = cs.map(c => pos.get(c.id).y);
+    pos.set(r.id, {x: depth*G.cx, y: (Math.min(...ys)+Math.max(...ys))/2});
+  };
+  place({id: rootId, parent_id: null}, 0);
+  const all = [root, ...runs.filter(r => pos.has(r.id) && r.id !== rootId)];
+  all.forEach(r => { if (!pos.has(r.id)) pos.set(r.id, {x: G.cx, y:(rows++)*G.cy + G.cy/2}); });
+
+  const W = Math.max(...all.map(r => pos.get(r.id).x)) + 150;
+  const H = Math.max(...all.map(r => pos.get(r.id).y)) + 90;
+  /* Shift the whole layout right: the root sits at x=0 and its glow + label extend left of
+     the origin, which clipped them off the edge of the SVG. */
+  const OX = 34, OY = 34;
+  const P = id => ({x: pos.get(id).x + OX, y: pos.get(id).y + OY});
+  const order = new Map(runs.map((r,i) => [r.id, i]));
+  let svg = `<svg width="${W+OX*2}" height="${H+OY}" viewBox="0 0 ${W+OX*2} ${H+OY}">${DEFS}`;
+  for (const r of all) {
+    const p = P(r.id);
+    if (r.parent_id && pos.has(r.parent_id) && r.parent_id !== r.id) {
+      const q = P(r.parent_id);
+      svg += edge(q.x+G.r, q.y, p.x-G.r, p.y, LIVE.has(r.state));
+    }
+  }
+  for (const r of all) {
+    const p = P(r.id);
+    svg += lamp(p.x, p.y, {
+      label: r.kind, sub: r.state, state: r.state,
+      tip: JSON.stringify({t: r.label || r.kind, rows: [
+        ['state', r.state], ['run id', r.id], ['label', r.label || '—'],
+        ['parent', r.parent_id ? r.parent_id.slice(4,14) : '(root)'],
+        ['usage', fmtUsage(r.usage)],
+        ['created', new Date(r.created*1000).toLocaleString()],
+      ], err: r.error ? `${r.error.code}: ${r.error.message||''}` : null}),
+    });
+  }
+  svg += '</svg>';
+  const legend = `<div class="glegend">
+    <span><i style="background:#34d399"></i>成功</span>
+    <span><i style="background:#fb7185"></i>失败</span>
+    <span><i style="background:linear-gradient(90deg,#34d399,#fb7185)"></i>运行中（绿红闪烁）</span>
+    <span><i style="background:#60a5fa"></i>未到达</span>
+    <span><i style="background:#64748b"></i>跳过 / 取消</span></div>`;
+  return `<div class="graph">${svg}</div>${legend}`;
+}
+
+/* DAG of declared nodes: depends_on edges, layered by longest path. */
+function graphDAG(nodes) {
+  if (!nodes.length) return '<p class="empty">不是 workflow run（无 DAG 节点）</p>';
+  const by = Object.fromEntries(nodes.map(n => [n.name, n]));
+  const depth = {};
+  const calc = (name, seen = new Set()) => {
+    if (depth[name] !== undefined) return depth[name];
+    if (seen.has(name)) return 0;
+    seen.add(name);
+    const deps = (by[name].depends_on || []).filter(d => by[d]);
+    return depth[name] = deps.length ? Math.max(...deps.map(d => calc(d, seen))) + 1 : 0;
+  };
+  nodes.forEach(n => calc(n.name));
+  const layers = {};
+  nodes.forEach(n => (layers[depth[n.name]] ||= []).push(n));
+  const pos = {};
+  for (const [l, arr] of Object.entries(layers))
+    arr.forEach((n, i) => { pos[n.name] = {x: l*G.cx, y: i*G.cy + (arr.length-1)*0}; });
+  /* centre each layer vertically so the graph reads as a flow, not a ragged list */
+  const maxRows = Math.max(...Object.values(layers).map(a => a.length));
+  for (const arr of Object.values(layers))
+    arr.forEach((n, i) => { pos[n.name].y = (i + (maxRows - arr.length)/2) * G.cy + G.cy/2; });
+
+  const W = Math.max(...Object.values(pos).map(p => p.x)) + 160;
+  const H = Math.max(...Object.values(pos).map(p => p.y)) + 90;
+  /* Same left/bottom margin as the tree: labels hang below the lamp and a root at x=0
+     would otherwise clip. */
+  const OX = 34, OY = 30;
+  const Q = name => ({x: pos[name].x + OX, y: pos[name].y + OY});
+  let svg = `<svg width="${W+OX*2}" height="${H+OY}" viewBox="0 0 ${W+OX*2} ${H+OY}">${DEFS}`;
+  for (const n of nodes) {
+    const p = Q(n.name);
+    for (const d of (n.depends_on || [])) {
+      if (!pos[d]) continue;
+      svg += edge(Q(d).x+G.r, Q(d).y, p.x-G.r, p.y, LIVE.has(n.state));
+    }
+  }
+  for (const n of nodes) {
+    const p = Q(n.name);
+    svg += lamp(p.x, p.y, {
+      label: n.name, sub: n.state, state: n.state,
+      tip: JSON.stringify({t: n.name, rows: [
+        ['state', n.state], ['kind', n.kind], ['attempt', `${n.attempt}/${n.max_attempts}`],
+        ['depends_on', (n.depends_on||[]).join(', ') || '—'],
+        ['when 条件', n.conditional ? '有' : '无'],
+        ['补偿', n.compensates ? '有' : '无'],
+        ['子 run', n.run_id ? n.run_id.slice(4,14) : '—'],
+      ]}),
+    });
+  }
+  svg += '</svg>';
+  const legend = `<div class="glegend">
+    <span><i style="background:#34d399"></i>成功</span>
+    <span><i style="background:#fb7185"></i>失败</span>
+    <span><i style="background:linear-gradient(90deg,#34d399,#fb7185)"></i>运行中（绿红闪烁）</span>
+    <span><i style="background:#60a5fa"></i>未到达 pending</span>
+    <span><i style="background:#64748b"></i>skipped（when 为假）</span></div>`;
+  return `<div class="graph">${svg}</div>${legend}`;
+}
+
+/* ---------------- DAG (list form, kept for the tree tab's siblings) ---------- */
+function layers(nodes) {
+  const by = Object.fromEntries(nodes.map(n => [n.name, n])), depth = {};
+  const calc = (name, seen = new Set()) => {
+    if (depth[name] !== undefined) return depth[name];
+    if (seen.has(name)) return 0;
+    seen.add(name);
+    const deps = (by[name].depends_on || []).filter(d => by[d]);
+    return depth[name] = deps.length ? Math.max(...deps.map(d => calc(d, seen))) + 1 : 0;
+  };
+  nodes.forEach(n => calc(n.name));
+  const out = {};
+  nodes.forEach(n => (out[depth[n.name]] ||= []).push(n));
+  return out;
+}
+function dag(nodes, failure) {
+  if (!nodes.length) return '<p class="empty">不是 workflow run（无 DAG 节点）</p>';
+  const L = layers(nodes);
+  let html = '<div class="dag">';
+  for (const i of Object.keys(L).sort((a,b) => a-b))
+    html += `<div class="layer"><div class="lnum">${i}</div>` + L[i].map(n => `
+      <div class="node n-${n.state}">
+        <div class="ntop"><span class="nname">${esc(n.name)}</span>${pill(n.state)}</div>
+        <div class="nsub"><span class="tag">${esc(n.kind)}</span>
+          <span>attempt ${n.attempt}${n.max_attempts>1?'/'+n.max_attempts:''}</span>
+          ${n.conditional?'<span class="tag">when</span>':''}
+          ${n.compensates?'<span class="tag">补偿</span>':''}
+          ${n.run_id?`<span>${esc(n.run_id.slice(4,14))}</span>`:''}</div>
+      </div>`).join('') + '</div>';
+  html += '</div>';
+  if (failure) html += `<p class="alert">失败节点 <b>${esc(failure.node)}</b> — ${
+    esc((failure.error||{}).code)} ${esc((failure.error||{}).message||'')}</p>`;
+  return html;
+}
+
+/* ---------------- detail ---------------- */
+async function open() {
+  if (!cur) return;
+  try { tree = await rpc('run.tree', {run_id: cur}); }
+  catch (e) { toast(e.message, true); return; }
+  const events = await rpc('run.events', {run_id: cur, cursor: 0}).catch(() => ({events: []}));
+  const r = tree.root;
+  const sess = r.session_id
+    ? await rpc('session.get', {session_id: r.session_id}).catch(() => null) : null;
+
+  const TABS = [['graph','运行图'],['nodes','DAG 节点'],['tree','运行树'],['events','事件'],
+                ['session','会话'],['result','结果']];
+  let body = '';
+  if (tab === 'graph') {
+    /* One view, shaped by what the run actually is: a workflow gets its DAG, anything
+       else gets its run tree. Both are node-and-light graphs, not tables. */
+    body = (tree.nodes.length ? graphDAG(tree.nodes) : graphTree(tree.runs, cur));
+    if (tree.failure)
+      body += `<p class="alert">失败节点 <b>${esc(tree.failure.node)}</b> — ${
+        esc((tree.failure.error||{}).code)} ${esc((tree.failure.error||{}).message||'')}</p>`;
+  } else if (tab === 'nodes') {
+    body = dag(tree.nodes, tree.failure);
+    if (tree.completion_order.length)
+      body += `<p class="note">完成顺序：${tree.completion_order.map(esc).join(' → ')}</p>`;
+  } else if (tab === 'tree') {
+    body = '<div class="card">' + tree.runs.map(x => `
+      <div class="rrow"><div>${pill(x.state)}</div>
+        <div><div><span class="kind" style="color:${kc(x.kind)}">${esc(x.kind)}</span> ${esc(x.id.slice(4,14))}
+          ${x.label?`<span style="color:var(--dim2)"> · ${esc(x.label)}</span>`:''}</div>
+          <div class="r2">${x.usage.model_calls}m·${x.usage.tool_calls}t·${num(x.usage.max_tokens)}tok</div>
+          ${x.error?`<div class="alert" style="margin-top:8px">${esc(x.error.code)}: ${
+            esc(x.error.message||'')}</div>`:''}</div></div>`).join('') + '</div>';
+  } else if (tab === 'events') {
+    body = '<div class="card">' + (events.events.map(e => `
+      <div class="rrow ev"><div class="k">${e.cursor}<br>${hh(e.timestamp)}</div>
+        <div><div class="v">${esc(e.type)}</div>
+          <div class="x"><pre>${esc(JSON.stringify(e.data, null, 2))}</pre></div></div></div>`
+      ).join('') || '<p class="empty">无事件</p>') + '</div>';
+  } else if (tab === 'session') {
+    body = sess ? `<div class="card"><div class="sub">${esc(sess.id)} · ${esc(sess.state)}</div>
+        <pre>${esc(JSON.stringify(sess.messages, null, 2))}</pre></div>`
+      : '<p class="empty">该 run 未绑定会话</p>';
+  } else {
+    body = `<pre>${esc(JSON.stringify({state:r.state,result:r.result,error:r.error,
+      usage:r.usage,budget:r.budget}, null, 2))}</pre>`;
+  }
+
+  const canCancel = !TERMINAL.includes(r.state) && r.state !== 'paused';
+  const canForget = TERMINAL.includes(r.state);
+  const confirming = armForget === r.id;
+
+  const v = visible();
+  const stateCounts = [...new Set(runs.map(x => x.state))]
+    .map(s => [s, runs.filter(x => x.state === s).length]).sort((a,b) => b[1]-a[1]);
+
+  $('#main').innerHTML = `
+    ${tiles()}
+    <div class="grid2">
+      <div class="card"><h3>run 趋势</h3>
+        <div class="sub">最近 12 小时 · 仅根 run（run.list 不含子 run，上限 100）</div>
+        ${stackedBars(v, 12)}
+        <div class="legend">${[...new Set(v.map(r => r.kind))].map(k =>
+          `<span><i style="background:${kc(k)}"></i>${esc(k)}</span>`).join('')}</div>
+      </div>
+      <div class="card"><h3>状态分布</h3><div class="sub">当前视图</div>
+        <div class="donutwrap">${donut(stateCounts, v.length, v.length)}
+          <div>${stateCounts.map(([s,n]) => `
+            <div class="hbar" style="cursor:default;grid-template-columns:76px 1fr 34px">
+              <span style="color:${sc(s)}">${esc(s)}</span>
+              <span class="track"><span class="fill" style="width:${(n/Math.max(1,v.length)*100).toFixed(0)}%;background:${sc(s)}"></span></span>
+              <span class="n">${n}</span></div>`).join('')}</div>
+        </div>
+      </div>
+    </div>
+    <div class="grid3">
+      <div class="card"><h3>类型分布</h3><div class="sub">点击可筛选</div>${hbars(v)}</div>
+      <div class="card"><h3>token 消耗 Top 5</h3><div class="sub">按会话汇总 · 点击下钻</div>
+        ${(() => { const top = sessionCosts(v).slice(0,5);
+            const max = Math.max(1, ...top.map(x => x.total));
+            return top.length ? top.map(x => `
+              <div class="hbar" style="grid-template-columns:92px 1fr 52px;cursor:pointer"
+                   data-sess="${esc(x.key)}"
+                   title="${x.turns} 轮 · 单轮最高 ${num(x.max)}">
+                <span style="color:${x.key==='无会话'?'var(--dim2)':'var(--dim)'}">${x.key==='无会话'?'无会话':esc(x.key.slice(0,10))}</span>
+                <span class="track"><span class="fill" style="width:${(x.total/max*100).toFixed(0)}%;background:${x.live?'#34d399':'#60a5fa'}"></span></span>
+                <span class="n">${num(x.total)}</span></div>`).join('')
+              : '<p class="empty">无数据</p>'; })()}
+      </div>
+      <div class="card"><h3>进行中</h3><div class="sub">实时</div>
+        ${(() => { const live = runs.filter(x => LIVE.has(x.state)).slice(0,6);
+            return live.length ? live.map(x => `
+              <div class="hbar" style="grid-template-columns:70px 1fr auto;cursor:pointer" data-go="${x.id}">
+                <span style="color:${kc(x.kind)}">${esc(x.kind)}</span>
+                <span class="track"><span class="fill" style="width:100%;background:${sc(x.state)};
+                  animation:pulse 1.6s infinite"></span></span>
+                <span class="n">${esc(x.state)}</span></div>`).join('')
+              : '<p class="empty">当前没有进行中的 run</p>'; })()}
+      </div>
+    </div>
+
+    <div class="hero">
+      <h2>${pill(r.state)} <span class="kind" style="color:${kc(r.kind)}">${esc(r.kind)}</span>
+        <span style="font:12px var(--mono);color:var(--dim2)">${esc(r.id)}</span></h2>
+      <div class="meta">
+        <span>${new Date(r.created*1000).toLocaleString()}</span>
+        <span>预算 ${r.budget.model_calls}m / ${num(r.budget.max_tokens)}tok</span>
+        <span>已用 ${r.usage.model_calls}m / ${num(r.usage.max_tokens)}tok</span>
+        ${r.session_id?`<span>${esc(sessLabel(r.session_id))}</span>`:''}
+        ${r.deadline?`<span>deadline ${hh(r.deadline)}</span>`:''}
+      </div>
+      ${r.error?`<div class="alert">${esc(r.error.code)}: ${esc(r.error.message||'')}
+        ${r.error.details?`<pre style="margin-top:8px;background:rgba(0,0,0,.3)">${
+          esc(JSON.stringify(r.error.details, null, 2))}</pre>`:''}</div>`:''}
+      <div class="acts">
+        ${canCancel?`<button class="btn warn" id="cancel">取消运行</button>`:''}
+        ${canForget?`<button class="btn ${confirming?'danger':''}" id="forget">${
+          confirming?'确认删除（含全部子 run 与事件）？':'忘记该 run'}</button>`:''}
+        ${confirming?`<button class="btn" id="forget-no">取消</button>`:''}
+        <button class="btn" id="copy">复制链接</button>
+      </div>
+    </div>
+    <div class="tabs">${TABS.map(([k,l]) =>
+      `<div class="tab ${tab===k?'on':''}" data-t="${k}">${l}</div>`).join('')}</div>
+    ${body}`;
+
+  $('#main').querySelectorAll('.tab').forEach(el => el.onclick = () => { tab = el.dataset.t; open(); });
+  $('#main').querySelectorAll('.ev').forEach(el => el.onclick = () => el.classList.toggle('open'));
+  $('#main').querySelectorAll('[data-go]').forEach(el => el.onclick = () => {
+    cur = el.dataset.go; markUrl(); render(); open(); });
+  const cancel = $('#cancel'); if (cancel) cancel.onclick = async () => {
+    try { await rpc('run.cancel', {run_id: r.id}); toast('已请求取消'); load(); }
+    catch (e) { toast(e.message, true); } };
+  const forget = $('#forget'); if (forget) forget.onclick = async () => {
+    if (!confirming) { armForget = r.id; open(); setTimeout(() => {
+      if (armForget === r.id) { armForget = null; open(); } }, 4000); return; }
+    armForget = null;
+    try { await rpc('run.forget', {run_id: r.id}); toast('已删除该 run'); cur = null; load(); }
+    catch (e) { toast(e.message, true); } };
+  const no = $('#forget-no'); if (no) no.onclick = () => { armForget = null; open(); };
+  const cp = $('#copy'); if (cp) cp.onclick = async () => {
+    try { await navigator.clipboard.writeText(location.href); toast('链接已复制'); }
+    catch { toast('复制失败，请手动复制地址栏', true); } };
+}
+
+/* ---------------- tooltip ---------------- */
+const tip = $('#tip');
+function showTip(target, ev) {
+  let d;
+  try { d = JSON.parse(target.dataset.tip); } catch { return; }
+  tip.innerHTML = `<b>${esc(d.t)}</b><div class="kv2">` +
+    (d.rows || []).map(([k, v]) => `<span class="k">${esc(k)}</span><span>${esc(v)}</span>`).join('') +
+    `</div>` + (d.err ? `<div class="tip-err">${esc(d.err)}</div>` : '');
+  tip.classList.add('on');
+  moveTip(ev);
+}
+function moveTip(ev) {
+  const r = tip.getBoundingClientRect();
+  let x = (ev.clientX ?? 0) + 16, y = (ev.clientY ?? 0) + 16;
+  if (x + r.width > innerWidth - 10) x = (ev.clientX ?? 0) - r.width - 14;
+  if (y + r.height > innerHeight - 10) y = innerHeight - r.height - 10;
+  tip.style.left = Math.max(8, x) + 'px';
+  tip.style.top = Math.max(8, y) + 'px';
+}
+function hideTip() { tip.classList.remove('on'); }
+document.addEventListener('mouseover', e => {
+  const n = e.target.closest('.gnode'); if (n) showTip(n, e); });
+document.addEventListener('mousemove', e => {
+  if (tip.classList.contains('on') && e.target.closest('.gnode')) moveTip(e); });
+document.addEventListener('mouseout', e => {
+  if (e.target.closest('.gnode')) hideTip(); });
+document.addEventListener('focusin', e => {
+  const n = e.target.closest('.gnode');
+  if (!n) return;
+  const b = n.getBoundingClientRect();
+  showTip(n, {clientX: b.left + b.width/2, clientY: b.top + b.height/2}); });
+document.addEventListener('focusout', hideTip);
+document.addEventListener('scroll', hideTip, true);
+
+/* ---------------- wiring ---------------- */
+chips();
+$('#q').oninput = e => { query = e.target.value; render(); };
+$('#refresh').onclick = () => load();
+$('#live').onclick = e => {
+  const on = e.currentTarget.getAttribute('aria-pressed') === 'true';
+  e.currentTarget.setAttribute('aria-pressed', String(!on));
+  e.currentTarget.style.opacity = on ? .45 : 1;
+};
+$('#nav').onclick = () => document.body.classList.toggle('nav');
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') document.body.classList.remove('nav');
+  if (e.key === '/' && document.activeElement.id !== 'q') { e.preventDefault(); $('#q').focus(); }
+});
+setInterval(() => { if ($('#live').getAttribute('aria-pressed') === 'true') load(); }, 3000);
+load();
+if (matchMedia('(max-width:860px)').matches) document.body.classList.add('nav');
+</script>
+</body>
+</html>

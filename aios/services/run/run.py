@@ -37,6 +37,8 @@ class Run:
             return self.runs.list(app, params)
         if method in ("run.get", "run.cancel", "run.pause", "run.resume", "run.forget"):
             return getattr(self.runs, method.split(".")[1])(app, run_id)
+        if method == "run.tree":
+            return self.runs.tree(app, run_id)
         if method in ("run.events", "run.trace"):
             return self.runs.events(app, params)
         if method == "run.signal":

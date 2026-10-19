@@ -212,6 +212,7 @@ class RunService(Service):
         return Run(self.client, self.call("submit", kind=kind, request=request))
     def get(self, run_id): return Run(self.client, self.call("get", run_id=run_id))
     def list(self, **options): return self.call("list", **options)
+    def tree(self, run_id): return self.call("tree", run_id=run_id)
     def trace(self, run_id, cursor=0): return self.call("trace", run_id=run_id, cursor=cursor)
     def artifacts(self, run_id): return self.call("artifacts", run_id=run_id)
     def forget(self, run_id): return self.call("forget", run_id=run_id)
