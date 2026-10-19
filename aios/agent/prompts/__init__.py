@@ -5,5 +5,7 @@ domain because a prompt document is an asset an agent is registered with, not a 
 concern.
 """
 from .documents import PromptDocuments, bounded, parse, render, sections
+from .directives import BUDGET_DIRECTIVES, digest, render_directives, validate_directives
 
-__all__ = ["PromptDocuments", "bounded", "parse", "render", "sections"]
+__all__ = ["PromptDocuments", "bounded", "parse", "render", "sections",
+           "BUDGET_DIRECTIVES", "digest", "render_directives", "validate_directives"]

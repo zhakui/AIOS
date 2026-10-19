@@ -8,7 +8,8 @@ that is not configured for the requested category is never silently substituted.
 from ..infra.errors import AiosError, require, text
 from ..infra.database.store import encode
 from .backends import backend_from_profile_config, storable_profile_config
-from .naming import CATEGORY_ALIASES, DEFAULT_CATEGORY, PROFILE, category_of
+from .naming import (CATEGORY_ALIASES, DEFAULT_CATEGORY, DEFAULT_MAX_TOKENS, PROFILE,
+                     category_of)
 
 __all__ = ["ModelProfiles", "category_of", "DEFAULT_CATEGORY", "CATEGORY_ALIASES"]
 
@@ -123,6 +124,30 @@ class ModelProfiles:
     @staticmethod
     def capabilities(backend):
         return set(getattr(backend, "capabilities", {DEFAULT_CATEGORY}))
+
+    def output_ceiling(self, name):
+        """The largest `max_tokens` a profile accepts.
+
+        Declared by the profile, falling back to the platform default when it declares
+        nothing. The fallback is the number that was hard-coded everywhere before profiles
+        could declare a limit, so a profile that has not opted in behaves exactly as it did.
+
+        A category name is resolved to that category's default profile first. `select_backend`
+        answers "which backend object handles this name" and sends an unregistered alias such
+        as `generation` to the runtime's own boot backend - which carries no declared ceiling,
+        so a profile that declared one would report the platform default anyway. This is the
+        difference between a ceiling that works and one that only looks like it does.
+        """
+        try:
+            resolved = name
+            if name in self.categories:
+                entry = self.categories.get(name) or {}
+                resolved = entry.get("default") or name
+            backend = self.runtime.select_backend(resolved)
+        except AiosError:
+            return DEFAULT_MAX_TOKENS
+        declared = getattr(backend, "max_output_tokens", None)
+        return declared if isinstance(declared, int) and declared >= 1 else DEFAULT_MAX_TOKENS
 
     def defaults(self):
         return {c: e["default"] for c, e in sorted(self.categories.items()) if e.get("default")}

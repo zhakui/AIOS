@@ -35,6 +35,24 @@ class ModelGateway:
     def model_identity(self, profile):
         raise NotImplementedError
 
+    def output_ceiling(self, profile):
+        """The largest `max_tokens` this profile accepts, for the run layer to check against.
+
+        The run layer needs this before it charges a budget, and the model layer needs the
+        same number when it submits. If each layer kept its own constant they would drift,
+        and the failure mode is the worst kind: the run layer refuses a request the model
+        would have accepted, so a declared ceiling silently does nothing.
+        """
+        raise NotImplementedError
+
+    def profile_capabilities(self, profile):
+        """What this profile declares it can do, e.g. {"generation", "reasoning"}.
+
+        Read rather than inferred from whether a call happened to work: a backend that
+        accepts and ignores `reasoning_effort` looks exactly like one that honours it.
+        """
+        raise NotImplementedError
+
 
 class InProcessModelGateway(ModelGateway):
     """Forwards to an `AIRuntime` in the same process. The default."""
@@ -57,3 +75,9 @@ class InProcessModelGateway(ModelGateway):
 
     def model_identity(self, profile):
         return self.runtime.model_identity(profile)
+
+    def output_ceiling(self, profile):
+        return self.runtime.output_ceiling(profile)
+
+    def profile_capabilities(self, profile):
+        return self.runtime.profile_capabilities(profile)

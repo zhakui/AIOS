@@ -1,4 +1,5 @@
 import hashlib
+import inspect
 import json
 import time
 import uuid
@@ -10,6 +11,7 @@ from ..infra.database.store import encode
 from ..infra.schema import check_schema, validate
 from ..infra.trace import trace
 from ..policy import state_budget
+from .naming import DEFAULT_MAX_TOKENS
 
 
 
@@ -47,13 +49,84 @@ class AIRuntime:
         allowed = list(declared) if declared is not None else None
         return self.profiles.resolve(category, requested, allowed)
 
+    def output_ceiling(self, profile):
+        """The largest `max_tokens` this profile accepts. Read through, not restated."""
+        return self.profiles.output_ceiling(profile)
+
+    def profile_capabilities(self, profile):
+        """What this profile declares. A missing profile has declared nothing."""
+        try:
+            return self.profiles.capabilities(self.select_backend(profile))
+        except AiosError:
+            return set()
+
     # Closed parameter set for a model call. Anything outside it is rejected rather than
     # ignored: a caller that sends `messages`, `images` or `body` would otherwise get a
     # successful run whose payload was silently discarded, which is data loss that looks
     # like success. `media` is the one multimodal field: a list of media_id references.
     SUBMIT_FIELDS = {"prompt", "input", "max_tokens", "timeout_ms", "session_id",
-                     "stream", "output_schema", "idempotency_key", "model_profile", "media"}
+                     "stream", "output_schema", "idempotency_key", "model_profile", "media",
+                     "reasoning_effort", "max_resume"}
     MAX_MEDIA_PARTS = 8
+    # What a profile may ask for when it declares no ceiling of its own. This is the
+    # pre-existing platform-wide limit, kept exactly so that a profile which has not opted
+    # in behaves as it did before profiles could declare anything.
+    DEFAULT_MAX_TOKENS = DEFAULT_MAX_TOKENS
+    REASONING_EFFORTS = ("low", "medium", "high")
+
+    def _max_tokens(self, backend, params):
+        """Read `max_tokens` against the ceiling the profile declares.
+
+        A hard-coded 4096 is a platform-wide guess, and it is wrong for a reasoning model
+        that accepts 131072 - the request is refused for asking a question the model is
+        built to answer. The ceiling therefore comes from the profile, and a profile that
+        declares none keeps the old number rather than inheriting someone else's.
+        """
+        ceiling = getattr(backend, "max_output_tokens", None) or self.DEFAULT_MAX_TOKENS
+        require(isinstance(ceiling, int) and ceiling >= 1, "INVALID_ARGUMENT",
+                "model profile max_output_tokens must be a positive integer")
+        requested = params.get("max_tokens", ceiling)
+        require(isinstance(requested, int) and not isinstance(requested, bool),
+                "INVALID_ARGUMENT", "max_tokens must be an integer")
+        require(1 <= requested <= ceiling, "INVALID_ARGUMENT",
+                "max_tokens %s is outside this model profile's range 1..%s; "
+                "profile '%s' accepts up to %s" % (requested, ceiling, params.get("model_profile", "default"), ceiling))
+        return requested
+
+    def _reasoning_effort(self, backend, params, profile_name):
+        """Validate the effort knob, and only pass it on when it was actually asked for.
+
+        An unrecognised value is refused here rather than forwarded: a provider that does
+        not support the field answers with a 400, and the caller would learn about it from
+        a `BACKEND_ERROR` naming a URL instead of from a message naming the wrong field.
+
+        A profile that has not declared the capability is refused too (ADR-009). Dropping
+        the field would leave the caller believing it had bought a given amount of thinking,
+        while the bill reflects whatever the model did on its own.
+        """
+        effort = params.get("reasoning_effort")
+        if effort is None:
+            return None
+        require(isinstance(effort, str) and effort in AIRuntime.REASONING_EFFORTS,
+                "INVALID_ARGUMENT",
+                "reasoning_effort must be one of: " + ", ".join(AIRuntime.REASONING_EFFORTS))
+        require("reasoning" in self.profiles.capabilities(backend), "NOT_SUPPORTED",
+                "model profile %r does not declare the 'reasoning' capability, so "
+                "reasoning_effort=%r cannot be honoured; add capabilities:[\"reasoning\"] "
+                "to the profile or drop the setting" % (profile_name, effort))
+        return effort
+
+    @staticmethod
+    def _invoke(backend, method, effort, *args):
+        """Call a backend, forwarding `reasoning_effort` only to backends that take it.
+
+        Backends predate this knob, so requiring it everywhere would break every existing
+        one. A backend that does not accept it gets the request unchanged rather than an
+        error - the field is an optimisation, not a requirement.
+        """
+        if effort is not None and "reasoning_effort" in inspect.signature(method).parameters:
+            return method(*args, reasoning_effort=effort)
+        return method(*args)
 
     def _media_parts(self, app, media_ids):
         """Turn media blob references into OpenAI-style content parts.
@@ -87,7 +160,8 @@ class AIRuntime:
         require(operation in ("generate", "embed", "agent") and (operation != "embed" or hasattr(backend, "embed")),
                 "NOT_SUPPORTED", "model operation not supported")
         key = text(params.get("idempotency_key"), "idempotency_key", 128)
-        max_tokens = integer(params.get("max_tokens", 1024), "max_tokens", 1, 4096)
+        max_tokens = self._max_tokens(backend, params)
+        reasoning_effort = self._reasoning_effort(backend, params, profile_name)
         timeout_ms = integer(params.get("timeout_ms", 30000), "timeout_ms", 100, 300000)
         session_id = params.get("session_id")
         if session_id is not None:
@@ -117,7 +191,12 @@ class AIRuntime:
         # so including it made the fingerprint change between two attempts of the *same*
         # step and refused a replay that should have reused the task. What still separates
         # two requests is the content: prompt, messages, tools, media, limits and profile.
-        fingerprint = hashlib.sha256(encode([prompt, max_tokens, session_id, output_schema, operation, stream, profile_name, messages_override, tools, media_ids]).encode()).hexdigest()
+        fingerprint_parts = [prompt, max_tokens, session_id, output_schema, operation, stream, profile_name, messages_override, tools, media_ids]
+        if reasoning_effort is not None:
+            # Appended only when set, so a request that does not use the knob keeps the
+            # fingerprint it had before the knob existed.
+            fingerprint_parts.append(reasoning_effort)
+        fingerprint = hashlib.sha256(encode(fingerprint_parts).encode()).hexdigest()
         existing = self.store.db.execute(
             "SELECT * FROM tasks WHERE app_id=? AND user_id=? AND request_key=?",
             (app["id"], app["user_id"], key)).fetchone()
@@ -173,7 +252,8 @@ class AIRuntime:
         self.active[task_id] = {"app_id": app["id"], "user_id": app["user_id"],
                                 "lease_id": lease["id"], "deadline": self.broker.deadlines[lease["id"]],
                                 "session_id": session_id, "messages": messages, "output_schema": output_schema, "operation": operation, "stream": stream,
-                                "backend": backend, "override": messages_override is not None, "tools": tools or []}
+                                "backend": backend, "override": messages_override is not None, "tools": tools or [],
+            "reasoning_effort": reasoning_effort}
         if session_id:
             self.sessions.reserve(app, session_id, task_id)
         self.store.event("task.queued", {"task_id": task_id}, app["id"], app["user_id"])
@@ -286,18 +366,29 @@ class AIRuntime:
                 self.store.event("task.running", {"task_id": task_id}, app["id"], app["user_id"])
                 timeout = max(0.001, self.active[task_id]["deadline"] - time.monotonic())
                 info = dict(self.active[task_id])
+            effort = info["reasoning_effort"]
             model_messages = [{k: v for k, v in message.items() if k in ("role", "content", "tool_calls", "tool_call_id", "name")} for message in info["messages"]]
             if info["operation"] == "embed":
                 result = info["backend"].embed(prompt, timeout)
             elif info["operation"] == "agent":
                 require(hasattr(info["backend"], "agent_step"), "NOT_SUPPORTED", "backend has no agent tool-call protocol")
-                result = info["backend"].agent_step(model_messages, info["tools"], max_tokens, timeout)
+                result = self._invoke(info["backend"], info["backend"].agent_step, effort,
+                                      model_messages, info["tools"], max_tokens, timeout)
             elif info["stream"]:
                 chunks = []
                 size = 0
-                generator = info["backend"].stream_generate(model_messages, max_tokens, timeout)
+                generator = self._invoke(info["backend"], info["backend"].stream_generate, effort,
+                                         model_messages, max_tokens, timeout)
+                finish_reason = None
                 try:
-                    for chunk in generator:
+                    while True:
+                        # `for` would discard the generator's return value, and that value is
+                        # how the stream reports why it ended.
+                        try:
+                            chunk = next(generator)
+                        except StopIteration as stop:
+                            finish_reason = getattr(stop, "value", None)
+                            break
                         require(isinstance(chunk, str), "BACKEND_ERROR", "model delta must be text")
                         size += len(chunk.encode())
                         require(size <= 2097152, "BACKEND_ERROR", "model text exceeds output budget")
@@ -315,15 +406,22 @@ class AIRuntime:
                     if hasattr(generator, "close"):
                         generator.close()
                 result = {"text": "".join(chunks), "model": getattr(info["backend"], "model", info["backend"].name),
-                          "backend": info["backend"].name, "simulated": info["backend"].name == "fixture"}
+                          "backend": info["backend"].name, "simulated": info["backend"].name == "fixture",
+                          "finish_reason": finish_reason}
             else:
                 # A multimodal turn carries content parts, so it must go through
                 # generate_messages even with no session: `generate(prompt)` would take the
                 # plain-text prompt and silently drop every image part.
                 multimodal = isinstance(info["messages"][-1].get("content"), list)
-                result = (info["backend"].generate_messages(model_messages, max_tokens, timeout)
-                          if info["session_id"] or info["override"] or multimodal
-                          else info["backend"].generate(prompt, max_tokens, timeout))
+                # Compared by name, not by identity: each attribute access builds a fresh
+                # bound method, so `is` would never hold and the wrong argument list would
+                # be chosen - a prompt string passed where a message list was expected.
+                use_messages = info["session_id"] or info["override"] or multimodal
+                call = (info["backend"].generate_messages if use_messages
+                        else info["backend"].generate)
+                arguments = ([model_messages, max_tokens, timeout] if use_messages
+                             else [prompt, max_tokens, timeout])
+                result = self._invoke(info["backend"], call, effort, *arguments)
             if info["output_schema"] is not None:
                 try:
                     structured = json.loads(result["text"])

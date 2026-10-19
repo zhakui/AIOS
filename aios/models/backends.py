@@ -11,8 +11,13 @@ import urllib.request
 from pathlib import Path
 
 from ..infra.egress import open_request
+from .naming import DEFAULT_MAX_TOKENS
 from ..infra.errors import AiosError, require
 from ..infra.schema import finite_number
+
+# The wall-clock budget a caller gets when it names neither `max_tokens` nor `timeout`.
+# Long enough for a reasoning model to answer, short enough that a hung call is noticed.
+DEFAULT_TIMEOUT = 60.0
 
 
 CLOUD_PROVIDERS = {
@@ -33,6 +38,17 @@ class FixtureBackend:
     # backend that claimed image support would let a real app send media to a backend
     # that only ever reflects text back. Vision-capable test backends declare it explicitly.
     capabilities = frozenset({"generation", "embedding"})
+    # Class-level defaults, so a subclass that overrides `__init__` without calling
+    # `super().__init__()` still answers the questions the platform asks. Instance
+    # attributes set in `__init__` would be missing on exactly those subclasses, and the
+    # failure would surface as an opaque backend error on an unrelated path.
+    finish_reason = "stop"
+    # See the note in `__init__`: the platform's own default, not a smaller number a test
+    # fixture has no reason to invent.
+    max_output_tokens = DEFAULT_MAX_TOKENS
+
+    def __init__(self, finish_reason="stop"):
+        self.finish_reason = finish_reason
 
     @staticmethod
     def _plain(content):
@@ -56,13 +72,36 @@ class FixtureBackend:
                 parts.append("[%s %d bytes]" % (mime, len(url) * 3 // 4))
         return " ".join(parts)
 
-    def generate(self, prompt, max_tokens, timeout):
+    def __init__(self, finish_reason="stop"):
+        self.finish_reason = finish_reason
+        # Deliberately NOT a lower number. The fixture is a stand-in for a provider, and a
+        # provider that declared 4096 would refuse a production caller asking for 128K - so
+        # tests written against it would never exercise the ceiling the platform now allows.
+        # Its text output is still bounded by `max_tokens` in `generate`, which is what makes
+        # a truncation here genuine rather than simulated.
+        self.max_output_tokens = DEFAULT_MAX_TOKENS
+
+    def output_limit(self, max_tokens=None):
+        """Same rule as the real backend: an unnamed budget means the profile's ceiling."""
+        if max_tokens is not None:
+            return max_tokens
+        return int(self.max_output_tokens or DEFAULT_MAX_TOKENS)
+
+    def generate(self, prompt, max_tokens=None, timeout=DEFAULT_TIMEOUT):
+        max_tokens = self.output_limit(max_tokens)
         text = self._plain(prompt)
+        # The fixture echoes at most `max_tokens` characters, so a truncation here is
+        # genuine and not simulated. It matters that the fixture reports `finish_reason`
+        # at all: without it the truncation path is unreachable in smoke, because the
+        # platform only knows an answer was cut short from that field.
+        cut = len(text) > max_tokens
         return {"text": "[AIOS simulator] " + text[:max_tokens], "model": "fixture",
                 "backend": self.name, "simulated": True,
-                "usage": {"input_characters": len(text)}}
+                "usage": {"input_characters": len(text),
+                          "completion_tokens": min(len(text), max_tokens)},
+                "finish_reason": "length" if cut else self.finish_reason}
 
-    def generate_messages(self, messages, max_tokens, timeout):
+    def generate_messages(self, messages, max_tokens=None, timeout=DEFAULT_TIMEOUT):
         result = self.generate(messages[-1]["content"], max_tokens, timeout)
         result["usage"]["conversation_messages"] = len(messages)
         return result
@@ -72,12 +111,15 @@ class FixtureBackend:
         return {"embedding": [(b - 127.5) / 127.5 for b in digest[:16]],
                 "model": "fixture", "simulated": True, "backend": self.name}
 
-    def stream_generate(self, messages, max_tokens, timeout):
-        output = self.generate_messages(messages, max_tokens, timeout)["text"]
-        for offset in range(0, len(output), 24):
-            yield output[offset:offset + 24]
+    def stream_generate(self, messages, max_tokens, timeout, reasoning_effort=None):
+        output = self.generate_messages(messages, max_tokens, timeout)
+        text, reason = output["text"], output.get("finish_reason")
+        for offset in range(0, len(text), 24):
+            yield text[offset:offset + 24]
+        # The consumer reads the reason off StopIteration; `for` would discard it.
+        return reason
 
-    def agent_step(self, messages, tools, max_tokens, timeout):
+    def agent_step(self, messages, tools, max_tokens, timeout, reasoning_effort=None):
         return {**self.generate_messages(messages, max_tokens, timeout), "tool_calls": []}
 
 
@@ -113,7 +155,8 @@ class OpenAICompatibleBackend:
     name = "openai-compatible"
     capabilities = frozenset({"generation"})
 
-    def __init__(self, base_url, model, api_key="", revision="unversioned", capabilities=None):
+    def __init__(self, base_url, model, api_key="", revision="unversioned", capabilities=None,
+                 max_output_tokens=None):
         require(base_url.startswith(("http://", "https://")), "INVALID_ARGUMENT", "invalid model URL")
         self.base_url = base_url.rstrip("/")
         self.url = self.base_url + "/chat/completions"
@@ -125,6 +168,23 @@ class OpenAICompatibleBackend:
         self.tool_calling_rejected = False
         if capabilities:
             self.capabilities = frozenset(capabilities)
+        # Optional. A profile that declares no ceiling falls back to the platform default
+        # in ModelTasks, so an undeclared limit is a normal profile rather than an error.
+        self.max_output_tokens = max_output_tokens
+
+    def output_limit(self, max_tokens=None):
+        """The `max_tokens` to send when the caller does not name one.
+
+        The backend is the last place that still has both facts: what the profile permits
+        and what the platform allows. Making the parameter optional here means a caller that
+        has no reason to care no longer has to invent a number - and an invented number is
+        how `max_tokens=256` ended up asking a reasoning model for 256 tokens of *total*
+        output, which it spends on reasoning before writing anything.
+        """
+        if max_tokens is not None:
+            return max_tokens
+        ceiling = self.max_output_tokens or DEFAULT_MAX_TOKENS
+        return int(ceiling)
 
     def _unreachable(self, operation, error):
         """Name why a model call never got an answer.
@@ -149,12 +209,19 @@ class OpenAICompatibleBackend:
                          f"(endpoint={self.base_url} model={self.model}); expected "
                          "choices[0].message")
 
-    def generate(self, prompt, max_tokens, timeout):
-        return self.generate_messages([{"role": "user", "content": prompt}], max_tokens, timeout)
+    def generate(self, prompt, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None):
+        return self.generate_messages([{"role": "user", "content": prompt}], max_tokens,
+                                      timeout, reasoning_effort=reasoning_effort)
 
-    def generate_messages(self, messages, max_tokens, timeout):
-        body = json.dumps({"model": self.model, "messages": messages,
-                           "max_tokens": max_tokens, "stream": False}).encode()
+    def generate_messages(self, messages, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None):
+        max_tokens = self.output_limit(max_tokens)
+        payload = {"model": self.model, "messages": messages,
+                   "max_tokens": max_tokens, "stream": False}
+        # Only sent when asked for. A provider that has never heard of the field would
+        # reject a request containing it, so an unset value must leave the body untouched.
+        if reasoning_effort is not None:
+            payload["reasoning_effort"] = reasoning_effort
+        body = json.dumps(payload).encode()
         request = urllib.request.Request(self.url, data=body, headers={
             "Content-Type": "application/json", "Authorization": "Bearer " + self.api_key})
         try:
@@ -167,13 +234,32 @@ class OpenAICompatibleBackend:
             usage = result.get("usage", {}) or {}
             self._require_content(content, usage, max_tokens)
             return {"text": content, "model": self.model, "backend": self.name,
-                    "simulated": False, "usage": usage}
+                    "simulated": False, "usage": usage,
+                    "finish_reason": self._finish_reason(result)}
         except urllib.error.HTTPError as exc:
             raise AiosError("BACKEND_ERROR", f"model backend rejected request: HTTP {exc.code}") from exc
         except urllib.error.URLError as error:
             raise self._unreachable("generation", error) from error
         except (TimeoutError, ValueError, KeyError, IndexError, TypeError) as error:
             raise self._unparseable("generation", error) from error
+
+    @staticmethod
+    def _finish_reason(payload):
+        """The supplier's own answer about *why* it stopped.
+
+        This is the only trustworthy signal that a response was cut short. A response can
+        be perfectly readable and still be half an answer, and the caller cannot tell from
+        the text alone - so the value is passed through rather than re-derived.
+
+        A non-string is refused rather than coerced: a number or object here means the
+        endpoint is not speaking the documented protocol, and quietly treating it as "no
+        reason" would hide the fact behind a fallback that guesses from the text.
+        """
+        choice = payload["choices"][0]
+        reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+        require(reason is None or isinstance(reason, str), "BACKEND_ERROR",
+                "finish_reason must be a string when present")
+        return reason
 
     @staticmethod
     def _require_content(content, usage, max_tokens):
@@ -212,9 +298,13 @@ class OpenAICompatibleBackend:
         except (TimeoutError, ValueError, KeyError, IndexError, TypeError) as error:
             raise self._unparseable("embedding", error) from error
 
-    def stream_generate(self, messages, max_tokens, timeout):
+    def stream_generate(self, messages, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None):
+        max_tokens = self.output_limit(max_tokens)
+        payload = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "stream": True}
+        if reasoning_effort is not None:
+            payload["reasoning_effort"] = reasoning_effort
         request = urllib.request.Request(self.url,
-            data=json.dumps({"model": self.model, "messages": messages, "max_tokens": max_tokens, "stream": True}).encode(),
+            data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.api_key})
         try:
             with open_with_retry(request, timeout=timeout) as response:
@@ -222,6 +312,10 @@ class OpenAICompatibleBackend:
                 saw_content = False
                 saw_reasoning = False
                 reasoning_tokens = 0
+                # Held here and returned as the generator's value rather than on `self`:
+                # one backend instance serves every task, so a per-call answer has nowhere
+                # safe to live but the generator that produced it.
+                finish_reason = None
                 while True:
                     line = response.readline(65537)
                     require(line, "BACKEND_ERROR", "model stream ended without DONE")
@@ -238,7 +332,7 @@ class OpenAICompatibleBackend:
                         if not saw_content:
                             raise AiosError("MODEL_NO_CONTENT", self._no_content_message(
                                 max_tokens, reasoning=saw_reasoning, reasoning_tokens=reasoning_tokens))
-                        return
+                        return finish_reason
                     item = json.loads(data)
                     usage = item.get("usage")
                     if isinstance(usage, dict):
@@ -246,7 +340,15 @@ class OpenAICompatibleBackend:
                             (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0))
                     if not item.get("choices"):
                         continue
-                    delta = item["choices"][0].get("delta") or {}
+                    choice = item["choices"][0]
+                    reason = choice.get("finish_reason")
+                    require(reason is None or isinstance(reason, str), "BACKEND_ERROR",
+                            "finish_reason must be a string when present")
+                    # The last non-null wins: the terminal chunk before [DONE] carries it,
+                    # while every earlier chunk repeats it as null.
+                    if reason is not None:
+                        finish_reason = reason
+                    delta = choice.get("delta") or {}
                     reasoning = delta.get("reasoning_content")
                     if reasoning:
                         require(isinstance(reasoning, str), "BACKEND_ERROR", "non-text reasoning delta")
@@ -268,10 +370,14 @@ class OpenAICompatibleBackend:
         detail = f" (reasoning_tokens={reasoning_tokens})" if reasoning_tokens else ""
         cause = "the model spent the stream on reasoning" if reasoning else "the model returned no content"
         return (f"model returned no content: {cause} within max_tokens={max_tokens}{detail}"
-                " - raise max_tokens, shorten the prompt, or use a non-reasoning model")
+                " - raise max_tokens, shorten the prompt, set reasoning_effort=low to spend"
+                " less of the budget on thinking, or use a non-reasoning model")
 
-    def agent_step(self, messages, tools, max_tokens, timeout):
+    def agent_step(self, messages, tools, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None):
+        max_tokens = self.output_limit(max_tokens)
         body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "stream": False}
+        if reasoning_effort is not None:
+            body["reasoning_effort"] = reasoning_effort
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
         request = urllib.request.Request(self.url, data=json.dumps(body).encode(),
@@ -308,7 +414,8 @@ class OpenAICompatibleBackend:
                     max_tokens, reasoning=bool(reasoning), reasoning_tokens=detail.get("reasoning_tokens") or 0))
             return {"text": content, "tool_calls": parsed, "model": self.model, "backend": self.name,
                     "simulated": False, "usage": result.get("usage", {}),
-                    "tools_offered": len(tools or [])}
+                    "tools_offered": len(tools or []),
+                    "finish_reason": self._finish_reason(result)}
         except urllib.error.HTTPError as exc:
             detail = ""
             try:
@@ -371,6 +478,7 @@ def backend_from_profile_config(config, env=None):
         api_key=api_key or None,
         credential_env=credential_env or None, revision=config.get("revision", "unversioned"),
         capabilities=config.get("capabilities") or None,
+        max_output_tokens=config.get("max_output_tokens") or None,
     )
 
 
@@ -395,7 +503,8 @@ def storable_profile_config(config):
 
 
 def create_backend(kind="fixture", provider=None, base_url=None, model=None, api_key=None,
-                   credential_env=None, revision="unversioned", env=None, capabilities=None):
+                   credential_env=None, revision="unversioned", env=None, capabilities=None,
+                   max_output_tokens=None):
     kind = (kind or "fixture").lower()
     if kind in ("fixture", "simulator", "sim", "local-fixture"):
         return FixtureBackend()
@@ -406,12 +515,16 @@ def create_backend(kind="fixture", provider=None, base_url=None, model=None, api
         config = resolve_cloud_config(provider=resolved_provider, base_url=base_url, model=model,
                                       api_key=api_key, credential_env=credential_env,
                                       revision=revision, env=env)
-        return OpenAICompatibleBackend(config["base_url"], config["model"], config["api_key"], config["revision"], capabilities)
+        return OpenAICompatibleBackend(config["base_url"], config["model"], config["api_key"],
+                                       config["revision"], capabilities,
+                                       max_output_tokens=max_output_tokens)
     if kind in CLOUD_PROVIDERS:
         config = resolve_cloud_config(provider=kind, base_url=base_url, model=model,
                                       api_key=api_key, credential_env=credential_env,
                                       revision=revision, env=env)
-        return OpenAICompatibleBackend(config["base_url"], config["model"], config["api_key"], config["revision"], capabilities)
+        return OpenAICompatibleBackend(config["base_url"], config["model"], config["api_key"],
+                                       config["revision"], capabilities,
+                                       max_output_tokens=max_output_tokens)
     raise AiosError("INVALID_ARGUMENT", f"unknown model backend kind: {kind}")
 
 

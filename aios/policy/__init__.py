@@ -16,7 +16,7 @@ from .assets import Assets
 from .auth import digest, permit, readable, uid
 from .guardrails import (GUARDRAILS, STAGES, apply_guardrails, validate_guardrails)
 from .hooks import REDACTED_FIELDS, Hooks, redact
-from .quotas import state_budget
+from .quotas import state_budget, state_bytes
 from .sharing import sharing
 from .schema_rules import schema_check, schema_validate
 

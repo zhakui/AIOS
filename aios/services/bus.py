@@ -206,8 +206,11 @@ class Bus:
         """Callable actions. `callable.*` is canonical; `tool.*` is its alias."""
         action = method.split(".", 1)[1]
         if action == "invoke":
-            self.tools.prepare(app, params.get("tool_id"), params.get("arguments", {}))
-            return self.runs.submit(app, "tool", params)
+            # The filled arguments (DDS-022) go into the run's request, so the idempotency
+            # fingerprint is stable between "omitted" and "explicitly equal to the default",
+            # and a resumed step_tool reads back exactly what was validated here.
+            _, _, filled = self.tools.prepare(app, params.get("tool_id"), params.get("arguments", {}))
+            return self.runs.submit(app, "tool", {**params, "arguments": filled})
         if action == "list":
             return self.tools.list(app)
         if action == "get":
@@ -288,7 +291,9 @@ class Bus:
                      "workflow": definitions.dag, "team": definitions.team,
                      "dataset": definitions.dataset}[kind]
         if action == "register":
-            return self.assets.put(app, kind, self._compile_definition(app, kind, params), validator)
+            definition = self._compile_definition(app, kind, params)
+            self._check_declared_budget(app, kind, definition.get("definition", {}))
+            return self.assets.put(app, kind, definition, validator)
         if action == "catalog":
             require(kind == "skill", "METHOD_NOT_FOUND", "catalog is a Skill method")
             return self.skills.catalog(app)
@@ -307,6 +312,39 @@ class Bus:
                 require(self.skills.get(app, params["skill_id"])["owner"] != "system", "PERMISSION_DENIED", "built-in skills cannot be revoked")
             return self.assets.revoke(app, kind, params.get(kind + "_id"))
         raise AiosError("METHOD_NOT_FOUND", "unknown platform service method")
+
+    @staticmethod
+    def _check_declared_budget(app, kind, definition):
+        """Refuse a DAG whose declared per-node token budgets cannot fit the installation.
+
+        This is what makes automatic decomposition affordable. If a workflow's nodes already
+        add up to more than the installation allows, then running them once already needs
+        more than the budget, and a plan that runs each of them several times is not a
+        recovery strategy - it is a larger bill than the one that got truncated.
+
+        Only what the author actually declared is summed. Nodes that say nothing keep the
+        existing default, and the runtime charge still guards those; this check is for the
+        case where the author *did* write numbers down and they do not add up.
+        """
+        if kind != "workflow":
+            return
+        declared = 0
+        for node in definition.get("nodes", []) if isinstance(definition, dict) else []:
+            if not isinstance(node, dict) or node.get("kind") != "model":
+                continue
+            value = (node.get("params") or {}).get("max_tokens")
+            if isinstance(value, int) and not isinstance(value, bool):
+                declared += value
+        if declared == 0:
+            return
+        ceiling = (app["manifest"].get("resources", {}).get("ai", {}) or {}).get("max_tokens")
+        if ceiling is None:
+            # No installation ceiling declared, so there is nothing to compare against; the
+            # runtime budget remains the only bound and will refuse the run if it is too small.
+            return
+        require(declared <= ceiling, "INVALID_ARGUMENT",
+                "declared node output budgets total %d tokens, above this installation's "
+                "resources.ai.max_tokens of %d" % (declared, ceiling))
 
     def _compile_definition(self, app, kind, params):
         """Accept either a `definition` object or Markdown `content`, returning params
@@ -362,6 +400,15 @@ class Bus:
                     require(row is not None and row["digest"] == ref["digest"], "SOURCE_REVOKED", "built-in extension changed")
                 elif ref["kind"] == "permission":
                     permit(app, ref["id"])
+                elif ref["kind"] == "artifact":
+                    # An artifact this run produced. It exists precisely so that an output
+                    # too large for the checkpoint is still attributable: without this the
+                    # ref would be rejected as unknown and the run that wrote it would fail
+                    # with SOURCE_REVOKED on its own output.
+                    row = self.store.db.execute(
+                        "SELECT id FROM artifacts WHERE id=? AND run_id=?",
+                        (ref["id"], ref.get("run_id", ""))).fetchone()
+                    require(row is not None, "SOURCE_REVOKED", "artifact not found for this run")
                 else:
                     return False
             return True

@@ -1,13 +1,15 @@
 """Durable tenant-scoped run scheduler shared by models, tools, RAG and agents."""
 import copy
 import json
+import sys
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from ...infra.states import TERMINAL
 from ...infra.errors import AiosError, integer, require, text
 from ...infra.trace import trace
-from .loop import STALL_LIMIT, StallDetector, progress_token
+from .loop import STALL_LIMIT, StallDetector, awaiting_retry, progress_token
 from ...policy import digest, permit, uid, state_budget
 from ...infra.database.store import encode
 
@@ -17,7 +19,28 @@ PERMISSIONS = {"model": "ai.generate", "embedding": "ai.embed", "tool": "tool.in
                "skill": "skill.run", "agent": "agent.run", "workflow": "workflow.execute",
                "team": "team.run", "evaluation": "evaluation.run", "value": None, "wait": "workflow.execute",
                "ingest": "knowledge.write", "mcp": "mcp.call", "memory_extract": "memory.write"}
-DEFAULTS = {"model_calls": 16, "tool_calls": 32, "child_runs": 32, "max_tokens": 8192, "timeout_ms": 120000}
+# `model_calls` is deliberately not a small number. A run is bounded by the work it
+# actually does, and an arbitrary round cap rejected legal work (an agent that needed 20
+# turns simply failed). It is a backstop against a runaway loop, not a budget policy.
+#
+# `max_tokens` has no default limit either, in the only sense that is honest here: a run
+# cannot spend more than `model_calls x the ceiling`, so a budget sitting at that product is
+# unreachable and behaves exactly as "no cap". 131072 x 1024 = 134217728. It cannot be
+# smaller than that, because a call that declares no `max_tokens` reserves the whole
+# ceiling - a tighter budget would cap rounds at one and silently contradict `model_calls`.
+#
+# Both are settable through the SDK and the install manifest: `budget.model_calls` and
+# `budget.max_tokens` on run.submit / agent.run / workflow.run. `timeout_ms` is the
+# wall-clock bound; the token budget is a money bound an admin may tighten, not a cap the
+# platform imposes.
+DEFAULTS = {"model_calls": 1024, "tool_calls": 32, "child_runs": 32,
+            "max_tokens": 134217728, "timeout_ms": 120000}
+
+# Run history is bounded per application for the life of the installation, not per unit of
+# concurrency. It still bounds storage - that is its purpose - but hitting it evicts the
+# oldest terminal work rather than refusing, so one client filling the history cannot lock
+# every other client out until an operator intervenes.
+RUN_HISTORY_CAP = 512
 
 
 class Runs:
@@ -61,6 +84,75 @@ class Runs:
                 app[name] = authority[name]
         return app
 
+    def _evict_history(self, app, room):
+        """Free at least ``room`` run-history slots, oldest terminal work first.
+
+        The cap is a per-application *lifetime* bound, not a concurrency budget. Refusing
+        outright meant that one long-lived process could fill the history and then refuse
+        every other client forever - the holder had to notice and clean up, and a client
+        that treated the 429 as rate-limiting would retry indefinitely and never succeed.
+
+        Two rules keep this from destroying anything worth keeping:
+
+        * **Whole trees only.** A run is forgotten through `forget`, which cascades over
+          `root_id`. Evicting one member of a live tree would leave a hole in a run the
+          caller is still watching, so a tree is eligible only when every run in it is
+          terminal.
+        * **Never live work.** Anything not terminal is skipped, and if nothing is
+          evictable the caller still gets `QUOTA_EXCEEDED` - the cap still bounds storage,
+          it just stops being a denial-of-service lever.
+
+        Returns how many trees were dropped.
+        """
+        dropped = 0
+        while dropped < room:
+            candidates = self.store.db.execute(
+                "SELECT id FROM runs WHERE owner=? AND user_id=? AND parent_id IS NULL "
+                "AND state IN ('succeeded','failed','cancelled','timed_out','interrupted') "
+                "ORDER BY created ASC", (app["id"], app["user_id"])).fetchall()
+            if not candidates:
+                return dropped
+            for candidate in candidates:
+                if dropped >= room:
+                    break
+                live = self.store.db.execute(
+                    "SELECT COUNT(*) FROM runs WHERE root_id=? AND state NOT IN "
+                    "('succeeded','failed','cancelled','timed_out','interrupted')",
+                    (candidate["id"],)).fetchone()[0]
+                if live:
+                    # A root that finished while its children are still running is not
+                    # evictable; skip it rather than failing the whole sweep.
+                    continue
+                owner, user = app["id"], app["user_id"]
+                try:
+                    freed = self.store.db.execute(
+                        "SELECT COUNT(*) FROM runs WHERE root_id=?",
+                        (candidate["id"],)).fetchone()[0]
+                    self.forget(app, candidate["id"])
+                except AiosError:
+                    # `RESOURCE_BUSY` means an external worker is still finishing. Leave it.
+                    continue
+                # Written *after* the forget, and directly rather than through `event()`:
+                # the cascade deletes `run_events WHERE root_id=?`, so a row written first
+                # is erased by the operation it records, while `event()` cannot write
+                # afterwards because it resolves a run row that no longer exists. A silent
+                # deletion is how history disappears without anyone noticing.
+                self.store.db.execute(
+                    "INSERT INTO run_events(run_id,root_id,owner,user_id,type,data,created)"
+                    " VALUES(?,?,?,?,?,?,?)",
+                    (candidate["id"], candidate["id"], owner, user, "run.evicted",
+                     encode({"owner": owner, "reason": "run history cap",
+                             "freed": freed}), time.time()))
+                self.store.db.execute(
+                    "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE "
+                    "SET value=CAST(CAST(value AS INTEGER)+? AS TEXT)",
+                    ("history.evicted." + owner, "1", 1))
+                dropped += 1
+            else:
+                # Every remaining candidate was skipped; another pass would not help.
+                return dropped
+        return dropped
+
     def submit(self, app, kind, request, parent=None, label=None):
         require(kind in PERMISSIONS, "NOT_SUPPORTED", "unsupported run kind")
         if PERMISSIONS[kind]:
@@ -75,7 +167,13 @@ class Runs:
             require(old["fingerprint"] == fingerprint, "CONFLICT", "run idempotency key changed")
             return self.view(app, old)
         count = self.store.db.execute("SELECT COUNT(*) FROM runs WHERE owner=?", (app["id"],)).fetchone()[0]
-        require(count < 512, "QUOTA_EXCEEDED", "run history full; forget terminal roots")
+        if count >= RUN_HISTORY_CAP:
+            self._evict_history(app, count - RUN_HISTORY_CAP + 1)
+            count = self.store.db.execute(
+                "SELECT COUNT(*) FROM runs WHERE owner=?", (app["id"],)).fetchone()[0]
+        require(count < RUN_HISTORY_CAP, "QUOTA_EXCEEDED",
+                "run history full of %d live runs; none can be evicted"
+                % RUN_HISTORY_CAP)
         policy = app["manifest"]["resources"].get("ai", {})
         if not parent:
             queued = self.store.db.execute("SELECT COUNT(*) FROM runs WHERE owner=? AND parent_id IS NULL AND state NOT IN ('succeeded','failed','cancelled','timed_out','interrupted')", (app["id"],)).fetchone()[0]
@@ -143,6 +241,90 @@ class Runs:
     def get(self, app, run_id):
         return self.view(app, self.row(app, run_id))
 
+    def tree(self, app, run_id):
+        """One read-only call that answers "what ran, and where".
+
+        Nothing outside the engine could answer that before. `list` returns roots only and
+        excludes children; `view` deliberately omits the checkpoint; and the events a DAG
+        emits cannot tell a node skipped because its `when` was false from one that has not
+        been reached yet - the skip writes a checkpoint entry and emits nothing
+        (executors/workflow.py:134-137). So a console had to infer, and inferring that
+        distinction wrong is worse than not showing it.
+
+        This reads the same rows the engine reads and reports them: every run in the tree,
+        the label it was dispatched with, and - for a workflow - each node's exact state.
+        Read-only: it starts nothing and mutates nothing.
+        """
+        root = self.row(app, run_id)
+        if PERMISSIONS[root["kind"]]:
+            permit(app, PERMISSIONS[root["kind"]])
+        root_id = root["root_id"] or root["id"]
+        rows = self.store.db.execute(
+            "SELECT * FROM runs WHERE root_id=? AND owner=? AND user_id=? ORDER BY created",
+            (root_id, root["owner"], root["user_id"])).fetchall()
+
+        # The label a child was dispatched with only exists on its `run.queued` event
+        # ("node-read-1", "call-2-0", "compensate-write"); the runs table has no such
+        # column. Without it a tree shows bare ids and is unreadable.
+        labels = {}
+        for event in self.store.db.execute(
+                "SELECT run_id,data FROM run_events WHERE root_id=? AND type='run.queued'"
+                " AND owner=? AND user_id=?", (root_id, root["owner"], root["user_id"])):
+            data = json.loads(event["data"])
+            if data.get("label"):
+                labels[event["run_id"]] = data["label"]
+
+        nodes = []
+        completion_order, failure = [], None
+        if root["kind"] == "workflow":
+            checkpoint = json.loads(root["checkpoint"] or "{}")
+            completion_order = list(checkpoint.get("completion_order", []))
+            failure = checkpoint.get("failure")
+            # The DAG shape comes from the registered asset, not from the run's request
+            # (which holds only `input`), so a node that never ran is still listed.
+            definition = self._workflow_definition(app, root)
+            states = checkpoint.get("nodes") or {}
+            for node in definition.get("nodes", []):
+                name = node["id"]
+                item = states.get(name) or {}
+                nodes.append({
+                    "name": name, "kind": node.get("kind"),
+                    # Absent from `states` means the engine has not reached it yet, which is
+                    # NOT the same as skipped. Reporting "pending" for both would be the lie
+                    # this method exists to avoid, so an absent node says so.
+                    "state": item.get("state", "pending"),
+                    "run_id": item.get("run_id"),
+                    "attempt": item.get("attempt", 0),
+                    "depends_on": list(node.get("depends_on", [])),
+                    "conditional": "when" in node,
+                    "compensates": "compensation" in node,
+                    "max_attempts": node.get("max_attempts", 1),
+                })
+            # Failed first, then whatever else, so the eye lands on the break.
+            nodes.sort(key=lambda n: (n["state"] != "failed", n["name"]))
+
+        runs = []
+        for r in rows:
+            if PERMISSIONS[r["kind"]] and PERMISSIONS[r["kind"]] not in app["grants"]:
+                continue  # a run of a kind this app may no longer read is not listed
+            runs.append({"id": r["id"], "parent_id": r["parent_id"], "kind": r["kind"],
+                         "state": r["state"], "label": labels.get(r["id"]),
+                         "usage": json.loads(r["usage"]),
+                         "error": json.loads(r["error"]) if r["error"] else None,
+                         "created": r["created"], "updated": r["updated"]})
+        return {"root": self.view(app, root), "runs": runs, "nodes": nodes,
+                "completion_order": completion_order, "failure": failure}
+
+    def _workflow_definition(self, app, row):
+        """The registered DAG a workflow run is executing, or an empty shape."""
+        try:
+            asset = self.platform.resolve_workflow(app, json.loads(row["request"]).get("workflow_id"))
+            return asset["definition"]
+        except (AiosError, KeyError, ValueError, TypeError):
+            # A missing, unreadable or malformed asset must not fail the whole tree read;
+            # an empty node list is honest, a guess is not.
+            return {"nodes": []}
+
     def list(self, app, params):
         limit = integer(params.get("limit", 50), "limit", 1, 100)
         rows = self.store.db.execute("SELECT * FROM runs WHERE owner=? AND user_id=? AND parent_id IS NULL ORDER BY created DESC LIMIT ?", (app["id"], app["user_id"], limit)).fetchall()
@@ -178,6 +360,30 @@ class Runs:
             usage[kind] += amount
         if not check_only:
             self.store.db.execute("UPDATE runs SET usage=? WHERE id=?", (encode(usage), root["id"]))
+
+    def settle(self, row, kind, reserved, actual):
+        """Give back the difference between a reservation and what was actually spent.
+
+        The reservation has to exist - a run that charges nothing up front and discovers
+        the cost afterwards will happily fan out past its budget. But leaving the
+        reservation standing makes `usage` a ceiling rather than a measurement, and for a
+        reasoning model the gap is not small: a call reserving 100000 and answering in 3000
+        reports 100000 forever.
+
+        Clamped at zero because a provider reporting *more* than the ceiling it was given is
+        a fact about the provider, not a licence to hand the run negative usage. Charging
+        the excess would fail a run that the budget actually covered.
+        """
+        root = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["root_id"],)).fetchone()
+        if root is None or root["state"] in TERMINAL:
+            return 0
+        usage = json.loads(root["usage"])
+        refund = max(0, int(reserved) - int(actual))
+        if refund <= 0:
+            return 0
+        usage[kind] = max(0, usage[kind] - refund)
+        self.store.db.execute("UPDATE runs SET usage=? WHERE id=?", (encode(usage), root["id"]))
+        return refund
 
     def save(self, row, checkpoint, state="running", refs=None):
         require(len(encode(checkpoint).encode()) <= 524288, "QUOTA_EXCEEDED", "run checkpoint too large")
@@ -233,14 +439,23 @@ class Runs:
                 pass
         return checkpoint
 
-    def cancel(self, app, run_id, state="cancelled"):
+    def cancel(self, app, run_id, state="cancelled", error=None):
         row = self.row(app, run_id)
         for child in self.store.db.execute("SELECT * FROM runs WHERE parent_id=?", (run_id,)).fetchall():
-            self.cancel(app, child["id"], state)
+            self.cancel(app, child["id"], state, error)
         if row["state"] not in TERMINAL:
             self._cancel_work(row)
-            self.finish(row, state)
+            self.finish(row, state, error=error)
         return self.view(app, self.row(app, run_id)) if "grants" in app else {"id": run_id, "state": state}
+
+    def _carries_text(self, row):
+        """Whether this run already produced text it could still hand back.
+
+        Read from the stored checkpoint rather than the caller's copy: by the time the
+        budget is refused the row this tick started with is the one on disk that matters.
+        """
+        checkpoint = json.loads(row["checkpoint"] or "{}")
+        return bool((checkpoint.get("carried_text") or "").strip())
 
     def pause(self, app, run_id):
         row = self.row(app, run_id)
@@ -375,6 +590,26 @@ class Runs:
                 continue
             try:
                 app = self.context(row)
+                # The deadline is checked *before* the admission gates, not after.
+                #
+                # A run that cannot be given a slot - because `max_active_runs` is already
+                # taken, or because its root is paused - is exactly the run that still has
+                # to be allowed to die. Checking the deadline below those gates left a
+                # saturated queue permanently stuck: the queued runs were skipped before
+                # their deadline was ever read, the runs holding the slots never released
+                # them in time, and 114 of 242 runs sat in `queued` indefinitely - past
+                # their own 120s deadline - with the model pool idle.
+                if now >= row["deadline"]:
+                    # The error code is recorded here, not just the state. A run that ran
+                    # out of time is otherwise indistinguishable from one that was
+                    # cancelled, and "timed out" with no reason is an answer an operator
+                    # cannot act on - it is also the same event the task layer reports as
+                    # DEADLINE_EXCEEDED, and the two records have to agree.
+                    self.cancel({"id": row["owner"], "user_id": row["user_id"]}, row["id"],
+                                "timed_out",
+                                error={"code": "DEADLINE_EXCEEDED",
+                                       "message": "run exceeded its deadline"})
+                    continue
                 if row["parent_id"]:
                     root_state = self.store.db.execute("SELECT state FROM runs WHERE id=?", (row["root_id"],)).fetchone()
                     if root_state is None or root_state[0] in {"queued", "paused"}:
@@ -384,9 +619,6 @@ class Runs:
                     if occupied >= app["manifest"]["resources"].get("ai", {}).get("max_active_runs", 2):
                         continue
                     self.store.db.execute("UPDATE runs SET state='running' WHERE id=?", (row["id"],))
-                if now >= row["deadline"]:
-                    self.cancel({"id": row["owner"], "user_id": row["user_id"]}, row["id"], "timed_out")
-                    continue
                 if not self.platform.refs_valid(app, json.loads(row["refs"])):
                     raise AiosError("SOURCE_REVOKED", "context source changed or authorization revoked")
                 limit = app["manifest"]["resources"].get("ai", {}).get("max_active_runs", 2)
@@ -419,7 +651,7 @@ class Runs:
                 # unchanged checkpoint with nothing outstanding; an oscillation is a
                 # cycle that keeps revisiting states it has already seen. Fail both with
                 # a specific code instead of letting the run burn its whole budget.
-                stall, oscillating = self.stalls.observe(row["id"], progress_token(checkpoint), self._outstanding(fresh))
+                stall, oscillating = self.stalls.observe(row["id"], progress_token(checkpoint), self._outstanding(fresh), awaiting_retry(checkpoint))
                 trace("run", "step.wait", run_id=row["id"], stall=stall, oscillating=oscillating,
                       outstanding=self._outstanding(fresh))
                 if stall >= STALL_LIMIT:
@@ -434,14 +666,57 @@ class Runs:
                 if error.code == "RESOURCE_BUSY":
                     self.store.db.execute("UPDATE runs SET updated=? WHERE id=?", (time.time(), row["id"]))
                     continue
+                if error.code == "DEADLINE_EXCEEDED":
+                    # One code, one state. The run's own deadline and the model call's lease
+                    # TTL are derived from the same remaining time (`tasks.py:190`) but are
+                    # not bit-identical floats, so whichever tick noticed first used to
+                    # decide the recorded outcome - `timed_out` with no reason, or `failed`
+                    # with a code - and the split was near 50/50 over identical runs.
+                    #
+                    # Guarding on `time.time() >= row["deadline"]` instead was tried and is
+                    # wrong: it makes the outcome depend on microseconds between two clocks
+                    # that mean the same thing. The code already says "time ran out", so the
+                    # state agrees with it unconditionally.
+                    self._cancel_work(row)
+                    self.finish(row, "timed_out", error=error.as_dict())
+                    continue
                 if error.code == "INVALID_STATE":
                     self.pause({"id": row["owner"], "user_id": row["user_id"]}, row["id"])
+                elif error.code == "BUDGET_EXCEEDED" and self._carries_text(row):
+                    # The run already produced text and then ran out of budget to finish
+                    # it. Handing back nothing makes the caller pay for an answer it never
+                    # receives, so the partial answer is returned and marked degraded -
+                    # the same choice `should_degrade` makes one step earlier.
+                    text = json.loads(row["checkpoint"] or "{}").get("carried_text") or ""
+                    # `record_degraded` is the loop module's helper and speaks the runs
+                    # service's own vocabulary; this class *is* that service, so it emits
+                    # the event directly rather than through a `runs` handle it lacks.
+                    self.event(row["id"], "loop.degraded",
+                               {"reason": "budget exhausted after partial output",
+                                "partial": None})
+                    self.finish(row, "succeeded", result={
+                        "text": text, "degraded": True,
+                        "reason": "budget exhausted after a partial answer was produced"})
                 else:
                     self._cancel_work(row)
                     self.finish(row, "failed", error=error.as_dict())
-            except Exception:
+            except Exception as error:
+                # A bare exception means a bug, and reporting only "run execution failed"
+                # made it untraceable: the cause reached neither the log, the run, nor the
+                # caller - and the log is lost on the next restart anyway. Keep the class
+                # and message on the run itself, so `run.get` and the console can show what
+                # threw without anyone having to catch a live traceback in a terminal.
                 self._cancel_work(row)
-                self.finish(row, "failed", error={"code": "INTERNAL", "message": "run execution failed"})
+                formatted = traceback.format_exc()
+                print(formatted, file=sys.stderr)
+                frames = [line.strip() for line in formatted.splitlines()
+                          if line.strip().startswith("File ")]
+                self.finish(row, "failed", error={
+                    "code": "INTERNAL",
+                    "message": "run execution failed: %s" % row["id"],
+                    "details": {"exception": type(error).__name__,
+                                "message": str(error)[:500],
+                                "frames": frames[-4:]}})
 
     def close(self):
         with self.store.lock:

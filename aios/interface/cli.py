@@ -151,12 +151,16 @@ def run(args):
                 api_key=os.environ.get("AIOS_MODEL_API_KEY", ""),
                 credential_env="AIOS_MODEL_API_KEY",
             )
-            core = Core(args.home / "core.db", token, backend, app_root=args.home / "apps", process_mode=args.process_mode,
-                        endpoint=f"http://127.0.0.1:{args.port}", model_config=model_config,
-                        extension_root=args.home / "extensions",
-                        simulate_vehicle=args.simulate_vehicle,
-                        debug=args.debug,
-                        android_host=AndroidHost(args.android_serial, args.android_user, args.adb) if args.android_serial else None)
+        # Outside the branch above, deliberately. It used to sit inside the `else`, which
+        # meant the documented `serve --models-config` path - the one the config precedence
+        # above exists to support - never built a Core and died on `UnboundLocalError` at
+        # the first use of `core`.
+        core = Core(args.home / "core.db", token, backend, app_root=args.home / "apps", process_mode=args.process_mode,
+                    endpoint=f"http://127.0.0.1:{args.port}", model_config=model_config,
+                    extension_root=args.home / "extensions",
+                    simulate_vehicle=args.simulate_vehicle,
+                    debug=args.debug,
+                    android_host=AndroidHost(args.android_serial, args.android_user, args.adb) if args.android_serial else None)
         try:
             server = Server(("127.0.0.1", args.port), core)
             def terminate(signum, frame):

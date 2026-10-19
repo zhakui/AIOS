@@ -6,12 +6,49 @@ and routes its events through the closed vocabulary in ``aios.agent.runs.loop``.
 import json
 import time
 from ... import definitions
-from ..loop import event, guard, record_progress, retry_backoff, terminate
+from ..loop import event, guard, record_progress, retry_allowed, retry_backoff, terminate
 from ..engine import TERMINAL, WAIT
 from ...workflow.expr import resolve
 from ....policy import schema_validate
 from ....infra.errors import AiosError, require, text
 from ....infra.database.store import encode
+from ....policy import uid
+
+# A node output larger than this is written to an artifact instead of the checkpoint. Sized
+# against the 512 KiB checkpoint cap so several such nodes still fit alongside each other.
+NODE_OUTPUT_INLINE_LIMIT = 65536
+
+
+def _spill_node_output(platform, row, app, name, output):
+    """Keep a node's output out of the checkpoint when it is too big to hold.
+
+    The checkpoint is capped at 512 KiB (`Runs.save`), and a workflow whose nodes each
+    produced a long answer would cross that line the moment it wrote `outputs`. Rather than
+    let a wide fan-out fail with QUOTA_EXCEEDED after all the work is done, an oversized
+    output goes to an artifact - the same store a spilled tool result uses - and the
+    checkpoint keeps a reference, a summary and the provenance entry.
+
+    The returned value is what later nodes see through `steps.<node>`, so a spilled node is
+    read back through `builtin.artifact.get` rather than inlined.
+    """
+    body = encode(output)
+    size = len(body.encode())
+    if size <= NODE_OUTPUT_INLINE_LIMIT:
+        return output, []
+    artifact_id = uid()
+    platform.store.db.execute(
+        "INSERT INTO artifacts VALUES(?,?,?,?,?,?,?,?)",
+        (artifact_id, row["id"], app["id"], app["user_id"],
+         "node-output-" + name, body, "[]", time.time()))
+    preview = body.encode()[:NODE_OUTPUT_INLINE_LIMIT].decode("utf-8", "replace")
+    event(platform.runs, row, "workflow.node_output_spilled",
+          {"node": name, "artifact_id": artifact_id, "bytes": size,
+           "inlined": len(preview.encode())})
+    return ({"artifact_id": artifact_id, "node": name, "bytes": size,
+             "spilled": True, "preview": preview,
+             "summary": "node '%s' produced %d bytes; read it with builtin.artifact.get "
+                        "artifact_id=%r offset/limit" % (name, size, artifact_id)},
+            [{"kind": "artifact", "id": artifact_id, "run_id": row["id"]}])
 
 
 def _shared_contract(definition):
@@ -62,12 +99,14 @@ def step_workflow(platform, app, row, request, checkpoint, definition):
                 continue
             if child["state"] != "succeeded":
                 error = json.loads(child["error"]) if child["error"] else {"code": child["state"]}
-                retryable = error.get("code") in ("BACKEND_ERROR", "NETWORK_ERROR", "MCP_TRANSPORT_ERROR", "RESOURCE_BUSY")
                 attempt = item.get("attempt", 1)
-                if retryable and attempt < node.get("max_attempts", 1):
+                delay = retry_backoff(attempt)
+                # The deadline guard, not just the attempt count, is what bounds the wall:
+                # a node whose retry cannot finish before the deadline keeps failing anyway.
+                if (retry_allowed(error.get("code"), row["deadline"], delay)
+                        and attempt < node.get("max_attempts", 1)):
                     # Exponential backoff with jitter before resubmitting, so a struggling
                     # upstream is not hit again in lockstep with every other run (M11).
-                    delay = retry_backoff(attempt)
                     states[name] = {"state": "retry", "attempt": attempt + 1,
                                     "not_before": time.time() + delay}
                     platform.runs.save(row, checkpoint, "waiting")
@@ -79,10 +118,16 @@ def step_workflow(platform, app, row, request, checkpoint, definition):
                 return WAIT
             else:
                 require(platform.refs_valid(app, json.loads(child["refs"])), "SOURCE_REVOKED", "DAG source invalidated")
-                outputs[name] = json.loads(child["result"]) if child["result"] else None
+                output = json.loads(child["result"]) if child["result"] else None
+                # A `model` node is decomposed by the run layer's own model call, not here.
+                # The node's `split` declaration is carried in its params, which the child
+                # run receives, so `Router._model` sees the same policy a bare model run
+                # would - one implementation, reachable from an agent as well as a DAG.
+                outputs[name], spilled_refs = _spill_node_output(platform, row, app, name, output)
                 item["state"] = "succeeded"
                 checkpoint.setdefault("completion_order", []).append(name)
-                platform.runs.save(row, checkpoint, "running", json.loads(child["refs"]))
+                platform.runs.save(row, checkpoint, "running",
+                                   json.loads(child["refs"]) + spilled_refs)
                 platform.runs.event(row["id"], "loop.progress", {"phase": "observe", "node": name})
                 event(platform.runs, row, "workflow.node_completed", {"node": name})
             continue
@@ -101,6 +146,11 @@ def step_workflow(platform, app, row, request, checkpoint, definition):
             # node's own prompt, so every model node in the DAG follows one responsibility
             # and output shape. A node prompt may narrow it, never contradict it.
             params = {**params, "prompt": shared + "\n\n" + text(params.get("prompt", ""), "node prompt", 32768)}
+        if node.get("split") is not None:
+            # A node's decomposition policy is carried into the child run rather than applied
+            # here, so `Router._model` reads one policy from one place. An agent's turns and
+            # a bare model run therefore get the same treatment.
+            params = {**params, "split": node["split"]}
         attempt = states.get(name, {}).get("attempt", 1)
         child = platform.runs.submit(app, node["kind"], params, parent=row, label=f"node-{name}-{attempt}")
         states[name] = {"state": "running", "run_id": child["id"], "attempt": attempt}

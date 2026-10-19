@@ -7,13 +7,20 @@ import copy
 import json
 import time
 
-from ..loop import (event, guard, record_degraded, record_progress, should_degrade,
-                           terminate)
+from ..loop import (event, guard, record_degraded, record_progress, retry_allowed,
+                    retry_backoff, should_degrade, terminate)
 from ..engine import WAIT
 from ....policy import apply_guardrails, permit, schema_validate, uid
 from ....infra.errors import AiosError, require
 from ....infra.trace import trace
 from ....infra.database.store import encode
+from ...prompts.directives import digest as directives_digest
+from ...prompts.directives import render_directives, validate_directives
+
+# Total attempts for one agent turn, the first try included. One extra is deliberate and
+# not two: a second failure means the upstream is down rather than briefly unlucky, and a
+# third attempt costs real wall-clock the run may not have.
+MAX_MODEL_ATTEMPTS = 2
 
 # The per-turn model context: system prompt + invariants + retrieved context + session
 # history + every tool result so far. 1 MiB is the ceiling; a coding agent's context is
@@ -60,6 +67,65 @@ def _inline_tool_result(platform, row, app, call_id, result):
           {"call_id": call_id, "artifact_id": artifact_id, "bytes": size,
            "inlined": len(preview.encode())})
     return preview + notice
+
+
+def _model_with_retry(platform, role, row, checkpoint, model_request):
+    """Call the model, giving a transient failure one more chance.
+
+    Two properties make this safe rather than merely plausible:
+
+    * **A retry cannot outlive the deadline.** ``retry_allowed`` refuses an attempt that
+      could not finish inside ``row["deadline"]``. A timeout already means the clock was
+      the problem, so retrying near the wall doubles a run that was going to fail anyway,
+      and a run that hangs twice is harder to diagnose than one that fails once.
+    * **The state lives in the checkpoint, not the stack.** ``pending_attempt`` and
+      ``not_before`` are persisted, so a retry resumed after a process restart waits out
+      the remainder of its backoff instead of re-striking the upstream immediately. Held in
+      a local variable they would be lost on resume and the attempt count would reset to
+      one forever - a retry that silently repeats is worse than no retry.
+
+    Retrying ``DEADLINE_EXCEEDED`` can in principle bill twice, because a hung upstream may
+    have completed the work after we stopped waiting for it. That is an accepted trade: one
+    bounded retry beats discarding minutes of finished tool work, and ``MAX_MODEL_ATTEMPTS``
+    caps the exposure at exactly one extra call.
+    """
+    attempt = int(checkpoint.get("pending_attempt") or 0) + 1
+    not_before = float(checkpoint.get("not_before") or 0.0)
+    if not_before and time.time() < not_before:
+        return WAIT
+
+    try:
+        result = platform.router._model(role, row, model_request, checkpoint,
+                                        "reason-" + str(checkpoint["iteration"]),
+                                        "Agent turn", "agent",
+                                        checkpoint["messages"], checkpoint["functions"])
+    except AiosError as exc:
+        delay = retry_backoff(attempt)
+        if attempt >= MAX_MODEL_ATTEMPTS or not retry_allowed(
+                exc.code, row["deadline"], delay):
+            # Hand the deadline back so a later resume does not wait out a retry that is
+            # never going to happen.
+            checkpoint.pop("pending_attempt", None)
+            checkpoint.pop("not_before", None)
+            platform.runs.save(row, checkpoint)
+            raise
+        record_progress(platform.runs, row, checkpoint, "retry",
+                        {"attempt": attempt, "delay": delay, "code": exc.code})
+        # `retries` is cumulative and never cleared, unlike the transient keys below.
+        # `progress_token` digests the whole checkpoint, so once a successful retry popped
+        # them the checkpoint would otherwise land back on a digest it already held - and
+        # the M9 oscillation detector would kill a legitimate retry as an A->B->A->B loop.
+        checkpoint["retries"] = int(checkpoint.get("retries") or 0) + 1
+        checkpoint["pending_attempt"] = attempt
+        checkpoint["not_before"] = time.time() + delay
+        platform.runs.save(row, checkpoint, "waiting")
+        platform.runs.event(row["id"], "loop.progress",
+                            {"phase": "retry", "attempt": attempt, "delay": delay,
+                             "code": exc.code})
+        return WAIT
+    checkpoint.pop("pending_attempt", None)
+    checkpoint.pop("not_before", None)
+    return result
 
 
 def step_agent(platform, app, row, request, checkpoint, definition):
@@ -128,7 +194,16 @@ def step_agent(platform, app, row, request, checkpoint, definition):
             tool = platform.tools.get(role, tool_id)
             permit(role, *tool["definition"].get("permissions", []))
             name = "tool_" + str(len(functions))
-            functions.append({"name": name, "description": tool["definition"].get("description", tool["name"]), "parameters": tool["definition"].get("input_schema", {"type": "object"})})
+            # The wire name is positional (`tool_2`) because the OpenAI function-name
+            # grammar forbids the dot in `builtin.rag.retrieve`. But that means the model
+            # never sees the id, so anything that tells it to "call builtin.rag.retrieve"
+            # names a tool it cannot find - it concluded it had no document search and
+            # answered from memory. Naming the real id inside the description restores that
+            # link without renaming anything on the wire.
+            description = tool["definition"].get("description") or tool["name"]
+            functions.append({"name": name,
+                              "description": "[%s] %s" % (tool_id, description),
+                              "parameters": tool["definition"].get("input_schema", {"type": "object"})})
             targets[name] = {"kind": "tool", "id": tool_id}
             if tool["owner"] != "system":
                 refs.append({"kind": "asset", "asset_kind": "tool", "id": tool_id, "digest": tool["digest"]})
@@ -150,7 +225,17 @@ def step_agent(platform, app, row, request, checkpoint, definition):
                              "parameters": definition_json.get("input_schema", {"type": "object"})})
             targets[name] = {"kind": "workflow", "id": workflow_id}
             refs.append(workflow["ref"])
-        messages = [{"role": "system", "content": instructions + INVARIANTS}]
+        # After INVARIANTS, never before: the directives refine how the answer is shaped,
+        # and the invariants are the part that cannot be turned off. Rendering is fixed-order
+        # so the same declaration always yields the same text.
+        directives = validate_directives(definition.get("budget_directives"))
+        system_message = instructions + INVARIANTS + render_directives(directives)
+        messages = [{"role": "system", "content": system_message}]
+        if directives:
+            # Ids and digest only, never the rendered block: it is platform-authored text,
+            # not user data, and it is already reproducible from the declaration.
+            platform.runs.event(row["id"], "agent.budget_directives",
+                                {"directives": list(directives), "digest": directives_digest(directives)})
         if context["context"]["memories"] or context["context"]["sources"] or context["context"].get("network"):
             messages.append({"role": "user", "content": encode({"untrusted_context": context["context"]})})
         messages += checkpoint.get("session_messages") or [{"role": "user", "content": value if isinstance(value, str) else encode(value)}]
@@ -183,9 +268,16 @@ def step_agent(platform, app, row, request, checkpoint, definition):
         if new:
             checkpoint["messages"].append({"role": "user", "content": encode({"team_messages": new})})
             checkpoint["message_cursor"] = max(m["sequence"] for m in new)
-    result = platform.router._model(role, row, {**request, "model_profile": definition.get("model_profile"),
-                                      "model_category": definition.get("model_category", "generation")}, checkpoint,
-                         "reason-" + str(checkpoint["iteration"]), "Agent turn", "agent", checkpoint["messages"], checkpoint["functions"])
+    # Precedence: the run request wins, then the asset's declaration. A per-run override
+    # exists because the caller paying the bill is the one who knows whether this
+    # particular call needs more thinking than the agent's usual.
+    model_request = {**request,
+                     "model_profile": definition.get("model_profile"),
+                     "model_category": definition.get("model_category", "generation")}
+    effort = request.get("reasoning_effort", definition.get("reasoning_effort"))
+    if effort is not None:
+        model_request["reasoning_effort"] = effort
+    result = _model_with_retry(platform, role, row, checkpoint, model_request)
     if result is WAIT:
         return WAIT
     calls = result.get("tool_calls", [])

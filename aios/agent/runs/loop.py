@@ -22,6 +22,7 @@ advances is caught as an oscillation rather than run until the budget dies.
 """
 import hashlib
 import json
+import time
 
 from ...infra.errors import require
 
@@ -31,12 +32,35 @@ EVENTS = frozenset({
     "run.queued", "run.started", "run.resumed", "run.paused",
     "run.succeeded", "run.failed", "run.cancelled", "run.timed_out", "run.interrupted",
     "loop.progress", "loop.terminated", "loop.degraded", "loop.oscillating",
-    "model.started", "model.delta",
-    "tool.started", "tool.finished",
+"model.started", "model.delta",
+      # ADR-006: a reasoning model spends its budget on thinking as well as answering, so a
+      # long answer can be cut off mid-report. These two name why an answer ended where it
+      # did, which `model.started` alone cannot - a cut-off answer starts identically.
+      "model.truncated", "model.resumed",
+      # DDS-016: the reservation handed back once the call's real cost is known. Recorded so
+      # that a run's reported token use is a measurement rather than the ceiling that was
+      # asked for.
+      "model.settled",
+      # DDS-017: a call that spent its whole budget on reasoning and returned nothing was
+      # retried with double the budget. `reasoning_tokens` is what the discarded call burned.
+      "model.empty_retried",
+      # DDS-017: a continuation came back empty, so the partial answer from earlier rounds
+      # was kept and the run reported `degraded` rather than discarding paid-for text.
+      "model.resume_empty",
+      # ADR-007: the platform appended its output-budget directives for this call, so a
+      # change in answer length can be attributed to the prompt block rather than guessed at.
+      "agent.budget_directives",
+      # ADR-008: a truncated node was expanded into subtasks. `wasted_output_chars` is the
+      # probe that produced this plan - paid for, and deliberately not kept.
+      "model.split",
+      "tool.started", "tool.finished",
     "agent.planned_tools", "agent.tools_ignored",
     # contracts/10: a tool result too large to inline was spilled to a run artifact.
     "agent.tool_result_spilled",
     "workflow.node_completed", "workflow.compensated",
+    # DDS-013: a node produced more than the checkpoint can hold, so its output was written
+    # to an artifact. Without this the only symptom was a QUOTA_EXCEEDED after the work.
+    "workflow.node_output_spilled",
     "run.waiting_event",
     # contracts/10: auditable reasoning notes and provenance-preserving compaction.
     "reason.note", "context.compacted",
@@ -152,6 +176,50 @@ def retry_backoff(attempt, base=0.4, cap=8.0, jitter=0.25):
     return round(min(cap, delay * (1 + spread)), 3)
 
 
+# Failures worth one more attempt. Every code here is transient by construction: the
+# transport, the upstream or the clock failed, not the request. A rejection that will
+# repeat identically (QUOTA_EXCEEDED, NOT_SUPPORTED, VERSION_CONFLICT) is deliberately
+# absent - retrying those only converts a fast, honest failure into a slow one.
+#
+# DEADLINE_EXCEEDED joined this list because a hung upstream leaves the run no way back:
+# the deadline has already been spent, so the run fails whether or not we retry, while a
+# retry that starts with room left can still finish. It is a *bounded* retry, never an
+# extension of the deadline - see `retry_allowed`.
+RETRYABLE = frozenset({"BACKEND_ERROR", "NETWORK_ERROR", "MCP_TRANSPORT_ERROR",
+                       "RESOURCE_BUSY", "DEADLINE_EXCEEDED"})
+
+
+def retry_allowed(code, deadline, delay, now=None):
+    """Whether a retry with backoff ``delay`` can still finish inside ``deadline``.
+
+    A timeout is itself a function of time, so retrying without this check is how a
+    120-second run turns into 240: the first attempt consumed most of the wall and the
+    retry is doomed to lose the same race. Refusing to start a retry that cannot finish is
+    what keeps the total wall bounded rather than merely the attempt count.
+    """
+    if code not in RETRYABLE:
+        return False
+    if not deadline:
+        return True
+    return (now if now is not None else time.time()) + delay < deadline
+
+
+def awaiting_retry(checkpoint, now=None):
+    """Whether the checkpoint has declared a backoff it is still waiting out.
+
+    A declared wait must be exempt from M9. ``progress_token`` digests the whole
+    checkpoint, so an executor parked on a retry reports the *identical* digest on every
+    tick until the backoff expires - and M9 reads a repeated digest as an A->B->A cycle.
+    That is not a near miss: it is the same failure that once failed a replayed model step
+    as ``LOOP_OSCILLATING`` on the very tick it should have recovered. Waiting is the
+    opposite of cycling.
+    """
+    not_before = checkpoint.get("not_before") if isinstance(checkpoint, dict) else None
+    if not not_before:
+        return False
+    return (now if now is not None else time.time()) < float(not_before)
+
+
 class StallDetector:
     """M3/M9 backstop, held in memory by the scheduler.
 
@@ -172,13 +240,20 @@ class StallDetector:
         self._seen = {}
         self._history = {}
 
-    def observe(self, run_id, token, outstanding):
+    def observe(self, run_id, token, outstanding, parked=False):
         """Record this iteration.
 
         Returns ``(stall_count, oscillating)``. ``stall_count`` is the consecutive
         no-progress count; ``oscillating`` is True when this token repeats inside the
-        window while nothing is outstanding.
+        window while nothing is outstanding. ``parked`` marks a checkpoint that declared a
+        backoff and is still inside it - neither a stall nor a cycle, because the executor
+        is waiting rather than repeating.
         """
+        if parked:
+            self._seen[run_id] = (token, 0)
+            history = self._history.setdefault(run_id, [])
+            history.clear()
+            return 0, False
         previous, count = self._seen.get(run_id, (None, 0))
         if outstanding or previous != token:
             count = 0

@@ -4,6 +4,8 @@ import re
 from ..infra.errors import require, integer, text
 from ..infra.manifest import permission_name
 from ..policy import Hooks, schema_check, validate_guardrails
+from .prompts.directives import validate_directives
+from .runs.split import validate as validate_split
 
 KINDS = {"model", "tool", "rag", "retrieve", "skill", "agent", "workflow", "team", "value", "wait"}
 
@@ -12,10 +14,14 @@ def agent(definition):
     allowed = {"description", "instructions", "system_md", "system_prompt", "prompt_provenance",
                "guardrails", "hooks", "approval_required", "tools", "skills", "workflows", "knowledge",
                "memory", "model_profile", "model_category", "max_steps", "input_schema",
-               "output_schema", "permissions"}
+               "output_schema", "permissions", "reasoning_effort", "budget_directives"}
     require(set(definition) <= allowed, "INVALID_ARGUMENT", "unknown Agent field")
     validate_guardrails(definition.get("guardrails"))
     Hooks.validate(definition.get("hooks"))
+    if "reasoning_effort" in definition:
+        require(definition["reasoning_effort"] in ("low", "medium", "high"),
+                "INVALID_ARGUMENT", "reasoning_effort must be low, medium or high")
+    validate_directives(definition.get("budget_directives"))
     if "approval_required" in definition:
         require(isinstance(definition["approval_required"], bool), "INVALID_ARGUMENT",
                 "approval_required must be boolean")
@@ -63,11 +69,16 @@ def dag(definition):
     require(isinstance(nodes, list) and 1 <= len(nodes) <= 32, "INVALID_ARGUMENT", "DAG requires 1..32 nodes")
     names = set()
     for node in nodes:
-        require(isinstance(node, dict) and set(node) <= {"id", "kind", "params", "depends_on", "when", "max_attempts", "compensation"}, "INVALID_ARGUMENT", "invalid DAG node")
+        require(isinstance(node, dict) and set(node) <= {"id", "kind", "params", "depends_on", "when", "max_attempts", "compensation", "split"}, "INVALID_ARGUMENT", "invalid DAG node")
         name = text(node.get("id"), "node.id", 64)
         require(re.fullmatch(r"[a-z][a-z0-9_]*", name) and name not in names, "INVALID_ARGUMENT", "duplicate/invalid node id")
         names.add(name)
         require(isinstance(node.get("kind"), str) and node["kind"] in KINDS, "NOT_SUPPORTED", "unsupported DAG node kind")
+        if node.get("split") is not None:
+            # Splitting is a recovery for a model call that did not fit. Allowing it on any
+            # other kind would be a policy the executor cannot honour.
+            require(node["kind"] == "model", "INVALID_ARGUMENT", "split applies to model nodes only")
+            validate_split(node.get("split"))
         require(isinstance(node.get("params", {}), dict), "INVALID_ARGUMENT", "node params must be object")
         require(isinstance(node.get("depends_on", []), list) and all(isinstance(v, str) for v in node.get("depends_on", [])), "INVALID_ARGUMENT", "invalid dependencies")
         integer(node.get("max_attempts", 1), "max_attempts", 1, 3)

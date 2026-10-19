@@ -3,7 +3,7 @@ import json
 import time
 
 from ...infra.errors import AiosError, require, text, integer
-from ...policy import permit, readable, sharing, uid, state_budget
+from ...policy import permit, readable, sharing, uid, state_budget, state_bytes
 from ...infra.database.store import encode
 
 
@@ -49,7 +49,11 @@ class Memory:
         if old:
             require(params.get("expected_revision") == old["revision"], "CONFLICT", "memory revision required for replacement")
         size = self.store.db.execute("SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))+LENGTH(CAST(metadata AS BLOB))),0) FROM memories WHERE owner=? AND key!=?", (app["id"], key)).fetchone()[0]
-        require(size + len(content.encode()) + len(encode(metadata).encode()) <= app["manifest"]["resources"].get("ai", {}).get("state_bytes", 8388608), "QUOTA_EXCEEDED", "memory state budget exceeded")
+        # The same ceiling state_budget enforces, and the same source for it: a literal
+        # default here would drift from quotas.py the moment either number changed, and the
+        # two paths would then disagree about what the installation may store.
+        _used, limit = state_bytes(self.store, app)
+        require(size + len(content.encode()) + len(encode(metadata).encode()) <= limit, "QUOTA_EXCEEDED", "memory state budget exceeded")
         memory_id = old["id"] if old else uid()
         state_budget(self.store, app, len(content.encode()) + len(encode(metadata).encode()) + len(encode(refs).encode()) -
                      (len(old["content"].encode()) + len(old["metadata"].encode()) + len(old["provenance"].encode()) if old else 0))

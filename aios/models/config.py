@@ -57,7 +57,7 @@ def load_model_config(path, env=None):
 
 def _resolve_profile_entry(config_path, entry, env):
     allowed = {"base_url", "model", "provider", "kind", "revision", "credential_env", "api_key_file",
-               "timeout_ms", "enabled", "capabilities", "_comment"}
+               "timeout_ms", "enabled", "capabilities", "max_output_tokens", "_comment"}
     unknown = set(entry) - allowed
     require(not unknown, "INVALID_ARGUMENT", "unknown model profile keys: " + ",".join(sorted(unknown)))
     # Both the secret and its path are returned: the secret is needed to build the boot
@@ -78,7 +78,8 @@ def _resolve_profile_entry(config_path, entry, env):
             "revision": entry.get("revision", "unversioned"),
             "timeout_ms": entry.get("timeout_ms"),
             "enabled": entry.get("enabled", True),
-            "capabilities": list(entry.get("capabilities", [])) or None}
+            "capabilities": list(entry.get("capabilities", [])) or None,
+    "max_output_tokens": entry.get("max_output_tokens")}
 
 
 def select_profile(config, category="generation", profile=None, env=None):
@@ -107,6 +108,7 @@ def backend_from_config(path, category="generation", profile=None, env=None):
         kind=cfg["kind"], provider=cfg["provider"], base_url=cfg["base_url"],
         model=cfg["model"], api_key=cfg["api_key"], credential_env=cfg["credential_env"],
         revision=cfg["revision"], env=env, capabilities=cfg.get("capabilities"),
+        max_output_tokens=cfg.get("max_output_tokens"),
     )
 
 

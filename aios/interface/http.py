@@ -19,6 +19,11 @@ class Server(ThreadingHTTPServer):
         self.core = core
         self.slots = threading.BoundedSemaphore(32)
         self.stopping = threading.Event()
+        # Assigned before the socket is bound, not after. `super().__init__` binds, and
+        # `socketserver` calls `server_close()` on whatever it managed to build when that
+        # fails - so a port that is taken, or that Windows has reserved, would surface as
+        # `no attribute 'reaper'` and hide the reason the server never came up.
+        self.reaper = None
         super().__init__(address, Handler)
         self.core.supervisor.endpoint = f"http://127.0.0.1:{self.server_port}"
         self.reaper = threading.Thread(target=self._tick, name="aios-reaper", daemon=True)
@@ -47,7 +52,9 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         self.stopping.set()
-        self.reaper.join()
+        # Only a server that got far enough to start the reaper has one to join.
+        if self.reaper is not None:
+            self.reaper.join()
         super().server_close()
 
 

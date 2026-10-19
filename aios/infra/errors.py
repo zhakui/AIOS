@@ -12,9 +12,15 @@ class AiosError(Exception):
         return {"code": self.code, "message": self.message, "details": self.details}
 
 
-def require(condition, code, message):
+def require(condition, code, message, details=None):
+    """Raise `AiosError` unless the condition holds.
+
+    `details` is optional so existing call sites are unaffected. AiosError has always carried
+    a details payload, but `require` - the one place every validation funnels through - could
+    not supply one, which is why a quota refusal could not say which numbers were involved.
+    """
     if not condition:
-        raise AiosError(code, message)
+        raise AiosError(code, message, details)
 
 
 def text(value, name, maximum=4096):

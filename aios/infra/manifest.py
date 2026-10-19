@@ -92,9 +92,9 @@ def validate_manifest(manifest):
     require(isinstance(ai.get("model_profiles", []), list) and len(ai.get("model_profiles", [])) <= 16 and
             all(isinstance(p, str) and 0 < len(p) <= 128 for p in ai.get("model_profiles", [])), "INVALID_ARGUMENT", "invalid model profile allowlist")
     for key, default, low, high in (("max_active_runs", 2, 1, 8), ("queue_limit", 32, 1, 128),
-            ("model_calls", 16, 1, 128), ("tool_calls", 32, 1, 256), ("child_runs", 32, 1, 128),
-            ("max_tokens", 8192, 128, 131072), ("timeout_ms", 120000, 1000, 3600000),
-            ("state_bytes", 8388608, 65536, 67108864)):
+            ("model_calls", 1024, 1, 65536), ("tool_calls", 32, 1, 256), ("child_runs", 32, 1, 128),
+            ("max_tokens", 134217728, 128, 8589934592), ("timeout_ms", 120000, 1000, 3600000),
+            ("state_bytes", 1099511627776, 65536, 1099511627776)):
         if key in ai:
             integer(ai[key], key, low, high)
     if "max_schedules" in ai:

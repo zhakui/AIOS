@@ -19,7 +19,7 @@ import secrets
 import time
 
 from ..infra.errors import AiosError, require, text
-from ..policy import Approvals
+from ..policy import Approvals, state_bytes
 from ..infra.manifest import validate_manifest
 from ..models import backend_from_profile_config
 from ..models import category_of
@@ -204,13 +204,37 @@ class Admin:
     # ------------------------------------------------------------ system / manifest
     def _system_metrics(self, params):
         states = {}
-        for table in ("apps", "tasks", "workflows", "transfers"):
+        # `runs` is here for one reason: a restart pauses in-flight work on purpose
+        # (`store._recover`), because replaying it blindly could repeat a tool call that
+        # already had its side effect. That decision is only safe if the pause is
+        # *visible*. Without this row the operator's health call reported apps, tasks,
+        # workflows and transfers, and a vehicle that came back up with half its work
+        # parked looked identical to one that had finished cleanly.
+        for table in ("apps", "tasks", "runs", "workflows", "transfers"):
             states[table] = {row[0]: row[1] for row in self.core.store.db.execute(
                 f"SELECT state,COUNT(*) FROM {table} GROUP BY state")}
-        return {"uptime_seconds": time.monotonic() - self.core.started, "states": states,
-                "active_model_workers": len(self.core.runtime.active),
-                "active_network_workers": len(self.core.network.active),
-                "leases": len(self.core.broker.leases), "managed_processes": len(self.core.supervisor.processes)}
+        metrics = {"uptime_seconds": time.monotonic() - self.core.started, "states": states,
+                   "active_model_workers": len(self.core.runtime.active),
+                   "active_network_workers": len(self.core.network.active),
+                   "leases": len(self.core.broker.leases), "managed_processes": len(self.core.supervisor.processes),
+                   # Crossing the run-history cap now evicts the oldest terminal work rather
+                   # than refusing, so the cap is still a bound but not a denial of service.
+                   # That makes deletion an ordinary, invisible event unless it is counted.
+                   "history_evicted": {
+                       row[0][len("history.evicted."):]: int(row[1] or 0)
+                       for row in self.core.store.db.execute(
+                           "SELECT key,value FROM meta WHERE key LIKE 'history.evicted.%'")}}
+        owner = params.get("owner")
+        if owner:
+            # The state ceiling is otherwise invisible until a write is refused, and the
+            # refusal names neither the table nor the numbers - see quotas.state_budget.
+            app = self.core.store.db.execute(
+                "SELECT id,manifest FROM apps WHERE id=?", (owner,)).fetchone()
+            if app is not None:
+                used, limit = state_bytes(self.core.store, {"id": app[0], "manifest": json.loads(app[1])})
+                metrics["state_bytes"] = {"owner": owner, "used": used, "limit": limit,
+                                          "remaining": max(0, limit - used)}
+        return metrics
 
     def _manifest_validate(self, params):
         manifest = validate_manifest(params.get("manifest"))
