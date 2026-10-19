@@ -96,7 +96,15 @@ queued ──> running ──> waiting ──> running        （可反复，无
 | `agent.planned_tools` | S | Agent 决定调用哪些工具 |
 | `agent.tools_ignored` | O | 模型在有工具可用时未调用（诊断） |
 | `workflow.node_completed` | P | DAG 节点完成 |
+| `workflow.node_output_spilled` | P | 节点产出超过检查点可容纳的体积，已写入 artifact |
 | `workflow.compensated` | P | 补偿动作完成 |
+| `model.truncated` | O | 模型以 `finish_reason=length` 结束，回答被截断（见 `contracts/10`） |
+| `model.resumed` | O | 截断后发起续写（run 请求声明 `max_resume` 时） |
+| `model.settled` | P | 按实耗退回输出 token 预约量，使 usage 是测量值而非天花板 |
+| `model.resume_empty` | P | 续写轮返回空内容，已保留此前轮次的文本并以降级结果返回 |
+| `model.empty_retried` | P | 空回答按双倍预算重试；`reasoning_tokens` 是被丢弃的那次烧掉的量 |
+| `model.split` | P | 截断节点被展开为子任务，`wasted_output_chars` 记探针浪费 |
+| `agent.budget_directives` | S | 平台追加了输出预算指令（资产声明时） |
 | `run.waiting_event` | T | 等待事件（`wait` 节点） |
 | `reason.note` | O | 推理笔记写入运行轨迹（`builtin.reason.*`，见 `contracts/10`） |
 | `context.compacted` | P | 会话接近上限，按 provenance 自动压缩（见 `contracts/10`） |

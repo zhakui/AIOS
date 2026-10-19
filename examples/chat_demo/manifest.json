@@ -1,8 +1,8 @@
 {
   "app": {"id": "com.example.chatdemo", "version": "1.0.0", "api_version": "1"},
   "runtime": {"type": "agent", "entrypoint": "main.py"},
-  "permissions": ["ai.generate", "ai.session", "agent.run", "agent.read", "agent.register", "tool.invoke", "tool.read", "network.request", "skill.read", "skill.run", "skill.register", "workflow.read", "workflow.register", "workflow.execute"],
-  "resources": {"max_leases": 2, "max_concurrent_tasks": 1, "storage_quota_bytes": 1048576,
+  "permissions": ["ai.generate", "ai.embed", "ai.session", "agent.run", "agent.read", "agent.register", "tool.invoke", "tool.read", "network.request", "skill.read", "skill.run", "skill.register", "workflow.read", "workflow.register", "workflow.execute", "knowledge.read", "knowledge.write", "rag.read"],
+  "resources": {"max_leases": 2, "max_concurrent_tasks": 2, "storage_quota_bytes": 4194304,
     "network": {"services": ["wttr", "geocode", "air-quality"],
       "budget_bytes": 4194304, "max_response_bytes": 65536}},
   "lifecycle": {"background_allowed": false}

@@ -75,7 +75,11 @@ queued -> running -> succeeded / failed
    └──────────────-> cancelled / timed_out / interrupted
 ```
 
-prompt 最多 32768 字符，max_tokens=1..4096（默认 256），timeout_ms=100..60000（默认 30000）。
+prompt 最多 32768 字符，max_tokens=1..131072（未指定时取该 profile 的上限），timeout_ms=100..60000（默认 30000）。
+上限 131072（128K）是平台默认，profile 可用 `max_output_tokens` 覆盖；**上限同时也是默认发送值**，
+未指定 `max_tokens` 的调用按该上限预约预算。run 层与提交层取同一个数。
+这一默认值要求 run 的 token 总额度至少为 `上限 × model_calls`，否则第二次调用无处可放——
+记账判据是 `usage + 预约 <= budget`，而 run 预算默认取 `131072 × 1024 = 134217728`，即默认不设实际上限。
 同一应用/用户的相同幂等键及相同请求返回原任务；同键不同参数报 CONFLICT。
 任务持久化，不持久化原始 prompt；结果仍属于用户数据。
 取消/超时禁止迟到结果提交，但不承诺远端模型服务器立即停止计算。

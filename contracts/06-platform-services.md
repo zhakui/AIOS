@@ -88,7 +88,7 @@ side_effect, timeout_ms}，同 (name, version) 不可变。`implementation` 也�
 
 工具 = {description, input_schema, output_schema, permissions, binding, side_effect, timeout_ms}，同 (name, version) 不可变。
 binding：rpc（白名单内建方法）或 mcp（server_id+tool_name+revision 绑定）。
-builtin.* 为内建：builtin.vehicle.read、builtin.storage.*、builtin.memory.*、builtin.network.status、builtin.network.request、builtin.team.* 等，side_effect 由服务端固定，不允许把写标记为读。builtin.network.status 零配置返回在线状态/已配置服务/当日预算用量；builtin.network.request 走 allowlist 服务 GET 代理（需清单声明 services 并由管理员配置 base_url）。需要固定路径形状的领域查询用 Skill/DAG 组合这两个工具实现，不新增内建工具。
+builtin.* 为内建：builtin.vehicle.read、builtin.storage.*、builtin.memory.*、builtin.network.status、builtin.network.request、builtin.team.* 等，side_effect 由服务端固定，不允许把写标记为读。builtin.network.status 零配置返回在线状态/已配置服务/当日预算用量；builtin.network.request 走 allowlist 服务 GET 代理（需清单声明 services 并由管理员配置 base_url）。需要固定路径形状的领域查询用 Skill/DAG 组合这两个工具实现，不新增内建工具。builtin.rag.retrieve、builtin.knowledge.collection.list、builtin.knowledge.document.get。
 tool.invoke 参数走 input_schema（JSON Schema 2020-12，禁远程 $ref），输出走 output_schema；写工具先标记 write_intent 再执行。
 tool.import_mcp 将发现的 MCP 工具转为绑定当前 server revision 的注册工具；配置 revision 变化后调用失败。
 外部 SDK 注册：扩展目录（默认 `<home>/extensions`，Core 构造参数 `extension_root` 可覆盖）内的 `*.py` 模块可声明 `AIOS_SKILLS` / `AIOS_TOOLS`，启动时自动加载。加载只 import 模块读取声明式定义，逐条经 skill/tool 校验器验证后注册为系统资产（skill.<name> / sdk.<name>），绑定仍走既有 rpc/mcp 白名单，不授予任何环境权限。rpc 绑定未声明 permissions 时自动取该方法的最小权限。仅管理员可 `admin.extensions.load {name}` 重载，`admin.extensions.status` 查看已加载模块。模块必须位于扩展目录内（拒绝路径上跳）。
@@ -113,12 +113,26 @@ Workflow 是**编排层**（DAG，按什么顺序做什么）。
   按名称引用；文件被修改会使引用它的 run 失效（ref 按 digest 比对）。
 - Skill 与 Workflow 可同时被一个 Agent 引用，各自占用独立函数位。
 - Agent = {instructions, tools, skills, workflows, knowledge, memory=none|read,
-  model_profile, max_steps(≤32), input/output_schema, permissions(收窄)}。
+  model_profile, max_steps(≤32), input/output_schema, permissions(收窄),
+  reasoning_effort(low|medium|high), budget_directives([conclusion_first|no_restate|no_thinking_meta])}。
 - Skill 资产三类来源：内建目录（`skill.builtin.*`，由扩展模块或工作流根提供）、
   扩展模块（`skill.<name>`）、应用注册（uid）。内建 Skill 不可 share/revoke。
 - 执行：组装 system instructions + 受信上下文（记忆/知识为 untrusted 数据）→ agent_step（OpenAI tools 协议或 fixture）→ 声明工具/技能的顺序调用（子 Run）→ 终答。工具调用名由平台映射，模型输出越界即失败。
 - model_profile 必须在清单 resources.ai.model_profiles 中声明；配置持久化，按 profile 固化模型身份，运行中途切换即失败。
 - 模型按分类配置（generation/embedding/rerank/...）：每类有 default 与回退顺序，profile 可来自云端或端侧端点。调用只给分类时按 default→顺序解析；显式 model_profile 必须属于该分类。`default`/`generation`/`embedding` 作为分类别名兼容旧资产。能力由 `capabilities` 声明，对话端点默认只有 generation，缺向量模型时 embedding 类直接报 NOT_SUPPORTED。
+- profile 可声明 `max_output_tokens`（输出 token 上限）；未声明时用平台默认 131072（128K）。run 层与提交层共用同一个上限数值。
+- 上限同时就是**默认发送值**：未指定 `max_tokens` 的调用按该上限预约预算，run 层与提交层取同一个数。
+- 由此推出 run 预算必须容纳多次预约。记账判据是 `usage + 预约 <= budget`，所以 run 的 token 总额度默认取 `上限 × model_calls`（平台默认 131072 × 1024 = 134217728），即一个 run 在物理上花不完的数——**默认不设上限**，它只是兜底。
+- run 轮次默认同样不设上限：`model_calls` 默认 1024，作用是拦住失控循环而不是限制正常工作；一个需要 20 轮的 agent 应当跑完，而不是失败。
+- 两者都可通过 SDK 主动设置：`run.submit` / `agent.run` / `workflow.run` 的 `budget.model_calls` 与 `budget.max_tokens`；管理员也可在安装清单 `resources.ai` 收紧。真正的墙是 `timeout_ms`（默认 120000，上限 3600000）。
+- `capabilities` 中的 `reasoning` 表示该 profile 接受 `reasoning_effort`。声明缺失而调用方显式指定时**拒绝**（NOT_SUPPORTED，信息指名档案），不静默丢弃——被丢弃的显式参数会让调用方的思考预算假设失效，而账单已经产生。已声明但 backend 对象无该参数时降级为不发送。
+- `reasoning_effort` 三级声明，优先级 run 请求 > DAG 节点 params > 资产。均未声明则请求体与该特性之前一致。
+- `budget_directives` 未声明即不追加；声明后平台把对应指令追加在 system 消息的不变式之后，发 `agent.budget_directives` 事件（只带指令名与 digest）。指令只影响概率、不给长度上界；边界由 `max_tokens`、续写与拆解兜底。
+- 输出 token 按预约计入预算、任务终态后按 `completion_tokens` 退差（`model.settled`），因此 usage 是实耗而非天花板；供应商上报超过 `max_tokens` 时退差钳 0，usage 不为负。
+- 空回答的恢复是 opt-in 的：`empty_retries`（0..3，默认 0）声明后，一次调用若以 `finish_reason=length` 与空正文结束，run 会以双倍输出预算重试，上限为模型档案声明的上限；到顶仍无增长则保留原失败并发 `model.empty_retried`。
+- 空回答**不是**截断：截断有正文可接，空回答没有。因此 `max_resume` 对空文本不触发，由 `empty_retries` 负责。
+- 续写轮返回空内容时不失败：保留此前轮次已产出并已付费的文本，以 `degraded=True` 返回并发 `model.resume_empty`。丢弃已付费的产出换一个报错，比降级返回更糟。
+- agent 不经过 `_refuse_empty`：该路径留给 agent 循环自己的降级分支（`LOOP_DEGRADED_NO_ANSWER`，并保证挂起的工具调用不执行）。
 
 ## 8. Team（team.run）
 
@@ -127,7 +141,9 @@ team.send 只能在运行中发送，sender 由服务端按子 Run 角色绑定�
 
 ## 9. DAG Workflow（workflow.register/run）
 
-nodes ≤32：{id, kind, params, depends_on, when, max_attempts(≤3), compensation:{tool_id, arguments}}。
+nodes ≤32：{id, kind, params, depends_on, when, max_attempts(≤3), compensation:{tool_id, arguments}, split?}。
+`split` 仅适用于 `model` 节点：{enabled, strategy(outline|sections|fixed), max_items(2..8), max_levels(0..2), merge(concat|model)}。
+`split` 只在节点以 `finish_reason=length` 截断时触发——平台不按输入长度预测输出长度，因为同一输入可能产出 500 字或 20000 字。被触发时按策略展开为若干子 Run（普通 model 子 Run，同凭据、同预算记账、同取消级联），默认按序拼接合并（`merge=concat`，不额外调用模型）。注册期对各 model 节点声明的 `params.max_tokens` 求和，超过安装清单 `resources.ai.max_tokens` 即拒绝。
 支持 value/wait 等节点与 $ref/$json/$concat 表达式；when 支持 eq/ne/all/any/not。
 表达式上下文为 {input, steps}，steps.<节点id> 为该节点结果；$ref 取原值（字符串可直接用于 $concat，数字不行），$json 做 JSON 编码（数字转文本、字符串带引号），$concat 要求全部片段为字符串。
 network.request 的 JSON 响应会在结果中附带结构化 `json` 字段（≤64 KiB 时解析），因此下游节点可用 {"$ref": "steps.locate.json.latitude"} 直接取字段并拼出下一个请求，无需模型往返。
@@ -178,3 +194,26 @@ evaluation.run(agent_id, cases | dataset_id)：确定性断言（contains/not_co
 
 Run 事件按 (installation, user) 过滤；task.delta 暴露前校验任务上下文的引用仍有效；撤权后历史流式文本与检索结果不再可读。
 Run 结果与 artifact 随来源失效整体置 redacted，不返回内容。
+
+- 内建知识库工具（ARC-017 / ADR-010）：
+  - `builtin.rag.retrieve`：检索。**需同时持有 `knowledge.read` 与 `rag.read`**，
+    否则不出现在 `tool.list` 中（`tools.list` 按整个权限集合过滤）。
+  - `builtin.knowledge.collection.list`：列出可检索集合，只需 `knowledge.read`；无集合时返回 `[]` 而非报错。
+  - `builtin.knowledge.document.get`：读取单篇文档全文与 chunk 结构，只需 `knowledge.read`。
+- `rag.retrieve` 是 **run 型方法**。作为工具调用时，`step_tool` 必须等待该 run 收敛后再把结果交给模型；
+  直接透传 `_app_call` 的返回值会让模型收到 `{"state":"queued","result":null}`——
+  工具报成功但没有任何证据可用。
+- `rag.retrieve` 默认 `hybrid`，而 **hybrid 在检索时也要 `ai.embed`**（要嵌入查询本身，不只是建索引时）。
+  没有 `ai.embed` 的应用必须显式传 `mode: "lexical"`，否则工具在 `tools.list` 可见却在首次调用时失败。
+  作为工具的 `builtin.rag.retrieve` 默认值是 `lexical`（见上「声明了默认值的可选参数」），RPC 直调仍是 `hybrid`。
+
+## input_schema 的 default 由平台填充
+
+- 工具 `input_schema.properties[*].default` **由平台填充**：`tool.invoke` 与 agent 的工具调用都会把
+  声明过默认值的可选参数补上后再校验与执行。调用方显式给出的值永远覆盖默认值。
+- 契约此前只说「参数走 input_schema」，对 `default` 未作承诺；JSON Schema 2020-12 将 `default`
+  定义为消费方**可应用**的注解。填充发生在 schema 校验之前，因此带默认值的必填字段也自然通过。
+- 实现：`agent/tools/registry.py::Tools.prepare`，细节见 `docs/design` 的 DDS-022。
+  `skills` 的 input 不在本约定内。
+- 工具结果携带每条命中的 `ref`（document + revision）。源文档在检索后被删除时，
+  结果标记 `redacted` 并清空 `sources`，而不是让 agent 继续引用已撤销的证据。

@@ -4,6 +4,6 @@
   "permissions": ["ai.generate", "workflow.execute", "tool.invoke", "tool.read", "network.request", "storage.private"],
   "resources": {"max_leases": 2, "max_concurrent_tasks": 2, "storage_quota_bytes": 1048576,
     "network": {"services": ["ipgeo", "weather", "geocode"], "budget_bytes": 262144, "max_response_bytes": 65536},
-    "ai": {"model_calls": 8, "tool_calls": 8, "child_runs": 16, "max_tokens": 16384, "timeout_ms": 600000}},
+    "ai": {"model_calls": 1024, "tool_calls": 8, "child_runs": 16, "max_tokens": 134217728, "timeout_ms": 600000}},
   "lifecycle": {"background_allowed": false}
 }

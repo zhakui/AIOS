@@ -1,5 +1,212 @@
 # 验证记录
 
+## 压测验证（2026-10-19）
+
+目的：在逼近各项硬性上限的条件下，找出配额失效、状态记录不一致与资源泄漏。
+工具：`.scratch/stress.py`，12 个场景，每个场景独立 home 目录，互不影响。
+后端：**模拟后端**。本次测的是 AIOS 本身；上游网关的延迟与抖动不在结论范围内。
+
+### 压测前确认的边界
+
+| 项目 | 默认 / 上限 | 来源 |
+|---|---|---|
+| run 历史 | 512 | `agent/runs/engine.py:95` |
+| session 数 | 32 | `agent/sessions/sessions.py:30` |
+| 队列 | `max_active_runs` 2 + `queue_limit` 32 | `infra/manifest.py:94` |
+| 并发任务 | `max_concurrent_tasks` 默认 1，最大 2 | `infra/manifest.py:116` |
+| `model_calls` | 1024（1–65536） | `infra/manifest.py:95` |
+| `tool_calls` / `child_runs` | 32 / 32 | 同上 |
+| run 超时 | `timeout_ms` 120000 | 同上 |
+| 防抖 / 振荡 | `STALL_LIMIT` 8、`OSCILLATION_WINDOW` 12 | `agent/runs/loop.py:74` |
+
+### P1 同一个超时被记成两种终态（已修复）
+
+6 次完全相同的 2 秒超时，得到两种结果：
+
+| 终态 | 错误码 | 次数 |
+|---|---|---|
+| `failed` | `DEADLINE_EXCEEDED` | 3 / 6 |
+| `timed_out` | *（无）* | 3 / 6 |
+
+**根因（初判有误，此处更正）**：最初判断是两个 deadline 检查在竞争同一个时钟。实际上
+run 的 `deadline` 与模型调用的 lease TTL 都由同一份剩余时间推导
+（`models/tasks.py:190`），是**同一个到期被两个不完全相等的浮点时钟各看一次**——
+两者相差微秒级，谁先被 tick 看到就决定了记录结果。
+
+**修复**：`agent/runs/engine.py` 中 `DEADLINE_EXCEEDED` 一律记为
+`timed_out` + `DEADLINE_EXCEEDED`；run 自身 deadline 到期时也补写错误码。
+错误码已经说明「时间用完了」，状态就不应再随时钟微差摇摆。
+
+**试过并否决的做法**：只在 `time.time() >= row["deadline"]` 时才记 `timed_out`。
+这会让结果取决于两个等义时钟之间的微秒差，仍是掷硬币，故不采用。
+
+修复后：6/6 一致。
+
+复现：`.scratch/stress.py timeoutstate`
+回归：`tests/test_stress_findings.py::test_one_timeout_is_recorded_the_same_way_every_time`
+
+### P1 预算耗尽会丢弃已生成的正文
+
+预算 2 / 4 / 8 三档，模型调用数**精确等于**预算（从不超支），随后一律
+`BUDGET_EXCEEDED`，且 `result` 为空——已经生成并已计费的正文全部丢失。
+
+对比：`max_resume` 耗尽时是**返回部分答案并成功**（见 `tests/test_truncation.py::test_a_resume_is_budgeted_and_bounded`）。
+两个几乎相同的停止条件，对调用方答案的结果完全相反。
+
+影响：调用方为已经付过钱的输出买单却拿不到任何东西。
+
+建议：预算停止走与 `max_resume` 相同的降级路径（`loop.should_degrade`），
+返回部分答案 + `loop.degraded`，而不是 `failed` 且无结果。
+
+**已修复**：`agent/runs/engine.py` 在 `BUDGET_EXCEEDED` 且 checkpoint 已带 `carried_text`
+时，返回该部分答案并标记 `degraded`，同时发 `loop.degraded`；没有正文时仍照常失败，
+避免退化成「空成功」。修复后 budget=2/4/8 三档均为 `succeeded` + `degraded=True` +
+正文保留，且用量仍精确等于预算。
+
+回归：`tests/test_stress_findings.py::test_a_budget_stop_returns_the_partial_answer_instead_of_nothing`
+复现：`.scratch/stress.py budgets`
+
+### P2 重启挂起在途任务而非自动恢复
+
+硬重启（不 `close()`）后，60 个 run 中 17–24 个停在 `paused`。
+
+**不是数据丢失**：全部可通过 `run.resume` 恢复（不可恢复数为 0）。
+但车机重启是日常操作，这意味着每次重启都留下一批需要显式收尾的 run。
+
+建议：若产品接受「重启后自动续跑」，把 `paused` 改为在下一个 tick 自动恢复；
+若坚持显式恢复，则应在 `run.tree` / 控制台里把「paused」显著标出，
+让运维知道有活没干完。
+
+**已修复（只做可观测性一侧）**：`admin.system.metrics` 原先聚合 apps / tasks /
+workflows / transfers 四张表，**唯独不含 runs**，所以重启后挂起的任务对运维完全不可见。
+现已加入 `states.runs`，并与 `run.list` 的计数做一致性校验。
+
+**刻意不做自动续跑**：`_recover` 挂起在途任务是有意的取舍——断电后盲目重放，
+可能重复执行已经产生副作用的工具调用。只有在挂起可见的前提下，这个取舍才安全。
+若产品决定要自动续跑，需要先解决副作用去重，那是另一个设计问题。
+
+回归：`tests/test_stress_findings.py::test_metrics_reports_paused_runs_after_a_restart`
+复现：`.scratch/stress.py restart`
+
+### P1 run 历史上限会把其他客户端永久挡在门外（已修复）
+
+多进程压测（1 Core + 16 个客户端进程，走 HTTP）暴露：960 次提交里，
+**第 512 个之后全部 `HTTP 429 QUOTA_EXCEEDED: run history full`**，成功 512、拒绝 448。
+
+问题不在于拒绝本身——上限是 512，本来就该有界——而在于：
+
+1. 一个长驻客户端填满历史后，其他所有客户端**一直**被挡，直到有人显式 `run.forget`；
+2. 错误是 `HTTP 429`，语义上像「限流，请稍后重试」，但实际是历史配额满了，
+   按 429 的常规做法退避重试会**永远失败**；
+3. 客户端 P95 从 866ms 涨到 4118ms，最长 **25.6 秒**，16 个进程在争抢同一个 512 的池子。
+
+**已修复**：上限改为滚动淘汰最旧的终态 run 树（见 ARC-020 / DDS-025）。
+修复后同样 16×60=960 次提交：
+
+| | 修复前 | 客户端自救 | 修复后 |
+|---|---|---|---|
+| 成功 | 512 | 954 | **960 / 960** |
+| 拒绝 | 448 | 0 | **0** |
+| 吞吐 | 9.4 runs/s | 4.0 runs/s | **7.1 runs/s** |
+| P95 | 4118 ms | 6171 ms | **2913 ms** |
+| 最长 | 25635 ms | 61627 ms | 28682 ms |
+| Core 内存储 | 512 | 512 | **512**（仍受界） |
+
+中间一列是「让客户端自己回收历史」的方案，能跑通但**明显更差**：每个客户端都要
+自己发明淘汰策略，而 `run.list` 只返回最新 100 条，于是它们回收的是「近期窗口」
+而非真正的最旧数据——既费 RPC（452 次淘汰）又把 P95 拉长。策略应当在平台侧。
+
+复现：`.scratch/stress_http_clients.py 16 60`
+回归：`tests/test_run_history_eviction.py::test_crossing_the_cap_evicts_rather_than_refuses`
+
+### 压测覆盖范围的更正
+
+此前记录的「多进程 / 网络未覆盖」是准确的，但需要补充本次补测：
+
+- **1 Core + N 客户端进程（走 HTTP）**——这是实际拓扑（托管应用进程通过
+  `AIOS_ENDPOINT` 调 Core，并不打开数据库），已补测，16 进程 × 60。
+- **2 Core 共享一个 SQLite**——不是受支持的拓扑。实测 `PRAGMA integrity_check`
+  仍为 `ok`（未损坏），但会出现 `sqlite3.IntegrityError`（幂等键唯一约束冲突）
+  与 `database is locked`，失败方式不干净。属于运维误用，未修。
+
+### P1 饱和队列会让 run 永久卡死（已修复）
+
+这是本次全量压测最有价值的发现，而且**在干净进程里可复现**，与并发无关。
+
+复现：单个 Core，提交 242 个 run，根队列饱和在 136（`max_active_runs` 8 +
+`queue_limit` 128）。结果：
+
+| | 修复前 | 修复后 |
+|---|---|---|
+| 最终仍非终态的 run | **114** | **0** |
+| 全部 settle 耗时 | 685.8s | 119.2s |
+| 模型线程池 | 全程空闲 | 正常 |
+
+根因是 `Runs.tick` 里的**检查顺序**：
+
+```python
+elif row["state"] == "queued":
+    occupied = ...
+    if occupied >= max_active_runs:
+        continue            # ← 在这里就跳过了
+    ...
+if now >= row["deadline"]:
+    cancel(..., "timed_out")
+```
+
+排不到槽位的 run 在读到自己的 deadline 之前就被 `continue` 掉了。而占着槽位的
+run 又要等前面的让位——**彼此互等，谁也走不了**。这不是「慢」，是「死不了」：
+不能完成，也不能超时。
+
+**已修复**：把 deadline 检查提到两个准入闸门之前。队列满只影响「什么时候开始」，
+不再影响「什么时候必须结束」。
+
+修复后同一次压测里，`burst` 场景出现 `{'succeeded': 426, 'timed_out': 216}`——
+216 个超时是**正确**的：它们在队列里等了 120s，deadline 到期就该结束。
+但这也暴露一个配置问题见下。
+
+### 遗留问题：`max_active_runs` 与 `queue_limit` 的取值
+
+修复把「无限挂起」变成了「成批超时」。方向正确，但没有回答容量问题：
+默认 `max_active_runs` 只有 **2**，`queue_limit` **32**，而压测中
+`max_active_runs` 提到 8、`queue_limit` 提到 128 时，642 个 run 里仍有 216 个超时。
+
+也就是说队列在设计上就是个**硬准入上限**，不是「尽量多接」。如果车机场景需要
+更高的突发吞吐，应当调大 `max_active_runs` / `queue_limit`，而不是依赖超时——
+超时对调用方来说是失败，不是排队。
+
+复现：`.scratch/stress.py burst`
+回归：`tests/test_queue_starvation.py::test_runs_stuck_behind_a_full_queue_still_time_out`
+
+### 本轮验证为正确的部分
+
+| 项目 | 结果 |
+|---|---|
+| run 历史上限 | 恰好 512 后 `QUOTA_EXCEEDED`；`run.forget` 后可再提交 |
+| session 上限 | 恰好 32 后 `QUOTA_EXCEEDED` |
+| 队列上限 | 峰值积压恰好 136 = `max_active_runs` 8 + `queue_limit` 128 |
+| 预算预留 | budget=2/4/8 → used=2/4/8，**零超支** |
+| 取消风暴 | 20 次并发取消后，存活子 run = 0（无孤儿） |
+| 8 线程并发 | 200 提交 / 0 错误 / 0 重复幂等键 / 无死锁 |
+| 延迟 | P50 12.5ms · P95 16.5ms · P99 18.2ms · max 27ms |
+| 存储增长 | ~3.3 KB/run，4 条事件/run，事件载荷 891B |
+| 事件不含生成正文 | 通过（NFR-010 成立） |
+| deadline 精度 | 声明 2s，实测 2.0s |
+
+### 明确边界（本轮未覆盖）
+
+- **上游真实行为**：全程模拟后端。上游 429/502、超时、流式中断均未压。
+- **真实并发**：只有 `threads` 场景用真线程；其余场景单线程 dispatch，
+  不反映真实锁竞争与调度抖动。
+- **多进程 / 网络**：单进程 SQLite，未压多 Core 共享存储。
+- **组合运行偶发卡死**：12 个场景同进程一起跑有时会停住（疑似 deadline 场景遗留的
+  睡眠线程与 Windows 文件锁），单独跑每个场景均正常。未确证其根因，
+  但它与 P1-1 竞争同一段 deadline 逻辑，可能相关。
+- **一个被证伪的假设**：曾怀疑「超时后被遗弃的后端调用仍占用并发许可」。
+  实测许可在 deadline 时即释放，新任务 0.0s 完成。但已确认
+  **deadline 只停止等待、不中断后端调用**（线程从 +2s 跑到 +12s）。
+
+
 ## P0–P2 当前验证（2026-10-09）
 
 环境：Windows、Python 3.11、`jsonschema`、`pypdf`。项目已 `pip install -e .`

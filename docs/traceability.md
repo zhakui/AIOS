@@ -94,10 +94,99 @@
 `tests/test_catalog.py::test_every_dispatched_literal_is_catalogued` 与
 `test_no_catalogued_method_is_fabricated` 双向守护。
 
+---
+
+## 长输出 / 截断批次（Phase 7）
+
+| SYS-003 | ARC-004 | DDS-004 | `aios/models/backends.py::OpenAICompatibleBackend._finish_reason` | `tests/test_truncation.py::test_finish_reason_reaches_the_task_result` |
+| SYS-004 | ARC-006、ARC-007 | DDS-006 | `aios/agent/runs/router.py::Router._maybe_resume` | `tests/test_truncation.py::test_a_truncated_step_resumes_and_completes` |
+| SYS-005 | ARC-007 | DDS-006 | `aios/agent/runs/router.py::Router._carries` | `tests/test_truncation.py::test_an_unfinished_but_non_truncated_answer_is_not_resumed` |
+| SYS-006 | —（不新建实现） | —（见 ADR-006「SYS-006 为何不单独建条目」） | — | — |
+| SYS-007 | ARC-005 | DDS-005 | `aios/models/tasks.py::AIRuntime._max_tokens` | `tests/test_truncation.py::test_a_declared_ceiling_is_enforced_at_submit` |
+| SFR-003 | ARC-004 | DDS-004 | `aios/models/backends.py::OpenAICompatibleBackend.generate_messages` | `tests/test_truncation.py::test_finish_reason_reaches_the_task_result` |
+| SFR-004 | ARC-004 | DDS-003 | `aios/infra/truncation.py::classify` | `tests/test_truncation.py::test_a_length_finish_is_truncation_even_with_content` |
+| SFR-005 | ARC-004 | DDS-004 | `aios/models/backends.py::OpenAICompatibleBackend._finish_reason` | `tests/test_truncation.py::test_a_non_string_finish_reason_is_refused` |
+| SFR-006 | ARC-006、ARC-007 | DDS-006 | `aios/agent/runs/router.py::Router._maybe_resume` | `tests/test_truncation.py::test_a_resume_is_budgeted_and_bounded` |
+| SFR-007 | ARC-005 | DDS-005 | `aios/models/tasks.py::AIRuntime._max_tokens` | `tests/test_truncation.py::test_an_undeclared_profile_keeps_the_platform_default` |
+| SFR-008 | ARC-005 | DDS-007 | `aios/models/tasks.py::AIRuntime._reasoning_effort` | `tests/test_truncation.py::test_reasoning_effort_is_validated_and_forwarded` |
+| NFR-006 | ARC-004 | DDS-004 | `aios/models/backends.py::OpenAICompatibleBackend._finish_reason` | `tests/test_truncation.py::test_a_non_string_finish_reason_is_refused` |
+| NFR-007 | ARC-006、ARC-007 | DDS-006 | `aios/agent/runs/router.py::Router.MAX_RESUME` | `tests/test_truncation.py::test_a_resume_is_budgeted_and_bounded` |
+| NFR-008 | ARC-005、ARC-007 | DDS-005、DDS-006、DDS-007 | `aios/models/tasks.py::AIRuntime._max_tokens`、`router.py::Router._maybe_resume` | `tests/test_truncation.py::test_max_resume_zero_keeps_the_old_behaviour` |
+| NFR-009 | ARC-004 | DDS-003 | `aios/infra/truncation.py::classify` | `tests/test_truncation.py::test_a_normal_stop_is_never_flagged` |
+| NFR-010 | ARC-004 | DDS-003 | `aios/agent/runs/router.py::Router._maybe_resume` | `tests/test_truncation.py::test_an_event_carries_no_generated_text` |
+
+---
+
+---
+
+## 长输出治理第二批（Phase 8）
+
+| SYS-008 | ARC-008 | DDS-008、DDS-016 | `aios/agent/runs/router.py::Router._model_task`、`profiles.py::ModelProfiles.output_ceiling` | `tests/test_long_output.py::test_a_run_may_ask_beyond_the_old_4096_ceiling` |
+| SYS-009 | ARC-009 | DDS-009 | `aios/agent/runs/router.py::Router._model_task` | `tests/test_long_output.py::test_reasoning_effort_on_a_profile_without_the_capability_is_refused` |
+| SYS-010 | ARC-010 | DDS-010 | `aios/agent/prompts/directives.py::render_directives` | `tests/test_long_output.py::test_declared_directives_are_appended_after_invariants` |
+| SYS-011 | ARC-012、ARC-013 | DDS-012、DDS-013、DDS-014、DDS-015 | `aios/agent/runs/split.py::plan`、`router.py::Router._split_task` | `tests/test_long_output.py::test_a_length_finish_on_a_declared_node_expands_into_subtasks` |
+| SYS-012 | ARC-011 | DDS-011 | `aios/models/backends.py::FixtureBackend` | `tests/test_long_output.py::test_the_fixture_backend_reports_a_finish_reason` |
+| SFR-009 | ARC-010 | DDS-010 | `aios/agent/prompts/directives.py` | `tests/test_long_output.py::test_declared_directives_are_appended_after_invariants` |
+| SFR-010 | ARC-010 | DDS-010 | `aios/agent/runs/executors/agent.py::step_agent` | `tests/test_long_output.py::test_an_unknown_directive_name_is_refused_at_registration` |
+| SFR-011 | ARC-013 | DDS-014 | `aios/agent/runs/split.py::plan` | `tests/test_long_output.py::test_an_undeclared_node_is_never_split` |
+| SFR-012 | ARC-013 | DDS-015 | `aios/agent/runs/router.py::Router._split_task` | `tests/test_long_output.py::test_the_default_merge_is_a_concatenation_and_costs_nothing` |
+| SFR-013 | ARC-013 | DDS-014 | `aios/agent/runs/split.py::plan` | `tests/test_long_output.py::test_recursive_splitting_stops_at_the_declared_level` |
+| SFR-014 | ARC-012 | DDS-013 | `aios/agent/runs/executors/workflow.py::step_workflow` | `tests/test_long_output.py::test_a_wide_fanout_spills_instead_of_exceeding_the_checkpoint_ceiling` |
+| SFR-015 | ARC-011 | DDS-011 | `aios/models/backends.py::FixtureBackend` | `tests/test_long_output.py::test_the_smoke_run_can_exercise_the_truncation_path` |
+| SFR-016 | ARC-009 | DDS-009 | `aios/models/profiles.py::ModelProfiles.capabilities` | `tests/test_long_output.py::test_a_run_request_overrides_the_asset_declaration` |
+| NFR-011 | ARC-008、ARC-009、ARC-010 | DDS-008、DDS-009、DDS-010 | `aios/agent/runs/router.py::Router._model_task` | `tests/test_long_output.py::test_not_declaring_reasoning_effort_leaves_the_request_unchanged` |
+| NFR-012 | ARC-013 | DDS-014 | `aios/agent/runs/split.py::plan` | `tests/test_long_output.py::test_the_plan_is_a_pure_function_of_its_input` |
+| NFR-013 | ARC-012、ARC-013 | DDS-012、DDS-015 | `aios/agent/runs/router.py::Router._split_task` | `tests/test_long_output.py::test_subtasks_run_as_ordinary_child_runs_and_are_charged_to_the_root` |
+| NFR-014 | ARC-013 | DDS-015 | `aios/agent/runs/engine.py::Runs.submit` | `tests/test_long_output.py::test_cancelling_the_parent_cancels_the_split_children` |
+| NFR-015 | ARC-009 | DDS-009 | `aios/agent/runs/router.py::Router._model_task` | `tests/test_long_output.py::test_reasoning_effort_on_a_profile_without_the_capability_is_refused` |
+| NFR-016 | ARC-008 | DDS-016 | `aios/agent/runs/engine.py::Runs.settle` | `tests/test_long_output.py::test_a_provider_reporting_more_than_max_tokens_does_not_go_negative` |
+
+---
+
+
+| SYS-013 | ARC-014、ARC-016 | DDS-017 | `aios/agent/runs/router.py::Router._retry_empty` | `tests/test_empty_answer_recovery.py::test_an_answerless_call_is_retried_with_double_the_budget` |
+| SYS-014 | ARC-014 | DDS-018 | `aios/agent/runs/router.py::Router._model` | `tests/test_empty_answer_recovery.py::test_an_empty_continuation_keeps_the_partial_answer` |
+| SYS-015 | ARC-015 | DDS-019 | `aios/agent/runs/decompose.py::recover` | `tests/test_long_output.py::test_a_length_finish_on_a_declared_node_expands_into_subtasks` |
+| SFR-017 | ARC-014 | DDS-017 | `aios/agent/runs/router.py::Router._retry_empty` | `tests/test_empty_answer_recovery.py::test_the_records_are_bounded_and_then_the_real_error_surfaces` |
+| SFR-018 | ARC-014 | DDS-018 | `aios/agent/runs/router.py::Router._model` | `tests/test_empty_answer_recovery.py::test_the_degradation_is_recorded` |
+| SFR-019 | ARC-015 | DDS-019 | `aios/agent/runs/decompose.py::recover` | `tests/test_long_output.py::test_an_undeclared_node_is_never_split` |
+| NFR-017 | ARC-014 | DDS-017 | `aios/agent/runs/router.py::Router._retry_empty` | `tests/test_empty_answer_recovery.py::test_the_retry_stops_at_the_profiles_ceiling` |
+| NFR-018 | ARC-014、ARC-016 | DDS-017 | `aios/agent/runs/router.py::Router._refuse_empty` | `tests/test_empty_answer_recovery.py::test_a_non_empty_failure_is_not_retried` |
+| NFR-019 | ARC-015 | DDS-019 | `aios/agent/runs/decompose.py::recover` | `tests/test_long_output.py::test_subtasks_run_as_ordinary_child_runs_and_are_charged_to_the_root` |
+
+---
+
+## 长输出治理第三批（Phase 9）
+
 ## 验证记录
 
-- 单元测试：411 passed, 1 skipped（`python -m unittest discover -s tests`）
+- 单元测试：496 passed, 1 skipped（`python -m unittest discover -s tests`）
 - 冒烟：`python -m tools.smoke`、`python -m tools.managed_smoke` 均通过
 - 端到端：空气质量 DAG 在本地桩服务取回 PM2.5/AQI，第二次请求的坐标由第一次解析结果注入
 
+- Phase 9（长输出治理第三批）已实现：`tests/test_empty_answer_recovery.py` 11 项——空回答双倍预算重试、有界与档案上限、opt-in 默认关闭、空续写保留半成品、非空失败不误触发
+- Phase 8（长输出治理第二批）已实现：`tests/test_long_output.py` 30 项——档案上限、思考强度能力闸门、预算指令、模拟截断信号、节点预算注册期求和、子输出溢写、截断证据驱动的自动拆解与默认拼接合并、预约结算退差
+- `serve --models-config` 启动路径已修复（`core` 原先只在 else 分支构造），并加回归测试 `tests/test_cli.py::test_serve_builds_a_core_with_a_model_config`
 > 工作流根目录默认 `<home>/workflows`，用 `workflow_root=<path>` 覆盖。
+| SYS-016 | ARC-017 | DDS-020、DDS-021 | `aios/agent/tools/registry.py::PLATFORM_TOOLS`、`aios/agent/runs/executors/tool.py::step_tool` | `tests/test_agent_rag_tools.py::test_a_retrieval_tool_returns_sources_not_a_run_descriptor` |
+| SYS-017 | ARC-017 | DDS-020 | `aios/agent/runs/executors/tool.py::step_tool` | `tests/test_agent_rag_tools.py::test_waiting_costs_no_second_tool_call` |
+| SYS-018 | ARC-017 | DDS-021 | `aios/agent/tools/registry.py::PLATFORM_TOOLS` | `tests/test_agent_rag_tools.py::test_the_tools_appear_only_when_both_permissions_are_granted` |
+| SFR-020 | ARC-017 | DDS-020 | `aios/agent/runs/executors/tool.py::step_tool` | `tests/test_agent_rag_tools.py::test_a_retrieval_tool_returns_sources_not_a_run_descriptor` |
+| SFR-021 | ARC-017 | DDS-021 | `aios/agent/tools/registry.py::PLATFORM_TOOLS` | `tests/test_agent_rag_tools.py::test_the_tools_appear_only_when_both_permissions_are_granted` |
+| SFR-022 | ARC-017 | DDS-021 | `aios/agent/tools/registry.py::BUILTIN_SCHEMAS` | `tests/test_agent_rag_tools.py::test_lexical_retrieval_needs_no_embedding_permission` |
+| NFR-020 | ARC-017 | DDS-020 | `aios/agent/runs/executors/tool.py::step_tool` | `tests/test_agent_rag_tools.py::test_calling_retrieval_without_rag_read_is_refused` |
+| NFR-021 | ARC-017 | DDS-020 | `aios/agent/runs/executors/tool.py::step_tool` | `tests/test_agent_rag_tools.py::test_waiting_costs_no_second_tool_call` |
+| SYS-019 | ARC-018 | DDS-023 | `aios/agent/runs/executors/agent.py::_model_with_retry` | `tests/test_transient_retry.py::test_an_agent_turn_survives_one_transient_model_failure` |
+| SYS-019 | ARC-018 | DDS-023 | `aios/agent/runs/loop.py::retry_allowed` | `tests/test_transient_retry.py::test_a_retry_that_cannot_finish_inside_the_deadline_is_refused` |
+| SYS-020 | ARC-018 | DDS-023 | `aios/agent/runs/router.py::_task_failure` | `tests/test_transient_retry.py::test_a_codeless_message_error_still_names_its_code` |
+| SFR-023 | ARC-018 | DDS-023 | `aios/agent/runs/executors/agent.py::MAX_MODEL_ATTEMPTS` | `tests/test_transient_retry.py::test_a_second_failure_still_fails_the_run` |
+| NFR-022 | ARC-018 | DDS-023 | `aios/agent/runs/loop.py::RETRYABLE` | `tests/test_transient_retry.py::test_a_timeout_is_worth_retrying_but_a_rejection_is_not` |
+| SYS-019 | ARC-019 | DDS-024 | `aios/agent/runs/engine.py::Runs.tick` | `tests/test_stress_findings.py::test_one_timeout_is_recorded_the_same_way_every_time` |
+| SYS-020 | ARC-019 | DDS-024 | `aios/agent/runs/engine.py::Runs.cancel` | `tests/test_stress_findings.py::test_a_timeout_carries_a_reason_so_it_is_not_mistaken_for_a_cancel` |
+| SFR-023 | ARC-019 | DDS-024 | `aios/agent/runs/engine.py::Runs._carries_text` | `tests/test_stress_findings.py::test_a_budget_stop_returns_the_partial_answer_instead_of_nothing` |
+| NFR-022 | ARC-019 | DDS-024 | `aios/control/admin.py::Admin._system_metrics` | `tests/test_stress_findings.py::test_metrics_reports_paused_runs_after_a_restart` |
+| SYS-019 | ARC-020 | DDS-025 | `aios/agent/runs/engine.py::Runs._evict_history` | `tests/test_run_history_eviction.py::test_crossing_the_cap_evicts_rather_than_refuses` |
+| SFR-023 | ARC-020 | DDS-025 | `aios/agent/runs/engine.py::Runs._evict_history` | `tests/test_run_history_eviction.py::test_a_live_run_is_never_evicted` |
+| NFR-022 | ARC-020 | DDS-025 | `aios/control/admin.py::Admin._system_metrics` | `tests/test_run_history_eviction.py::test_eviction_is_announced` |
+| SYS-019 | ARC-021 | DDS-026 | `aios/agent/runs/engine.py::Runs.tick` | `tests/test_queue_starvation.py::test_runs_stuck_behind_a_full_queue_still_time_out` |
+| NFR-022 | ARC-021 | DDS-026 | `aios/agent/runs/engine.py::Runs.tick` | `tests/test_queue_starvation.py::test_a_timed_out_queue_names_its_reason` |

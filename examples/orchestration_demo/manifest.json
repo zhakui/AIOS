@@ -4,6 +4,6 @@
   "permissions": ["ai.generate", "workflow.execute", "team.run", "agent.run", "agent.read", "agent.register",
                   "team.read", "team.register", "tool.invoke", "tool.read", "vehicle.energy.read", "storage.private"],
   "resources": {"max_leases": 4, "max_concurrent_tasks": 2, "storage_quota_bytes": 1048576,
-    "ai": {"model_calls": 24, "tool_calls": 24, "child_runs": 48, "max_tokens": 8192}},
+    "ai": {"model_calls": 1024, "tool_calls": 24, "child_runs": 48, "max_tokens": 134217728}},
   "lifecycle": {"background_allowed": false}
 }
