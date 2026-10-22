@@ -187,10 +187,23 @@ class Network:
         if not self.online:
             return
         rows = self.store.db.execute("SELECT t.*,r.request FROM transfers t JOIN network_requests r ON t.id=r.id WHERE t.state='queued' ORDER BY t.created").fetchall()
+        # The applications that already have a transfer in flight, as a set.
+        #
+        # The test was a list comprehension rebuilt for every queued row, so the pass
+        # cost O(rows * active) list constructions. `active` holds at most two
+        # transfers, so the answer was the same - but the *question* was asked once per
+        # queued row rather than once per pass.
+        #
+        # The set is *updated* as the pass admits work, because admitting a transfer
+        # puts it in `active`. A set frozen at the start of the pass would let a
+        # second request from the same application through in the same pass - so the
+        # "one transfer per application at a time" rule was a rule about the state at
+        # the start of the pass rather than about the state of the world.
+        busy = {x["app_id"] for x in self.active.values()}
         for row in rows:
             if len(self.active) >= 2:
                 break
-            if row["app_id"] in [x["app_id"] for x in self.active.values()]:
+            if row["app_id"] in busy:
                 continue
             request = json.loads(row["request"])
             try:
@@ -221,6 +234,7 @@ class Network:
                     (app["id"], app["user_id"], status["period"], reserve))
                 self.active[row["id"]] = {"app_id": app["id"], "user_id": app["user_id"], "period": status["period"],
                                          "reserve": reserve, "deadline": time.monotonic() + request["timeout_ms"] / 1000}
+                busy.add(app["id"])
                 self.store.db.execute("UPDATE transfers SET state='running',attempts=attempts+1 WHERE id=?", (row["id"],))
                 self.pool.submit(self._execute, row["id"], request, dict(config), reserve)
             except AiosError as error:
@@ -286,16 +300,30 @@ class Network:
             outcome = "succeeded"
         finally:
             with self.store.lock:
-                info = self.active.pop(request_id)
-                self.store.db.execute("UPDATE network_usage SET bytes=MAX(0,bytes-?) WHERE app_id=? AND user_id=? AND period=?",
-                                      (info["reserve"] - used, info["app_id"], info["user_id"], info["period"]))
-                if outcome == "failed":
-                    self.store.db.execute(
-                        "UPDATE network_usage SET failed=failed+1 WHERE app_id=? AND user_id=? AND period=?",
-                        (info["app_id"], info["user_id"], info["period"]))
-                if self.store.db.execute("SELECT 1 FROM transfers WHERE id=?", (request_id,)).fetchone():
-                    self.store.event("network.finished", {"request_id": request_id, "outcome": outcome},
-                                     info["app_id"], info["user_id"])
+                # `pop` with a default.
+                #
+                # The entry is normally there, and the refund below needs it. But a
+                # cancel that lands between the worker starting and this line can
+                # remove it, and a bare `pop` would raise `KeyError` from inside a
+                # `finally` - which replaces the real failure (a timeout, a refused
+                # request) with an unrelated one. A missing entry means the request
+                # was already accounted for by whoever removed it.
+                info = self.active.pop(request_id, None)
+                if info is not None:
+                    self.store.db.execute("UPDATE network_usage SET bytes=MAX(0,bytes-?) WHERE app_id=? AND user_id=? AND period=?",
+                                          (info["reserve"] - used, info["app_id"], info["user_id"], info["period"]))
+                    if outcome == "failed":
+                        self.store.db.execute(
+                            "UPDATE network_usage SET failed=failed+1 WHERE app_id=? AND user_id=? AND period=?",
+                            (info["app_id"], info["user_id"], info["period"]))
+                    if self.store.db.execute("SELECT 1 FROM transfers WHERE id=?", (request_id,)).fetchone():
+                        self.store.event("network.finished", {"request_id": request_id, "outcome": outcome},
+                                         info["app_id"], info["user_id"])
+                # A missing entry means the request was cancelled and accounted for
+                # elsewhere: there is nothing left to refund and nothing left to
+                # report against. It is not an error - and it is deliberately not a
+                # `return`, because a `return` inside a `finally` swallows whatever
+                # exception is on its way out.
 
     def close(self):
         with self.store.lock:

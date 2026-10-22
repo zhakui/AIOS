@@ -99,7 +99,6 @@ class NetworkServiceHintTests(unittest.TestCase):
         run = self.core.dispatch(token, "agent.run", {"agent_id": agent, "input": "Chengdu",
                                                       "max_tokens": 256, "idempotency_key": "hint-1"})
         return wait_settled(self.core, lambda: self.core.dispatch(token, "run.get", {"run_id": run["id"]}), ("succeeded", "failed", "cancelled", "timed_out", "interrupted"), what=run["id"])
-        self.fail("run did not finish: " + str(row))
 
     def test_hints_reach_the_model_when_a_network_tool_is_declared(self):
         token = self._install("com.example.hinted", ["geocode"],

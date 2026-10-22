@@ -9,6 +9,7 @@ import copy
 import json
 import uuid
 
+from ...infra.catalog import describe
 from ...infra.errors import require, text
 from ...policy import schema_validate
 

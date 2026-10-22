@@ -58,7 +58,6 @@ class AgentWorkflowTests(unittest.TestCase):
 
     def run_to_terminal(self, run_id, token=None):
         return wait_settled(self.core, lambda: self.core.dispatch(token or self.token, "run.get", {"run_id": run_id}), ("succeeded", "failed", "cancelled", "timed_out", "interrupted"), what=run_id)
-        raise AssertionError("run never finished")
 
     def test_agent_definition_accepts_workflows(self):
         workflow = self.register_workflow()

@@ -24,7 +24,7 @@ is not the same problem as knowing how to cut.
 """
 import re
 
-from ...infra.errors import AiosError, integer, require, text
+from ...infra.errors import integer, require, text
 from ...infra.states import TERMINAL
 
 STRATEGIES = ("outline", "sections", "fixed")

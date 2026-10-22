@@ -14,7 +14,6 @@ resolves the name, so adding a method means adding a route and a function rather
 than growing one conditional.
 """
 import json
-import os
 import secrets
 import time
 
@@ -369,8 +368,7 @@ class Admin:
         paths = [r[0] for r in self.core.store.db.execute(
             "SELECT path FROM releases WHERE app_id=?", (app["application_id"],))] if last_installation else []
         # One transaction for application and user-derived data deletion.
-        self.core.store.db.execute("BEGIN IMMEDIATE")
-        try:
+        with self.core.store.transaction():
             self.core.platform.uninstall(app_id)
             self.core.store.db.execute("DELETE FROM network_requests WHERE id IN (SELECT id FROM transfers WHERE app_id=?)", (app_id,))
             self.core.store.db.execute("DELETE FROM task_context WHERE task_id IN (SELECT id FROM tasks WHERE app_id=?)", (app_id,))
@@ -380,18 +378,26 @@ class Admin:
             self.core.store.db.execute("DELETE FROM session_state WHERE id IN (SELECT id FROM sessions WHERE app_id=?)", (app_id,))
             self.core.store.db.execute("DELETE FROM session_summary_refs WHERE id IN (SELECT id FROM sessions WHERE app_id=?)", (app_id,))
             for table in ("objects", "tasks", "events", "sessions", "workflows", "transfers",
-                          "network_usage", "subscriptions", "snapshots", "deployments", "vectors", "index_jobs"):
-                self.core.store.db.execute(f"DELETE FROM {table} WHERE app_id=?", (app_id,))
+                          "network_usage", "subscriptions", "snapshots", "deployments", "vectors", "index_jobs",
+                          # reason_notes keys on owner, not app_id - it was left out of this
+                          # list, so an uninstalled installation kept its operator notes
+                          # forever and they counted against nobody's quota.
+                          "reason_notes",
+                          # approvals too. A run that asked for an approval and never got
+                          # one left a `pending` row behind, and the row was still there
+                          # after the installation was gone - so `admin.approvals.list`
+                          # showed a request for an application that no longer existed,
+                          # and an operator could decide it.
+                          "approvals"):
+                # These three key on the installation's owner rather than on its app_id.
+                column = "owner" if table in ("reason_notes", "approvals") else "app_id"
+                self.core.store.db.execute(f"DELETE FROM {table} WHERE {column}=?", (app_id,))
             # media_blobs keys on owner/user_id, the same as runs and platform_assets.
             self.core.store.db.execute("DELETE FROM media_blobs WHERE owner=?", (app_id,))
             self.core.store.db.execute("DELETE FROM apps WHERE id=?", (app_id,))
             self.core.store.db.execute("DELETE FROM installations WHERE id=?", (app_id,))
             self.core.store.db.execute("INSERT OR IGNORE INTO installation_tombstones VALUES(?)", (app_id,))
             self.core.store.db.execute("DELETE FROM meta WHERE key=?", ("android.pending." + app_id,))
-            self.core.store.db.execute("COMMIT")
-        except Exception:
-            self.core.store.db.execute("ROLLBACK")
-            raise
         if self.core.supervisor.root:
             self.core.supervisor.token_path(app_id).unlink(missing_ok=True)
             self.core.releases.remove_files(paths)

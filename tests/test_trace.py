@@ -134,6 +134,29 @@ class TraceTests(unittest.TestCase):
         self.assertNotIn(token, blob)
         self.assertNotIn(core.admin_hash, blob)
 
+    def test_a_file_sink_releases_its_handle_when_tracing_stops(self):
+        """A sink that owns a file descriptor must give it back.
+
+        The handle was opened when the sink was built and nothing could close it, so
+        every platform that turned tracing on kept a file descriptor for the life of
+        the process. A test that built several platforms in one run exhausted its
+        descriptors, and a long-lived process leaked one per restart.
+        """
+        import os
+        path = Path(self.temp.name) / "trace.log"
+        os.environ["AIOS_DEBUG"] = "file:" + str(path)
+        self.addCleanup(os.environ.pop, "AIOS_DEBUG", None)
+        sink = tracelib.environment_sink()
+        self.assertIsNotNone(sink, "a file: sink was not built")
+        enable(sink)
+        trace("run", "step.enter", run_id="r1")
+        disable()
+        # The event reached the file, so the sink was working.
+        self.assertIn("step.enter", path.read_text(encoding="utf-8"))
+        # And the handle is closed now.
+        with self.assertRaises(ValueError):
+            sink({"seq": 1, "at": 0, "channel": "run", "event": "step.enter"})
+
 
 if __name__ == "__main__":
     unittest.main()

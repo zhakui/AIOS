@@ -34,6 +34,12 @@ class AIRuntime:
         self.backends = {}
         self.profile_configs = {}
         self.on_delta = None
+        # Called when a task reaches a terminal state. The kernel sets this so the
+        # scheduler can pick the dependent run up at once, instead of on its next
+        # scheduled pass. A run waiting on a model call is not finished when the call
+        # is finished - it is finished when the scheduler notices - and that gap was
+        # the platform's latency floor.
+        self.on_complete = None
         self.sources_valid = lambda app, refs: True
         from .profiles import ModelProfiles
         self.profiles = ModelProfiles(self)
@@ -221,17 +227,6 @@ class AIRuntime:
               tools=len(tools or []))
         count = self.store.db.execute("SELECT COUNT(*) FROM tasks WHERE app_id=?", (app["id"],)).fetchone()[0]
         require(count < 1000, "QUOTA_EXCEEDED", "task history full; forget terminal tasks")
-        # Count physical work even if its logical task has been cancelled.
-        require(len(self.active) < INFERENCE_CAPACITY, "RESOURCE_BUSY",
-                "inference workers occupied")
-        # Exceeding an application's own inference concurrency is a *wait*, not a verdict:
-        # the run is legal, it simply arrived when the app's slot was busy. It is reported
-        # as RESOURCE_BUSY, which the run layer retries, because the alternative - a
-        # terminal QUOTA_EXCEEDED - turns a busy moment into a failed run, and a queue of
-        # admitted runs is exactly the situation where that happens most.
-        require(sum(x["app_id"] == app["id"] for x in self.active.values()) <
-                app["manifest"]["resources"].get("max_concurrent_tasks", 1),
-                "RESOURCE_BUSY", "application inference concurrency exceeded")
         messages = messages_override or [{"role": "user", "content": prompt}]
         if media_parts:
             # Attach to the final user turn only. Parts stay out of the session history and
@@ -271,20 +266,43 @@ class AIRuntime:
                           state=clash["state"], operation=operation,
                           profile=profile_name, app=app["id"])
                     return self._view(clash)
+                # The capacity gates are checked here, inside the same critical section
+                # that registers the task in `self.active`.
+                #
+                # They used to be checked before the lock was taken and the registration
+                # happened after it was released, so the check and the act were two
+                # halves of a window: two threads could both pass `len(self.active) <
+                # INFERENCE_CAPACITY` and both register, and the platform would run
+                # more inferences at once than it had admitted capacity for. The count
+                # of physical work - including a task that was cancelled but whose
+                # worker has not exited yet - is what the limit is about, so it is
+                # read where it is authoritative.
+                #
+                # Exceeding an application's own inference concurrency is a *wait*, not a
+                # verdict: the run is legal, it simply arrived when the app's slot was
+                # busy. It is reported as RESOURCE_BUSY, which the run layer retries,
+                # because the alternative - a terminal QUOTA_EXCEEDED - turns a busy
+                # moment into a failed run, and a queue of admitted runs is exactly the
+                # situation where that happens most.
+                require(len(self.active) < INFERENCE_CAPACITY, "RESOURCE_BUSY",
+                        "inference workers occupied")
+                require(sum(x["app_id"] == app["id"] for x in self.active.values()) <
+                        app["manifest"]["resources"].get("max_concurrent_tasks", 1),
+                        "RESOURCE_BUSY", "application inference concurrency exceeded")
                 self.store.db.execute(
                     "INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)",
                     (task_id, app["id"], app["user_id"], key, fingerprint,
                      "queued", None, None, now, now))
                 self.store.db.execute("INSERT INTO task_context VALUES(?,?)", (task_id, encode({"operation": "embed" if operation == "embed" else "generate", "model_identity": self.model_identity(profile_name),
                     "refs": [ref for message in messages for ref in message.get("refs", [])]})))
+                self.active[task_id] = {"app_id": app["id"], "user_id": app["user_id"],
+                                        "lease_id": lease["id"], "deadline": self.broker.deadlines[lease["id"]],
+                                        "session_id": session_id, "messages": messages, "output_schema": output_schema, "operation": operation, "stream": stream,
+                                        "backend": backend, "override": messages_override is not None, "tools": tools or [],
+                    "reasoning_effort": reasoning_effort}
         except Exception:
             self.broker.release(app, lease["id"])
             raise
-        self.active[task_id] = {"app_id": app["id"], "user_id": app["user_id"],
-                                "lease_id": lease["id"], "deadline": self.broker.deadlines[lease["id"]],
-                                "session_id": session_id, "messages": messages, "output_schema": output_schema, "operation": operation, "stream": stream,
-                                "backend": backend, "override": messages_override is not None, "tools": tools or [],
-            "reasoning_effort": reasoning_effort}
         if session_id:
             self.sessions.reserve(app, session_id, task_id)
         self.store.event("task.queued", {"task_id": task_id}, app["id"], app["user_id"])
@@ -334,6 +352,11 @@ class AIRuntime:
         with self.store.lock:
             self._finish(task_id, state, result=result, error=error)
             self.active.pop(task_id, None)
+        # Outside the lock: the wake-up only sets an event, and the scheduler takes the
+        # lock itself. Waking it from inside the lock would make it wait for the lock
+        # it is already holding.
+        if self.on_complete is not None:
+            self.on_complete(task_id, state)
 
     def _finish(self, task_id, state, result=None, error=None):
         # The store lock is taken here, not only by the caller.
@@ -358,8 +381,11 @@ class AIRuntime:
             app_row = self.store.db.execute("SELECT manifest FROM apps WHERE id=?", (info["app_id"],)).fetchone()
             if app_row:
                 state_budget(self.store, {"id": info["app_id"], "manifest": json.loads(app_row[0])}, len(result_json.encode()))
-        self.store.db.execute("BEGIN IMMEDIATE")
-        try:
+        # One transaction, opened and closed by the store, so the lock that serializes the
+        # shared connection and the transaction that makes the update atomic are the same
+        # scope. A hand-written BEGIN/COMMIT pair could be entered by a second thread
+        # between the two statements and end up committing half of somebody else's write.
+        with self.store.transaction():
             changed = self.store.db.execute(
                 "UPDATE tasks SET state=?,result=?,error=?,updated=? WHERE id=? AND state IN ('queued','running')",
                 (state, result_json, error_json, time.time(), task_id)).rowcount
@@ -367,10 +393,6 @@ class AIRuntime:
                 if info.get("session_id"):
                     self.sessions.finish(info["session_id"], task_id, info["messages"], result if state == "succeeded" else None)
                 self.store.event("task." + state, {"task_id": task_id}, info["app_id"], info["user_id"])
-            self.store.db.execute("COMMIT")
-        except Exception:
-            self.store.db.execute("ROLLBACK")
-            raise
         if changed and info:
             lease = self.broker.leases.get(info["lease_id"])
             if lease:
@@ -401,6 +423,25 @@ class AIRuntime:
             elif info["lease_id"] not in self.broker.leases:
                 self._finish(task_id, "cancelled", error={"code": "LEASE_REVOKED"})
 
+    def next_deadline(self):
+        """When the next task deadline falls, as a delay in seconds.
+
+        The scheduler uses this to decide how long it may sleep. A fixed interval made
+        the deadline sweep as coarse as the interval: a task with a 100ms timeout could
+        be found by the sweep half a second later, and it was reported as `running` for
+        that whole time - which is a task that had already overrun still claiming to be
+        on time.
+
+        Returns None when there is nothing in flight, so the caller may sleep for its
+        usual interval.
+        """
+        if not self.active:
+            return None
+        now = time.monotonic()
+        deadlines = [info["deadline"] for info in self.active.values()]
+        soonest = min(deadlines) - now
+        return max(0.0, soonest)
+
     def _execute(self, task_id, app, prompt, max_tokens):
         try:
             with self.store.lock:
@@ -413,18 +454,35 @@ class AIRuntime:
                 timeout = max(0.001, self.active[task_id]["deadline"] - time.monotonic())
                 info = dict(self.active[task_id])
             effort = info["reasoning_effort"]
-            model_messages = [{k: v for k, v in message.items() if k in ("role", "content", "tool_calls", "tool_call_id", "name")} for message in info["messages"]]
+            # The message list the model actually receives: the platform's own fields
+            # stripped, so a provider is never handed a `refs` list it does not know.
+            #
+            # It is built once and reused. The list comprehension was rebuilt at each
+            # use site, and the plain-prompt path - a sessionless `generate` call, which
+            # is the most common call the platform makes - built it and then never used
+            # it, because that path passes the prompt string and not the messages.
+            #
+            # `functools.cached_property` would need an object; a plain closure over a
+            # one-element list does the same job with nothing to construct.
+            cached = []
+
+            def model_messages():
+                if not cached:
+                    cached.append([{k: v for k, v in message.items()
+                                    if k in ("role", "content", "tool_calls", "tool_call_id", "name")}
+                                   for message in info["messages"]])
+                return cached[0]
             if info["operation"] == "embed":
                 result = info["backend"].embed(prompt, timeout)
             elif info["operation"] == "agent":
                 require(hasattr(info["backend"], "agent_step"), "NOT_SUPPORTED", "backend has no agent tool-call protocol")
                 result = self._invoke(info["backend"], info["backend"].agent_step, effort,
-                                      model_messages, info["tools"], max_tokens, timeout)
+                                      model_messages(), info["tools"], max_tokens, timeout)
             elif info["stream"]:
                 chunks = []
                 size = 0
                 generator = self._invoke(info["backend"], info["backend"].stream_generate, effort,
-                                         model_messages, max_tokens, timeout)
+                                         model_messages(), max_tokens, timeout)
                 finish_reason = None
                 try:
                     while True:
@@ -465,7 +523,7 @@ class AIRuntime:
                 use_messages = info["session_id"] or info["override"] or multimodal
                 call = (info["backend"].generate_messages if use_messages
                         else info["backend"].generate)
-                arguments = ([model_messages, max_tokens, timeout] if use_messages
+                arguments = ([model_messages(), max_tokens, timeout] if use_messages
                              else [prompt, max_tokens, timeout])
                 result = self._invoke(info["backend"], call, effort, *arguments)
             if info["output_schema"] is not None:

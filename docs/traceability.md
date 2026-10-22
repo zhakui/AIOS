@@ -193,3 +193,28 @@
 | SYS-019 | ARC-022 | DDS-027 | `aios/infra/manifest.py::MAX_ACTIVE_RUNS` | `tests/test_capacity_limits.py::test_the_admission_gate_is_wide_enough_to_be_a_queue` |
 | SFR-023 | ARC-022 | DDS-027 | `aios/models/tasks.py::AIRuntime._finish` | `tests/test_capacity_limits.py::test_concurrent_finishes_and_cancellations_do_not_interleave` |
 | NFR-022 | ARC-022 | DDS-027 | `aios/models/tasks.py::AIRuntime.submit` | `tests/test_capacity_limits.py::test_a_busy_slot_is_a_wait_and_not_a_verdict` |
+| SYS-019 | ARC-019 | DDS-028 | `tests/test_core.py::wait_settled` | `tests/test_capacity_limits.py::test_a_busy_slot_is_a_wait_and_not_a_verdict` |
+| NFR-022 | ARC-019 | DDS-028 | `tests/test_long_output.py::test_a_failed_subtask_degrades_to_a_placeholder_segment` | `tests/test_long_output.py::test_a_failed_subtask_degrades_to_a_placeholder_segment` |
+| SYS-019 | ARC-022 | DDS-029 | `aios/control/core.py::Core.start` | `tests/test_serve_startup.py::test_server_starts_stops_and_reports_its_port` |
+| NFR-022 | ARC-022 | DDS-029 | `aios/control/core.py::Core._loop` | `tests/test_scheduler.py::test_a_due_schedule_launches_a_run_that_actually_executes` |
+| SFR-023 | ARC-022 | DDS-029 | `aios/models/tasks.py::AIRuntime.on_complete` | `tests/test_execution_loop.py::test_oscillation_is_not_flagged_while_waiting_on_outstanding_work` |
+| SYS-020 | ARC-022 | DDS-030 | `aios/infra/database/store.py::Store.transaction` | `tests/test_capacity_limits.py::test_concurrent_finishes_and_cancellations_do_not_interleave` |
+| NFR-022 | ARC-022 | DDS-030 | `aios/control/admin.py::Admin._apps_uninstall` | `tests/test_core.py::test_uninstall_leaves_no_row_of_the_installation_anywhere` |
+| SYS-019 | ARC-020 | DDS-031 | `aios/agent/runs/engine.py::Runs._trim_events` | `tests/test_run_history_eviction.py::test_the_oldest_terminal_run_is_evicted_first` |
+| NFR-022 | ARC-020 | DDS-031 | `aios/agent/runs/engine.py::RUN_EVENT_CAP` | `tests/test_run_history_eviction.py::test_crossing_the_cap_evicts_rather_than_refuses` |
+| SYS-019 | ARC-022 | DDS-032 | `aios/agent/runs/engine.py::Runs.submit` | `tests/test_capacity_limits.py::test_concurrent_finishes_and_cancellations_do_not_interleave` |
+| SFR-023 | ARC-022 | DDS-032 | `aios/agent/runs/engine.py::Runs.charge` | `tests/test_capacity_limits.py::test_a_busy_slot_is_a_wait_and_not_a_verdict` |
+| NFR-022 | ARC-022 | DDS-032 | `aios/agent/runs/engine.py::Runs.tick` | `tests/test_queue_starvation.py::test_runs_stuck_behind_a_full_queue_still_time_out` |
+| SYS-020 | ARC-019 | DDS-033 | `aios/agent/sessions/sessions.py::Sessions.compact` | `tests/test_context_compaction.py::test_a_long_session_is_compacted_instead_of_rejected` |
+| NFR-022 | ARC-019 | DDS-033 | `aios/policy/guardrails.py::_CREDENTIAL_PATTERN` | `tests/test_governance.py::test_credential_echo_does_not_block_words_that_merely_contain_one` |
+| SYS-020 | ARC-019 | DDS-034 | `aios/control/admin.py::Admin._apps_uninstall` | `tests/test_core.py::test_uninstall_leaves_no_row_of_the_installation_anywhere` |
+| NFR-022 | ARC-019 | DDS-034 | `aios/infra/trace.py::disable` | `tests/test_trace.py::test_a_file_sink_releases_its_handle_when_tracing_stops` |
+| SYS-019 | ARC-019 | DDS-035 | `tests/test_long_output.py::drain` | `tests/test_long_output.py::test_a_failed_subtask_degrades_to_a_placeholder_segment` |
+| NFR-022 | ARC-019 | DDS-035 | `tests/test_core.py::wait_settled` | `tests/test_long_output.py::test_subtasks_run_as_ordinary_child_runs_and_are_charged_to_the_root` |
+| SYS-020 | ARC-019 | DDS-036 | `aios/control/router/capabilities.py::CapabilitiesRouter.handle` | `tests/test_catalog.py::test_the_capability_list_can_actually_be_produced` |
+| NFR-022 | ARC-019 | DDS-036 | `aios/control/router/capabilities.py` | `tests/test_layering.py::test_no_upward_imports` |
+| SYS-020 | ARC-022 | DDS-037 | `aios/control/core.py::Core._reap_exited` | `tests/test_android_host.py::test_signed_apk_deployment_lifecycle_and_uninstall` |
+| NFR-022 | ARC-022 | DDS-037 | `aios/control/core.py::Core.tick` | `tests/test_core.py::test_user_switch_revokes_session_and_filters_data` |
+
+
+

@@ -64,7 +64,10 @@ class HttpServerStartupTests(unittest.TestCase):
         port = self.free_port()
         server = Server(("127.0.0.1", port), self.core())
         self.addCleanup(server.server_close)
-        self.assertTrue(server.reaper.is_alive())
+        # The scheduler belongs to the Core, not to the server: the server used to run
+        # its own reaper thread, which meant two schedulers once the Core owned one.
+        self.assertIsNotNone(server.core._scheduler)
+        self.assertTrue(server.core._scheduler.is_alive())
         self.assertGreater(server.server_port, 0)
         server.stopping.set()
 

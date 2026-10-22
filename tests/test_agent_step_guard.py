@@ -93,7 +93,6 @@ class AgentStepGuardTests(unittest.TestCase):
     def _wait(self, run_id):
         # Every dispatch ticks the scheduler, so polling is enough to drive the run.
         return wait_settled(self.core, lambda: self.core.dispatch(self.token, "run.get", {"run_id": run_id}), ("succeeded", "failed", "cancelled", "timed_out", "interrupted"), what=run_id)
-        self.fail("run did not finish: " + str(row))
 
     def test_agent_step_with_no_content_and_no_calls_fails_the_run(self):
         endpoint = StubEndpoint(REASONING_ONLY)

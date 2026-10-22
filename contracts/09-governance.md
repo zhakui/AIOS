@@ -59,7 +59,7 @@ DAG 用同一字段名，语义相同：对整个工作流的输入与最终输�
 |---|---|---|
 | `require_non_empty_input` | 输入去除空白后非空 | `GUARDRAIL_BLOCKED` |
 | `bound_input_size` | 输入 ≤ 4000 字符 | `GUARDRAIL_BLOCKED` |
-| `reject_credential_echo` | 输入/输出不含 `password`/`api_key`/`secret`/`token`/`credential`/`private_key` 字样 | `GUARDRAIL_BLOCKED` |
+| `reject_credential_echo` | 输入/输出不含 `password`/`api_key`/`secret`/`token`/`credential`/`private_key` 字样（按**词**匹配，非子串：`tokenizer`/`secretary`/`tokens_used` 不算命中） | `GUARDRAIL_BLOCKED` |
 | `bound_output_size` | 输出序列化后 ≤ 65536 字符 | `GUARDRAIL_BLOCKED` |
 
 限制：最多 16 条；同一 `id` 不得重复（即使 `stage` 不同）。

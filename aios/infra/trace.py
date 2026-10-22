@@ -49,40 +49,61 @@ PRIVATE_FIELDS = frozenset({
     "secrets", "token", "tokens",
 })
 
-_state = threading.local()
+# The tracing configuration is process-wide, not per thread.
+#
+# It used to be thread-local, which was invisible while every decision was made on the
+# thread that had enabled tracing. It stopped being invisible the moment the platform
+# grew a scheduler thread: the run engine's decisions - the step it entered, the model
+# call it submitted, the run it finished - are all made on that thread, and a
+# thread-local configuration meant the thread recorded nothing. The trace of a run came
+# back with the dispatches that led to it and none of the run itself, which is exactly
+# the part an operator needs.
+#
+# The ring is already shared between threads, and it is guarded by a lock, so the
+# configuration belongs in the same place.
+_config = None
 _lock = threading.Lock()
 _events = []
 _sequence = 0
 _max = 2000
 
 
-def _config():
-    return getattr(_state, "config", None)
-
-
 def enable(sink=None, max_events=2000):
     """Start tracing. `sink` is called with each event dict; pass None for the ring only."""
-    global _max, _sequence
+    global _max, _sequence, _config
     with _lock:
         _max = max(int(max_events), 1)
         _sequence = 0
         del _events[:]
-    _state.config = {"sink": sink}
+        _config = {"sink": sink}
+        limit_now = _max
     trace("dispatch", "trace.enabled", sink="stderr" if sink else "ring-only",
-          limit=_max)
+          limit=limit_now)
     return True
 
 
 def disable():
     """Stop tracing. The ring is kept: a caller who turns tracing off usually wants to read."""
-    if _config() is not None:
+    global _config
+    if _config is not None:
         trace("dispatch", "trace.disabled")
-    _state.config = None
+    with _lock:
+        sink = (_config or {}).get("sink")
+        _config = None
+    # A sink that owns a file handle closes it here. The handle was opened when the
+    # sink was built and nothing else could close it, so every Core that turned
+    # tracing on leaked one file descriptor for the life of the process.
+    closer = getattr(sink, "close", None)
+    if callable(closer):
+        try:
+            closer()
+        except Exception:  # a broken close must not stop the trace from stopping
+            pass
     return True
 
 
 def enabled():
-    return _config() is not None
+    return _config is not None
 
 
 def clear():
@@ -107,7 +128,7 @@ def _public(fields):
 
 def trace(channel, event, **fields):
     """Record one decision. Returns the event, so a caller can pass it straight to a sink."""
-    config = _config()
+    config = _config
     if config is None:
         return None
     if channel not in CHANNELS:
@@ -172,7 +193,13 @@ def stderr_sink():
 
 
 def environment_sink():
-    """A sink for `AIOS_DEBUG=stderr|file:<path>`; None when the variable is unset."""
+    """A sink for `AIOS_DEBUG=stderr|file:<path>`; None when the variable is unset.
+
+    The file handle is opened once and closed when tracing is turned off. It used to be
+    opened here and never closed at all: the handle was held for the life of the
+    process, so every `Core(..., debug=True)` leaked one file descriptor, and a test
+    that built several Cores in one process exhausted its descriptors.
+    """
     setting = (os.environ.get("AIOS_DEBUG") or "").strip()
     if not setting or setting in ("0", "off", "no"):
         return None
@@ -185,5 +212,10 @@ def environment_sink():
         def write(record):
             handle.write(format(record) + "\n")
             handle.flush()
+
+        # The sink is a closure, so the handle has nowhere to be closed from the
+        # outside. It is closed when tracing is disabled, which is the one moment the
+        # platform knows the sink is finished with.
+        write.close = handle.close
         return write
     return None

@@ -1,5 +1,146 @@
 # 验证记录
 
+## 本轮验证（2026-10-22）
+
+本轮把上一轮遗留的在途改动落地，并找出并修掉一个**一直存在的偶发失败**。
+
+### 一个偶发失败的根因（DDS-035）
+
+全量套件出现一个**每次换一个测试**的失败：连跑 4 次，命中 4 个不同的用例——
+`test_long_output::test_a_failed_subtask_degrades_to_a_placeholder_segment`、
+`test_long_output::test_subtasks_run_as_ordinary_child_runs_and_are_charged_to_the_root`、
+`test_runtime_v2::test_embedding_index_source_deletion_and_operation_authorization`。
+失败形态都是「run 没有 settle」，run 停在 `waiting`。
+
+**排除过的解释**：
+
+- 调度线程崩溃：把 `Core._loop` 包了一层异常捕获跑完整套件，**scheduler deaths: 0**。
+- 单个用例的缺陷：`tests.test_long_output` 整模块 30 项全过；单独跑失败用例也过。
+- 与本轮改动相关：把工作区切到 `HEAD`（不含在途改动）另跑一次，失败消失，但那次
+  运行在 `tests/test_service_exposure.py` 上因缺少 `extensions` 目录而整体报错，
+  **不足以作为对照**。
+
+**真正的根因**：`tests/test_long_output.py::drain` 仍是忙等待
+（`for _ in range(ticks): dispatch("run.get", ...)`，无 sleep）。DDS-028 声称已把
+全仓 19 处忙等待收敛到 `wait_settled`，但 `.scratch/scan_waits2.py` 的正则
+`range\(\d+\)` **只匹配字面量数字**——以参数为边界的循环（`range(ticks)`）对它
+不可见，于是扫描报「0 处残留」，而这一处活了下来。
+
+这个忙等待会饿死承载工作的工作线程：它能在 worker 被调度一次之前就耗尽 800 次
+迭代预算，然后报「run did not settle」——**一个从未发生过的超时**。单跑模块不出现、
+只有整跑（负载高）时才出现，正是 `tests/test_core.py::wait_settled` 文档里描述的
+失败形态。
+
+**修复**：两处。
+
+1. `tests/test_long_output.py::drain` 改用 `wait_settled`，状态元组**保持原样**
+   （不加入 `interrupted`——这个文件的 run 不会到达该状态，放宽集合会改变被测语义）。
+2. `.scratch/scan_waits2.py` 改用 `ast` 解析，不再逐行读：
+   - 匹配**任何**边界与任何循环变量，不再只认字面量；
+   - 只看循环**自己**的函数体（进入 `if`/`try`/`with`，但不进入嵌套循环或嵌套
+     函数），避免把「体内含有一个带 sleep 的内层轮询」的外层循环误报成忙等待。
+
+**扫描器本身经过验证**：把 `drain` 临时改回忙等待形态，扫描器报 1 处；改回后报 0 处。
+一个报零的扫描器，只有在它确实能报非零时才可信。
+
+### 本轮落地的在途改动（DDS-029~DDS-034）
+
+上一轮（`285017b`）之后有 33 个文件的未提交改动，本轮补齐设计条目与溯源后一并落地：
+
+| 主题 | DDS | 落点 |
+|---|---|---|
+| 调度器归 Core 所有，唤醒代替轮询 | DDS-029 | `control/core.py::Core.start/_loop/wake/tick` |
+| 共享连接上的事务由上下文管理器拥有 | DDS-030 | `infra/database/store.py::Store.transaction` |
+| run 事件树有上限，只裁最旧 | DDS-031 | `agent/runs/engine.py::Runs._trim_events` |
+| run 步进中的原子性与不重复写 | DDS-032 | `agent/runs/engine.py::Runs.tick/submit/charge/settle/save` |
+| 会话压缩按位置选取，按名称判定凭据 | DDS-033 | `agent/sessions/sessions.py`、`policy/guardrails.py` |
+| 卸载不留残行，追踪配置进程级且可关闭 | DDS-034 | `control/admin.py`、`infra/trace.py` |
+
+### 一个可路由但必然报错的方法（DDS-036）
+
+用 `pyflakes` 全量扫描时发现 `aios/control/router/capabilities.py` 用了 `describe()`
+却**没有导入**它——`capabilities.list` 每次调用都抛
+`NameError: name 'describe' is not defined`。
+
+这个方法此前**从未被任何测试调用过**：目录测试只检查「它在目录里」与「它的权限字段
+合法」，没有一处真的调它。于是一个**可路由、被广告、且必然报错**的方法长期存在。
+失败形态尤其难认：`NameError` 出现在路由器深处，不是契约里的错误码。
+
+已补 import，并新增回归测试（真的调用该方法，断言返回非空、每项带
+`name`/`permission`、平台路由的方法出现在平台广告的列表里）。该测试经反向验证：
+临时移除 import，测试立即失败。
+
+同一轮扫描还发现 **5 处死代码**——DDS-028 把轮询改写为 `wait_settled` 时，
+循环末尾的 `self.fail(...)` / `raise AssertionError(...)` 被留在了 `return` 之后。
+它们引用了一个**并不存在的变量** `row`。已全部删除（全仓 `unreachable statements: 0`）。
+
+### 自动化测试
+
+装上 `cryptography` 之后：
+
+- `PYTHONPATH=. .venv/bin/python -m unittest discover -s tests`：**655 项，连续 3 次
+  运行结果一致**——每次 **1 项失败**。
+  - 唯一失败：`tests/test_platform.py::test_pdf_docx_parsers_and_summary_lineage`
+    ——`INVALID_DOCUMENT: PDF extraction failed or exceeded budget`，
+    本地 `pypdf` 版本未产出内容，**与本仓库代码无关**。
+  - 此前那 8 项 Ed25519 签名错误随 `cryptography` 一起消失。
+  - 第 655 项是本轮新增的回归测试
+    (`tests/test_catalog.py::test_the_capability_list_can_actually_be_produced`)。
+  - **本轮开头那个偶发失败已消失**：修复前 4 次运行里命中 3 次、每次换一个测试；
+    改用 `wait_settled` 后连续 3 次运行不再复现。
+- `pyflakes`（`aios/` `tests/` `tools/`）：**无 `undefined name`**，无死代码引用；
+  剩余的只有未使用的 import 与未使用的局部变量（不影响行为）。
+
+### 装上 `cryptography` 之后，暴露出一个被掩盖的真实回归（DDS-037）
+
+把 `cryptography` 装进项目 venv（`pip install cryptography`）之后，那 8 项
+「已知失败」**全部通过**——于是 `tests/test_android_host.py` 第一次真正跑了起来，
+并立刻暴露一个**本轮在途改动引入的回归**：
+
+```
+FAIL: test_signed_apk_deployment_lifecycle_and_uninstall
+AssertionError: 'foreground' != 'stopped'
+```
+
+**根因**：调度器原本住在 `dispatch` 里，所以**每次 RPC 都顺带跑一趟 tick**，
+而 tick 里有「回收已退出的进程」这一步。安卓宿主切换用户后应用必须停掉，
+这条检测走 `supervisor.exited()`——而测试在切换用户**之后**紧接着读 `app.self`，
+指望这次读取顺带完成回收。调度器移出 `dispatch` 之后，`app.self` 不再顺带 tick，
+于是它报告的是**认证那一刻的旧状态**。
+
+**这个缺陷此前一直被掩盖**：`cryptography` 未安装 ⇒ `test_android_host` 根本没有执行。
+
+**已验证是本轮引入**：把 `HEAD` 检出到独立 worktree、补上 `aios/services/extensions/`
+（该目录在工作区有、HEAD 没有），在**装上 `cryptography` 的同一环境**下跑
+`tests.test_android_host`——**HEAD 通过**，带在途改动则失败。
+
+**修复**：把回收步骤抽为 `Core._reap_exited()`，除调度器外，
+**报告应用状态的那条路径**（`app.self`）也调用它，并在回收后**重读该应用的行**
+（认证时取到的副本仍写着 `foreground`）。
+
+**教训**：那 9 项「已知失败」此前被当作环境问题搁置，其中一项掩盖了一个真实回归。
+「已知失败」应当被当作**待查**而不是**已结**——尤其当它挡住的是一整个测试文件时。
+
+装上 `cryptography` 后的完整结果：
+- `tests/test_releases.py` + `tests/test_android_host.py`：**9 项全过**。
+- `python -m tools.managed_smoke`：**通过**（签名打包、HTTP 部署、真实子进程、
+  跨应用工作流、停止回收）。
+- `python -m tools.smoke`：**通过**。
+- 唯一剩下的失败是 `tests/test_platform.py` 的 PDF 解析（`pypdf` 版本问题，
+  与本仓库代码无关）。
+
+### 明确边界（本轮未覆盖）
+
+- **对照实验不充分**：见上「排除过的解释」第三条——`HEAD` 上那次运行因缺少
+  `extensions` 目录整体报错，**不能证明本轮改动引入了这个偶发失败，也不能证明
+  没有**。结论依据的是根因分析（忙等待 + 扫描器漏检），不是对照实验。
+- **调度线程无兜底**：`Core._loop` 没有任何异常捕获，一次异常会让该 Core 静默地
+  不再推进。本轮实测 `scheduler deaths: 0`，但这是观察结果不是保证。已记为
+  DDS-029 的已知边界。
+- 单进程 SQLite；未压多 Core 共享存储。
+
+---
+
 ## 压测验证（2026-10-19）
 
 目的：在逼近各项硬性上限的条件下，找出配额失效、状态记录不一致与资源泄漏。
@@ -292,21 +433,25 @@ worker 从 2 涨到 32 之后，原本罕见的三处竞争变成了可达：
 
 ### 自动化测试
 
-- `python -m unittest discover -s tests`：**288 项全部通过**（skipped 数量随本地模型
-  端点可达性在 1–3 之间浮动，无失败）。
+- `python -m unittest discover -s tests`：**654 项，9 项失败**（skipped 数量随本地模型
+  端点可达性在 1–3 之间浮动）。9 项失败均与本仓库代码无关：
+  - 8 项在 `tests/test_releases.py` / `tests/test_android_host.py`：环境未安装
+    `cryptography`（`pip install vehicle-aios[release]`），Ed25519 签名不可用；
+  - 1 项在 `tests/test_platform.py`：`INVALID_DOCUMENT: PDF extraction failed or
+    exceeded budget`，PDF 解析在本地 `pypdf` 版本下未产出内容。
 - `python -m tools.smoke`：三个示例应用端到端通过。
 - `python -m tools.managed_smoke`：签名打包、HTTP 部署、真实子进程、跨应用工作流、停止回收通过。
 - 专项覆盖：
   | 能力 | 测试文件 | 项数 |
   |---|---|---|
-  | P0 治理三件套（护栏/审批门/钩子） | `tests/test_governance.py` | 35 |
+  | P0 治理三件套（护栏/审批门/钩子） | `tests/test_governance.py` | 37 |
   | P1 显式推理工具 | `tests/test_reasoning_tools.py` | 8 |
   | P1 上下文压缩 | `tests/test_context_compaction.py` | 10 |
   | P1 调度器 | `tests/test_scheduler.py` | 16 |
   | P2 学习 | `tests/test_learning.py` | 15 |
   | P2 评测数据集与趋势（含 SDK 门面） | `tests/test_evaluation_trends.py` | 20 |
   | P2 网络预算/计量/离线队列 | `tests/test_network.py` | 15 |
-  | P2 存储迁移 v3→v4 | `tests/test_migration.py` | 3 |
+  | P2 存储迁移 v3→v4 | `tests/test_migration.py` | 4 |
 
 ### 真实模型验证（P1）
 

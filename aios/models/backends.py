@@ -5,6 +5,7 @@ Nothing here reads configuration; `config.py` does that and calls in.
 import hashlib
 import json
 import os
+import random
 import time
 import urllib.error
 import urllib.request
@@ -49,6 +50,12 @@ class FixtureBackend:
 
     def __init__(self, finish_reason="stop"):
         self.finish_reason = finish_reason
+        # Deliberately NOT a lower number. The fixture is a stand-in for a provider, and a
+        # provider that declared 4096 would refuse a production caller asking for 128K - so
+        # tests written against it would never exercise the ceiling the platform now allows.
+        # Its text output is still bounded by `max_tokens` in `generate`, which is what makes
+        # a truncation here genuine rather than simulated.
+        self.max_output_tokens = DEFAULT_MAX_TOKENS
 
     @staticmethod
     def _plain(content):
@@ -71,15 +78,6 @@ class FixtureBackend:
                 mime = url.split(";", 1)[0] if url.startswith("data:") else "image"
                 parts.append("[%s %d bytes]" % (mime, len(url) * 3 // 4))
         return " ".join(parts)
-
-    def __init__(self, finish_reason="stop"):
-        self.finish_reason = finish_reason
-        # Deliberately NOT a lower number. The fixture is a stand-in for a provider, and a
-        # provider that declared 4096 would refuse a production caller asking for 128K - so
-        # tests written against it would never exercise the ceiling the platform now allows.
-        # Its text output is still bounded by `max_tokens` in `generate`, which is what makes
-        # a truncation here genuine rather than simulated.
-        self.max_output_tokens = DEFAULT_MAX_TOKENS
 
     def output_limit(self, max_tokens=None):
         """Same rule as the real backend: an unnamed budget means the profile's ceiling."""
@@ -126,6 +124,8 @@ class FixtureBackend:
 RETRY_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 RETRY_ATTEMPTS = 3
 RETRY_BACKOFF = 0.4
+# How much of the backoff is randomised. See `open_with_retry`.
+RETRY_JITTER = 0.25
 
 
 def open_with_retry(request, timeout, attempts=RETRY_ATTEMPTS):
@@ -134,6 +134,13 @@ def open_with_retry(request, timeout, attempts=RETRY_ATTEMPTS):
     Model calls are side-effect free from the platform's point of view and runs
     are checkpointed, so replaying a request after a gateway hiccup (502/503/504,
     429, dropped connection) is safe and keeps a flaky relay from failing a run.
+
+    The backoff is jittered. It was a fixed `0.4 * (attempt + 1)`, which meant every
+    client that hit the same gateway at the same moment retried at the same moment -
+    so the thundering herd the backoff was meant to absorb was the herd it created.
+    The jitter is a fraction of the delay rather than an additive constant, so it
+    never shortens the wait below what the retry needs and never pushes it past the
+    call's own timeout budget by more than a quarter of a second.
     """
     failure = None
     for attempt in range(attempts):
@@ -147,7 +154,9 @@ def open_with_retry(request, timeout, attempts=RETRY_ATTEMPTS):
             if attempt == attempts - 1:
                 raise
             failure = error
-        time.sleep(RETRY_BACKOFF * (attempt + 1))
+        delay = RETRY_BACKOFF * (attempt + 1)
+        delay += random.uniform(0, delay * RETRY_JITTER)
+        time.sleep(delay)
     raise failure
 
 
@@ -431,6 +440,8 @@ class OpenAICompatibleBackend:
             raise self._unreachable("agent step", error) from error
         except (TimeoutError, ValueError, KeyError, IndexError, TypeError) as error:
             raise self._unparseable("agent step", error) from error
+
+
 def resolve_cloud_config(provider=None, base_url=None, model=None, api_key=None,
                          credential_env=None, revision="unversioned", env=None):
     env = os.environ if env is None else env
@@ -508,18 +519,26 @@ def create_backend(kind="fixture", provider=None, base_url=None, model=None, api
     kind = (kind or "fixture").lower()
     if kind in ("fixture", "simulator", "sim", "local-fixture"):
         return FixtureBackend()
-    if kind in ("openai", "openai-compatible", "cloud", "cloud-model", "openai-compatible-cloud"):
+    # One cloud path, not two.
+    #
+    # There used to be a branch for the "openai"/"cloud" spellings and a second for the
+    # named providers in `CLOUD_PROVIDERS`, and the second was the first with the
+    # provider filled in. They built the same backend from the same resolution, so a
+    # change to one was a change that had to be made to the other, and the kind a
+    # caller passed decided which of the two it reached.
+    if kind in ("openai", "openai-compatible", "cloud", "cloud-model", "openai-compatible-cloud") \
+            or kind in CLOUD_PROVIDERS:
         resolved_provider = provider
-        if resolved_provider is None and base_url is None and kind == "openai":
-            resolved_provider = "openai"
+        if resolved_provider is None:
+            # A named provider speaks for itself: `deepseek` resolves as `deepseek`.
+            # The generic spellings do not name one - except `openai`, which does, and
+            # only when the caller gave no base URL of its own (a base URL means the
+            # caller is pointing at a particular deployment, not at the provider).
+            if kind in CLOUD_PROVIDERS:
+                resolved_provider = kind
+            elif kind == "openai" and base_url is None:
+                resolved_provider = "openai"
         config = resolve_cloud_config(provider=resolved_provider, base_url=base_url, model=model,
-                                      api_key=api_key, credential_env=credential_env,
-                                      revision=revision, env=env)
-        return OpenAICompatibleBackend(config["base_url"], config["model"], config["api_key"],
-                                       config["revision"], capabilities,
-                                       max_output_tokens=max_output_tokens)
-    if kind in CLOUD_PROVIDERS:
-        config = resolve_cloud_config(provider=kind, base_url=base_url, model=model,
                                       api_key=api_key, credential_env=credential_env,
                                       revision=revision, env=env)
         return OpenAICompatibleBackend(config["base_url"], config["model"], config["api_key"],

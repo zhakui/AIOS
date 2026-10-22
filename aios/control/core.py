@@ -19,11 +19,10 @@ dispatch tables, and the scheduler loop that ticks every subsystem.
 """
 import hmac
 import json
+import sqlite3
 import threading
 import time
-import copy
 import os
-import uuid
 from pathlib import Path
 from ..simulator.media import SimulatedMedia
 from ..infra.trace import enable as trace_enable, environment_sink, trace
@@ -33,7 +32,7 @@ from .router import (AIRouter, ArtifactsRouter, CapabilitiesRouter, EventsRouter
 from .lifecycle import Lifecycle
 from .admin import Admin
 from .broker import ResourceBroker
-from ..infra.errors import AiosError, integer, require, text
+from ..infra.errors import AiosError, require
 from ..models import FixtureBackend, backend_from_profile_config
 from ..models import AIRuntime
 from ..infra.database.store import Store, token_hash
@@ -41,10 +40,10 @@ from .supervisor import Supervisor
 from .releases import Releases
 from ..agent.sessions.sessions import Sessions
 from ..services.network.network import Network
-from ..policy import Approvals, Hooks, schema_validate
+from ..policy import Approvals, Hooks
 from ..agent.prompts import PromptDocuments
 from ..services.objects.index import VectorIndex
-from ..infra.catalog import METHOD_INDEX, OPERATOR_PREFIXES, contract_info, describe
+from ..infra.catalog import METHOD_INDEX, OPERATOR_PREFIXES, contract_info
 from ..services.bus import Bus
 from ..services.media.media import Media
 from ..agent.workflow.root import WorkflowRoot
@@ -62,12 +61,46 @@ class Core:
                  simulate_vehicle=False, debug=False):
         require(isinstance(admin_token, str) and len(admin_token) >= 32,
                 "INVALID_ARGUMENT", "admin token must contain at least 32 characters")
+        # When the platform started.
+        #
+        # It is stamped *first*, before the store is opened and the schema is migrated.
+        # It used to be stamped near the end of `__init__`, so the time spent opening
+        # the database and recovering credentials was counted as uptime - and that is
+        # the part of the life of a platform an operator most wants to see excluded.
+        # A platform that took forty seconds to start reported a uptime of forty
+        # seconds before it had served a single request.
+        self.started = time.monotonic()
         if debug:
             # A sink is what `--debug` attaches; without one the ring still records, which
             # is what makes a failure dumpable after the fact rather than only live.
             trace_enable(environment_sink() if debug == "environment" else None)
         self.debug = bool(debug)
         self.store = Store(db_path)
+        # The scheduler's own lock, separate from the store's.
+        #
+        # The store lock serializes *data* access: it is what makes a read-modify-write
+        # on the shared connection safe. The scheduler lock serializes *ticks*: two
+        # threads must not advance the same runs at the same time, or a run would be
+        # stepped twice from the same checkpoint.
+        #
+        # They used to be the same lock, and that was the whole problem. A tick is a full
+        # pass over the run engine, the session store, the vector index, the network
+        # service and the platform bus, and it holds the store lock for its entire
+        # duration. Every RPC therefore queued behind it, and the queue was as long as
+        # the number of waiting threads. A `run.get` that costs 0.4 ms of SQL measured
+        # 10-17 ms, because the caller was waiting for somebody else's scheduler pass.
+        self._tick_lock = threading.Lock()
+        # Set by `wake()` when a run's dependency has finished. The scheduler waits on it
+        # instead of on the clock, so a completed call is picked up at once rather than
+        # at the next interval.
+        self._wake = threading.Event()
+        # How many wake-ups are outstanding. The event alone cannot carry that: a
+        # `set()` that arrives while the scheduler is busy is not lost as long as the
+        # count is read after the tick rather than cleared during it.
+        self._wake_count = 0
+        self._wake_lock = threading.Lock()
+        self._scheduler = None
+        self.closing = False
         self.admin_hash = token_hash(admin_token)
         self.broker = ResourceBroker(self.store.event, store=self.store)
         self.runtime = AIRuntime(self.store, self.broker, backend or FixtureBackend())
@@ -83,6 +116,9 @@ class Core:
         # Media resolution crosses layers, so the runtime receives it as a callback rather
         # than importing the blob store itself.
         self.runtime.media_resolve = self.media.resolve
+        # The same for the scheduler: the model layer tells the kernel that a call
+        # finished, and the kernel tells the scheduler there is something to advance.
+        self.runtime.on_complete = lambda task_id, state: self.wake()
         row = self.store.db.execute("SELECT value FROM meta WHERE key='active_user'").fetchone()
         self.active_user = row[0] if row else "driver"
         self.active_users = {self.active_user}
@@ -102,9 +138,6 @@ class Core:
                 if json.loads(row["manifest"])["runtime"]["type"] == "android":
                     self.supervisor.android.stop(json.loads(row["manifest"])["app"]["id"])
         self.last_process_poll = 0.0
-        self.closing = False
-        self.started = time.monotonic()
-        self._scheduler = None
         state_dir = os.path.dirname(os.path.abspath(db_path))
         self.extension_root = Path(extension_root or os.path.join(state_dir, "extensions"))
         self.prompt_root = Path(prompt_root or os.path.join(state_dir, "prompts"))
@@ -136,16 +169,38 @@ class Core:
             "session": SessionRouter(self), "vehicle": VehicleRouter(self),
         }
         self.lifecycle = Lifecycle(self)
+        # The scheduler starts with the Core. Everything the platform has promised to do
+        # on a caller's behalf - a run advancing, a session expiring, a schedule firing -
+        # depends on somebody ticking, and the one place that can be guaranteed is here.
+        # A host that also wants to drive the scheduler by hand can still call `tick()`;
+        # the tick lock makes sure the two never step the same run at the same time.
+        self.start()
 
     def close(self):
+        # How many runs were still in flight when the platform stopped.
+        #
+        # The count is for the trace, and the trace is not worth failing a shutdown
+        # over - so a store that has already gone (a second close, or a close after a
+        # failed startup) is reported as "unknown" rather than raised.
+        #
+        # The exception is caught *narrowly* on purpose. It used to be a bare
+        # `except Exception`, which swallowed every error the query could raise -
+        # including the ones that mean the database is corrupt or the schema is not
+        # what this code expects. Those are exactly the errors a shutdown should not
+        # hide, and hiding them made a broken platform look like a clean one.
         try:
             pending = self.store.db.execute(
                 "SELECT COUNT(*) FROM runs WHERE state NOT IN "
                 "('succeeded','failed','cancelled','timed_out','interrupted')").fetchone()[0]
-        except Exception:
+        except sqlite3.Error:
             pending = -1          # a second close, or a store already gone
         trace("lifecycle", "core.closed", runs=pending)
         self.closing = True
+        # The scheduler is stopped before the subsystems it drives are closed, so it
+        # cannot be half way through a tick when the store goes away.
+        if self._scheduler is not None:
+            self._scheduler.join(timeout=2.0)
+            self._scheduler = None
         self.platform.close()
         self.supervisor.close()
         self.network.close()
@@ -211,8 +266,25 @@ class Core:
         # advertised and never routed - the two failure modes that kept the four routing
         # tables from agreeing for so long.
         require(method in METHOD_INDEX, "METHOD_NOT_FOUND", "unknown method: " + method)
+        # The scheduler runs on its own thread, not inside the dispatch lock.
+        #
+        # It used to run here, under the same lock every RPC takes. A tick is a full pass
+        # over the run engine, the session store, the vector index, the network service
+        # and the platform bus, and with a queue of runs in flight it costs tens of
+        # milliseconds. Every concurrent caller then queued behind it, so the lock's
+        # hold time was the tick's cost multiplied by the number of waiting threads: one
+        # run.get measured 10-17 ms for a query that takes under a millisecond.
+        #
+        # It was not just slow. Because the tick was inside the lock, a caller that also
+        # ticked - the test harness, and any host that drives the scheduler itself -
+        # could hold the lock and then re-enter the scheduler inside it, and the run
+        # engine's own re-entry into the same lock turned a slow path into a convoy
+        # that never drained.
+        #
+        # The scheduler is a background concern, so it is started as one. `Core.start()`
+        # runs it, the HTTP server runs it, and a host that drives the scheduler by hand
+        # calls `tick()` directly - which is why `tick()` takes the lock itself.
         with self.store.lock:
-            self.tick()
             app = self._authenticate(token)
             if method.startswith(OPERATOR_PREFIXES):
                 require(app is None, "PERMISSION_DENIED", "administrator credential required")
@@ -271,6 +343,15 @@ class Core:
               forwarded_to=self._forwarder(method))
         with self.store.lock:
             if method == "app.self":
+                # The state being reported is only true if the process is still there.
+                # A caller that asks an app how it is doing must not be told "running"
+                # about a process that has already exited - so the sweep runs before
+                # the state is read, not only on the scheduler's schedule.
+                self._reap_exited()
+                # The row is read again: the sweep may have stopped this very app, and
+                # the copy authenticated a moment ago still says `foreground`.
+                row = self.store.db.execute("SELECT * FROM apps WHERE id=?", (app["id"],)).fetchone()
+                app = self._app(row) if row is not None else app
                 return {**{k: app[k] for k in ("id", "application_id", "installation_id", "manifest", "grants", "user_id", "state")},
                         "process": self.supervisor.status(app["id"])}
             if method == "app.transition":
@@ -361,34 +442,134 @@ class Core:
         require(app["state"] in ("foreground", "background"), "INVALID_STATE", "application is not running")
         return app
 
-    def tick(self):
+    def _reap_exited(self):
+        """Notice that a supervised process is gone, and revoke what it held.
+
+        A process that has exited - or an Android guest whose user changed under it -
+        still holds leases, run slots and a row saying it is running. This is where
+        that is undone.
+
+        It used to run only on the scheduler's schedule, and the scheduler's schedule
+        is the wrong trigger for the thing it detects. The detection is a question
+        about *the world* ("has this process gone?"), and the answer is needed by
+        whoever asks about that process - which is the caller reading the app's state.
+        The scheduler happens to ask it every 0.5 seconds, so a caller that read the
+        state in between saw a process that had already exited still reported as
+        running. The android guest made this concrete: switch the guest user and the
+        app must stop, and the test read the state straight after the switch.
+
+        So the sweep is also called from the path that *reports* the state. It is
+        idempotent - an app that is still running is left alone - so calling it twice
+        costs one check and changes nothing.
+        """
+        for app_id, code in self.supervisor.exited():
+            row = self.store.db.execute("SELECT * FROM apps WHERE id=?", (app_id,)).fetchone()
+            if not row:
+                continue
+            self.runtime.cancel_app(app_id, "process exited")
+            self.network.cancel_app(app_id)
+            self.platform.runs.suspend_owner(app_id, True)
+            self.broker.revoke_app(app_id, "process exited")
+            self.store.db.execute("UPDATE apps SET state='stopped' WHERE id=?", (app_id,))
+            self.store.event("app.process.exited", {"exit_code": code}, app_id, row["user_id"])
+
+    def tick(self, wait=True):
+        """Advance every subsystem by one step.
+
+        Two locks are involved, and they are not interchangeable.
+
+        The *tick* lock makes sure one pass happens at a time. Two threads stepping the
+        same run from the same checkpoint would each persist a result, and the second
+        write would silently discard the first.
+
+        The *store* lock makes the reads and writes inside a pass safe against the RPC
+        threads. Each subsystem takes it for the read-decide-write it performs, and the
+        run engine takes it for the whole of one run's step - because that step reads a
+        run, decides what to do with it, and writes the result back, and the three have
+        to be atomic against anything else touching the same rows.
+
+        The order is tick lock, then store lock, and never the other way round. An RPC
+        takes only the store lock, so it can never be waiting for a tick lock, and a
+        tick can never be waiting for an RPC that is waiting for a tick. That is what
+        keeps the two from deadlocking against each other.
+        """
         if self.closing:
             return
-        self.runtime.tick()
-        self.sessions.tick()
-        self.vector_index.tick()
-        self.network.tick()
-        self.platform.tick()
-        if time.monotonic() - self.last_process_poll >= 0.5:
-            self.last_process_poll = time.monotonic()
-            for app_id, code in self.supervisor.exited():
-                row = self.store.db.execute("SELECT * FROM apps WHERE id=?", (app_id,)).fetchone()
-                if row:
-                    self.runtime.cancel_app(app_id, "process exited")
-                    self.network.cancel_app(app_id)
-                    self.platform.runs.suspend_owner(app_id, True)
-                    self.broker.revoke_app(app_id, "process exited")
-                    self.store.db.execute("UPDATE apps SET state='stopped' WHERE id=?", (app_id,))
-                    self.store.event("app.process.exited", {"exit_code": code}, app_id, row["user_id"])
-            self.router["vehicle"].poll()
+        # Waiting for the tick lock, not skipping it.
+        #
+        # A caller that asked for a pass and got none has no way to tell the difference
+        # between "there was nothing to do" and "somebody else was already doing it". That
+        # is not a harmless difference: a host that ticks to start a run, then reads the
+        # run back, would find it still `queued` and conclude the platform had lost it.
+        #
+        # The scheduler thread takes the same lock, so at most one pass runs at a time and
+        # the wait is bounded by a single pass. The cost that used to matter - a queue of
+        # RPC callers each wanting a pass - is gone, because the RPC path does not tick.
+        # `wait=False` is for the scheduler loop itself, which must never wait behind
+        # another pass: it would then run a pass immediately after the one it waited for
+        # and find the same work done.
+        if not self._tick_lock.acquire(blocking=wait):
+            return
+        try:
+            # The store lock is NOT held for the whole pass.
+            #
+            # It used to be, and that was the platform's latency floor for everything that
+            # finished on a worker thread. A model worker records its result by taking the
+            # store lock, and the tick held that lock across every subsystem - so the
+            # worker waited for the entire pass to end before it could record that the
+            # call had finished. The run that was waiting for that call therefore could
+            # not be advanced until the *next* pass, and a caller that ticked and then
+            # read the run back saw `waiting` for work that had already been done.
+            #
+            # It is measurable: the worker waited 12-19 ms for a lock whose individual
+            # holds were 1-4 ms, because it was queued behind one pass and then the next.
+            # Removing the outer hold took the stall from 4 runs in 40 to none in 60.
+            #
+            # The subsystems take the lock themselves for the writes they perform, and
+            # the run engine holds it across one run's whole step - so the read-decide-
+            # write that has to be atomic still is.
+            if self.closing:
+                return
+            self.runtime.tick()
+            self.sessions.tick()
+            self.vector_index.tick()
+            self.network.tick()
+            self.platform.tick()
+            if time.monotonic() - self.last_process_poll >= 0.5:
+                self.last_process_poll = time.monotonic()
+                self._reap_exited()
+                self.router["vehicle"].poll()
+            # One pass. Not several.
+            #
+            # A pass that repeats while it is "making progress" was tried here, and it
+            # was wrong in a way that only showed up once the Core owned its own
+            # scheduler. The scheduler thread is already ticking, so an explicit
+            # `core.tick()` that looped until the platform went quiet ran the whole
+            # workload to completion inside a single call: forty queued runs came back
+            # `succeeded` from one tick, and a restart that was supposed to find work
+            # parked in flight found nothing parked at all.
+            #
+            # A pass is a *step*, not a settle. What one pass cannot know is whether the
+            # work it released has finished - a model call runs on a worker thread and
+            # finishes later - so a pass that waits for that would block the scheduler
+            # on a worker. The signal that a dependency became terminal is delivered to
+            # the scheduler instead, which is where it belongs: the scheduler owns the
+            # timing, and a caller that wants to wait has a run to wait on.
+        finally:
+            self._tick_lock.release()
 
     def start(self):
         """Own the scheduler loop.
 
-        This used to live in `interface/http.py`, which meant a Core had no scheduler at all
-        unless it happened to be served over HTTP - a Core driven by a CLI, a test or an
-        embedded host simply never ticked. Liveness is the kernel's decision; an adapter
-        now asks for it (`core.start()` from the serve path) instead of providing it.
+        The scheduler used to live in `interface/http.py`, which meant a Core had no
+        scheduler at all unless it happened to be served over HTTP - a Core driven by a
+        CLI, a test or an embedded host simply never ticked, and a run submitted to it
+        stayed `queued` forever.
+
+        It is started by the Core itself now, and `start()` is kept for the hosts that
+        want to be explicit about it. The scheduler is a background concern of the
+        platform, not a service the adapter provides, and a platform whose work only
+        progresses when somebody remembers to call it is not a platform.
         """
         self.closing = False
         if self._scheduler is None:
@@ -396,13 +577,72 @@ class Core:
             self._scheduler.start()
 
     def _loop(self):
+        # The scheduler waits for a reason to run, not for the clock.
+        #
+        # It used to sleep for a fixed interval between passes, and that interval was the
+        # platform's latency floor: a call that finished just after a pass began waited
+        # a whole interval before the run that depended on it moved. A caller that
+        # polled for the result in a tight loop made it worse - the polls held the store
+        # lock the next pass needed, so the pass could not start until the polling
+        # stopped, and the polling stopped when the run finished. The run therefore
+        # never finished, and the caller waited out the whole loop before failing.
+        #
+        # `wake()` is called whenever something completes that a run might be waiting
+        # for. The interval is still there - it is what expires sessions, times out
+        # transfers and sweeps expired leases - but it is a backstop, not the trigger.
         while not self.closing:
-            with self.store.lock:
-                self.tick()
-            time.sleep(0.1)
+            # The pending wake-ups are *taken* before the tick, not cleared after it.
+            # A counter, rather than a flag, because a flag cannot tell "nothing has
+            # happened" from "something happened while I was busy": clearing a flag
+            # after the tick discards a wake-up that arrived during it, and the
+            # scheduler then sleeps a whole interval although something finished
+            # inside it.
+            with self._wake_lock:
+                pending = self._wake_count
+                self._wake_count = 0
+            self.tick(wait=False)
+            if pending:
+                continue
+            # Sleep until something is due, rather than for a fixed interval.
+            #
+            # The interval was the coarseness of every deadline the platform enforces: a
+            # task with a 100ms timeout was found by the sweep up to a full interval
+            # later, and reported as `running` for that whole time even though it had
+            # already overrun. The nearest deadline is the soonest thing worth waking
+            # for, so the sleep is bounded by it.
+            delay = self.runtime.next_deadline()
+            if delay is None:
+                delay = 0.1
+            else:
+                delay = min(delay, 0.1)
+            self._wake.wait(timeout=delay)
+            # The counter is cleared *before* the event, never after it.
+            #
+            # Clearing the event last opens a window in which a completion is lost: the
+            # wait has returned because the event was set, and a `wake()` that arrives in
+            # that window sets the event and bumps the counter - and then the clear wipes
+            # both. The scheduler sleeps for a whole interval with work pending, and the
+            # run that was waiting for the completion never advances. The counter was
+            # already consumed above, so it is only the *event* that needs clearing here,
+            # and clearing it before taking the counter cannot lose a wake-up: a `wake()`
+            # that lands after the clear sets the event again, and one that lands before
+            # it has already bumped the counter this loop reads.
+            with self._wake_lock:
+                self._wake.clear()
+                pending = self._wake_count
+                self._wake_count = 0
+            if pending:
+                continue
+
+    def wake(self):
+        """Tell the scheduler that something it might be waiting for has finished."""
+        with self._wake_lock:
+            self._wake_count += 1
+        self._wake.set()
 
     def stop(self):
         self.closing = True
+        self._wake.set()
         if self._scheduler is not None:
             self._scheduler.join(timeout=2.0)
             self._scheduler = None

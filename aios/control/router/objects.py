@@ -63,15 +63,10 @@ class ObjectsRouter:
                               (*owner, key, key)).fetchone()[0]
             require(used + size <= app["manifest"]["resources"].get("storage_quota_bytes", 1048576),
                     "QUOTA_EXCEEDED", "storage quota exceeded")
-            db.execute("BEGIN IMMEDIATE")
-            try:
+            with self.core.store.transaction():
                 self.core.vector_index.invalidate(app, key)
                 db.execute("DELETE FROM objects WHERE app_id=? AND user_id=? AND source_key=?", (*owner, key))
                 db.execute("INSERT OR REPLACE INTO objects VALUES(?,?,?,?,?,?)", (*owner, key, value, size, source))
-                db.execute("COMMIT")
-            except Exception:
-                db.execute("ROLLBACK")
-                raise
             return {"key": key, "bytes": size}
         if method == "storage.get":
             row = db.execute("SELECT value FROM objects WHERE app_id=? AND user_id=? AND key=?", (*owner, key)).fetchone()

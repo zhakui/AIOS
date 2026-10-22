@@ -144,16 +144,11 @@ class Documents:
         size = self.store.db.execute("SELECT COALESCE(SUM(LENGTH(c.content)),0) FROM chunks c JOIN documents d ON c.document_id=d.id WHERE d.owner=? AND d.id!=?", (app["id"], document_id)).fetchone()[0]
         require(size + sum(len(c["text"].encode()) for c in chunks) <= app["manifest"]["resources"]["storage_quota_bytes"], "QUOTA_EXCEEDED", "document storage budget exceeded")
         revision = old["revision"] + 1 if old else 1
-        self.store.db.execute("BEGIN IMMEDIATE")
-        try:
+        with self.store.transaction():
             self.store.db.execute("DELETE FROM chunks WHERE document_id=?", (document_id,))
             self.store.db.execute("INSERT OR REPLACE INTO documents VALUES(?,?,?,?,?,?,?,?,?)", (document_id, collection["id"], app["id"], app["user_id"], name, revision, digest(chunks), encode(metadata), time.time()))
             for index, chunk in enumerate(chunks):
                 self.store.db.execute("INSERT INTO chunks VALUES(?,?,?,?,?,NULL,NULL)", (uid(), document_id, index, chunk["text"], encode(chunk["location"])))
-            self.store.db.execute("COMMIT")
-        except Exception:
-            self.store.db.execute("ROLLBACK")
-            raise
         return {"document_id": document_id, "collection_id": collection["id"], "revision": revision, "chunks": len(chunks), "ref": {"kind": "document", "id": document_id, "revision": revision}}
 
     def get(self, app, params):
@@ -183,10 +178,25 @@ class Documents:
         query_terms = Counter(terms(query))
         documents = [Counter(terms(r["content"])) for r in rows]
         avg_length = sum(sum(c.values()) for c in documents) / max(1, len(documents))
-        df = {term: sum(term in doc for doc in documents) for term in query_terms}
+        # How many documents contain each query term.
+        #
+        # It was computed as `sum(term in doc for doc in documents)` for every query
+        # term - a full pass over the corpus per term, so the cost of a retrieval grew
+        # with the size of the corpus *times* the size of the query. The corpus is
+        # already tokenized into Counters, and a Counter's keys are the distinct terms
+        # of its document, so one pass over the corpus answers the question for every
+        # term at once.
+        df = Counter()
+        for counts in documents:
+            for term in counts:
+                df[term] += 1
+        # The phrase check needs the folded text of every chunk, and `terms()` folds
+        # the content again. One fold per chunk, kept.
+        folded = [r["content"].casefold() for r in rows]
+        query_folded = query.casefold()
         ranked = []
         vector_norm = math.hypot(*vector) if vector else 0
-        for row, counts in zip(rows, documents):
+        for index, (row, counts) in enumerate(zip(rows, documents)):
             length = sum(counts.values())
             score = 0.0
             for term in query_terms:
@@ -201,7 +211,7 @@ class Documents:
                     cosine = sum((a / vector_norm) * (b / norm) for a, b in zip(vector, candidate))
                     score += max(0, cosine) * 2
             # Lightweight exact-phrase reranking; explicitly reported, not a neural reranker.
-            if query.casefold() in row["content"].casefold():
+            if query_folded in folded[index]:
                 score += 2
             if score > 0:
                 ranked.append((score, row, cosine))

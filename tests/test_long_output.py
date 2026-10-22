@@ -26,7 +26,7 @@ from aios.agent.runs import split
 from aios.control.core import Core
 from aios.infra.errors import AiosError
 from aios.models.backends import FixtureBackend
-from tests.test_core import ADMIN, manifest
+from tests.test_core import ADMIN, manifest, wait_settled
 
 
 class ScriptedBackend(FixtureBackend):
@@ -117,12 +117,27 @@ class LongOutputCase(unittest.TestCase):
         core.dispatch(self.token, "app.transition", {"state": "foreground"})
         return core
 
-    def drain(self, run_id, ticks=800):
-        for _ in range(ticks):
-            row = self.core.dispatch(self.token, "run.get", {"run_id": run_id})
-            if row["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
-                return row
-        self.fail("run did not settle: " + str(row))
+    def drain(self, run_id, timeout=30.0):
+        """Wait for a run to reach a terminal state.
+
+        This used to be `for _ in range(800): dispatch("run.get", ...)` with no sleep.
+        That loop never yields, so it starves the worker thread the run's work runs on:
+        it can burn its whole iteration budget - seconds of wall clock - before the
+        worker is scheduled even once, and then report "run did not settle" for a run
+        that is perfectly healthy. It showed up as an intermittent failure in the full
+        suite that passed when the module was run on its own, which is the signature of
+        a timeout that never happened rather than a defect in the code under test.
+
+        The state tuple is kept narrower than the suite's `TERMINAL_STATES` on purpose:
+        `interrupted` is not a state this file's runs can reach, and widening the set
+        would change what the wait accepts.
+        """
+        return wait_settled(
+            self.core,
+            lambda: self.core.dispatch(self.token, "run.get", {"run_id": run_id}),
+            ("succeeded", "failed", "cancelled", "timed_out"),
+            what=run_id,
+            timeout=timeout)
 
     def workflow(self, definition, permissions=None):
         return self.core.dispatch(self.token, "workflow.register",

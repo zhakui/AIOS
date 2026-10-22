@@ -263,6 +263,37 @@ class CoreTests(unittest.TestCase):
         self.error("UNAUTHENTICATED", lambda: self.call("app.self"))
         self.assertEqual(self.core.store.db.execute("SELECT COUNT(*) FROM objects").fetchone()[0], 0)
 
+    def test_uninstall_leaves_no_row_of_the_installation_anywhere(self):
+        """Every table that keys on the installation has to be emptied by the uninstall.
+
+        A table left out of the deletion list keeps its rows forever. That is not
+        only storage: the rows are what an operator polls for, so an uninstalled
+        installation still showed up in `admin.approvals.list` and in the metrics,
+        and an operator could act on work that belonged to an application that no
+        longer existed.
+        """
+        # A row in each of the tables the uninstall is responsible for, keyed the
+        # way the platform keys them.
+        rows = [
+            ("approvals", "INSERT INTO approvals VALUES(?,?,?,?,?,?,?,'pending',?,NULL,NULL,NULL,NULL,NULL)",
+             ("ap-1", "run-1", "run-1", "com.example.test", "agent.run", "why", "{}", 0.0)),
+            ("reason_notes", "INSERT INTO reason_notes(run_id,root_id,owner,user_id,tool_id,payload,created)"
+             " VALUES(?,?,?,?,?,?,?)", ("run-1", "run-1", "com.example.test", "driver", "t", "{}", 0.0)),
+            ("learning_signals", "INSERT INTO learning_signals(owner,user_id,signal,value,samples,successes,run_id,updated)"
+             " VALUES(?,?,?,?,?,?,?,?)", ("com.example.test", "driver", "s", "v", 1, 1, "run-1", 0.0)),
+            ("schedules", "INSERT INTO schedules(id,owner,user_id,kind,request,interval_s,next_at,state,"
+             "last_run,fired,missed,created,revision) VALUES(?,?,?,?,?,?,?,?,NULL,0,0,?,1)",
+             ("sch-1", "com.example.test", "driver", "model", "{}", 3600, 0.0, "active", 0.0)),
+        ]
+        for table, statement, values in rows:
+            self.core.store.db.execute(statement, values)
+        self.core.dispatch(ADMIN, "admin.apps.uninstall", {"app_id": "com.example.test"})
+        for table, _, _ in rows:
+            count = self.core.store.db.execute(
+                "SELECT COUNT(*) FROM %s WHERE owner=?" % table, ("com.example.test",)).fetchone()[0]
+            self.assertEqual(count, 0,
+                             "%s kept %d row(s) for an uninstalled installation" % (table, count))
+
     def test_events_do_not_leak_other_apps_or_revoked_vehicle_results(self):
         other = self.install("com.example.other")
         command = self.call("vehicle.climate.submit", temperature=24)

@@ -66,15 +66,26 @@ class ResourceBroker:
         integer(ttl_ms, "ttl_ms", 100, 300000)
         require(profile in ("interactive", "foreground", "background", "idle"),
                 "INVALID_ARGUMENT", "unknown profile")
-        own = [x for x in self.leases.values() if x.app_id == app["id"]]
-        require(len(own) < app["manifest"]["resources"].get("max_leases", 2),
-                "QUOTA_EXCEEDED", "application lease quota exceeded")
-        require(sum(x.resource == resource for x in self.leases.values()) < RESOURCES[resource][1],
-                "RESOURCE_BUSY", "resource capacity exhausted; retry after release")
-        lease = Lease(uuid.uuid4().hex, app["id"], app["user_id"], resource,
-                      time.time() + ttl_ms / 1000, profile, generation=self._next_generation())
-        self.leases[lease.id] = lease
-        self.deadlines[lease.id] = self.clock() + ttl_ms / 1000
+        # The quota check and the lease that satisfies it have to be one step.
+        #
+        # They were not. Two threads could both count the leases, both see room, and both
+        # take one - so an application was issued more leases than its manifest allowed,
+        # and the `max_leases` ceiling was advisory rather than enforced. The same race
+        # let two threads both take the last unit of a globally finite resource.
+        #
+        # The store lock is held across the check and the insert. It is the same lock
+        # the platform serializes data access on, so the lease table and the resource
+        # counters are read and written under one rule.
+        with self.store.lock:
+            own = [x for x in self.leases.values() if x.app_id == app["id"]]
+            require(len(own) < app["manifest"]["resources"].get("max_leases", 2),
+                    "QUOTA_EXCEEDED", "application lease quota exceeded")
+            require(sum(x.resource == resource for x in self.leases.values()) < RESOURCES[resource][1],
+                    "RESOURCE_BUSY", "resource capacity exhausted; retry after release")
+            lease = Lease(uuid.uuid4().hex, app["id"], app["user_id"], resource,
+                          time.time() + ttl_ms / 1000, profile, generation=self._next_generation())
+            self.leases[lease.id] = lease
+            self.deadlines[lease.id] = self.clock() + ttl_ms / 1000
         self.emit("resource.acquired", asdict(lease), app["id"], app["user_id"])
         return asdict(lease)
 

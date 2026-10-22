@@ -166,23 +166,24 @@ class Releases:
         credential_path = self.supervisor.token_path(app_id)
         old_token = credential_path.read_text(encoding="utf-8") if credential_path.exists() else None
         self.supervisor.credential(app_id, token)
-        db.execute("BEGIN IMMEDIATE")
         try:
-            db.execute("INSERT OR IGNORE INTO releases VALUES(?,?,?,?,?,?,?,?)",
-                       (package["digest"], application_id, manifest["app"]["version"], encode(manifest),
-                        package["publisher"], package["path"], encode(package["exports"]), time.time()))
-            db.execute("INSERT OR REPLACE INTO release_integrity VALUES(?,?)", (package["digest"], encode(package["inventory"])))
-            db.execute("INSERT INTO snapshots SELECT app_id,?,user_id,key,value,bytes,source_key FROM objects WHERE app_id=?", (generation, app_id))
-            db.execute("INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?)",
-                       (app_id, encode(manifest), encode(sorted(set(grants))), token_hash(token), user_id, "stopped"))
-            self.store.register_installation(app_id, application_id, user_id)
-            db.execute("INSERT OR REPLACE INTO deployments VALUES(?,?,?,?)",
-                       (app_id, package["digest"], deployment["active"] if deployment else None, generation))
-            db.execute("DELETE FROM meta WHERE key=?", (android_key,))
-            self.store.event("app.deployed", {"version": manifest["app"]["version"], "digest": package["digest"]}, app_id, user_id)
-            db.execute("COMMIT")
+            with self.store.transaction():
+                db.execute("INSERT OR IGNORE INTO releases VALUES(?,?,?,?,?,?,?,?)",
+                           (package["digest"], application_id, manifest["app"]["version"], encode(manifest),
+                            package["publisher"], package["path"], encode(package["exports"]), time.time()))
+                db.execute("INSERT OR REPLACE INTO release_integrity VALUES(?,?)", (package["digest"], encode(package["inventory"])))
+                db.execute("INSERT INTO snapshots SELECT app_id,?,user_id,key,value,bytes,source_key FROM objects WHERE app_id=?", (generation, app_id))
+                db.execute("INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?)",
+                           (app_id, encode(manifest), encode(sorted(set(grants))), token_hash(token), user_id, "stopped"))
+                self.store.register_installation(app_id, application_id, user_id)
+                db.execute("INSERT OR REPLACE INTO deployments VALUES(?,?,?,?)",
+                           (app_id, package["digest"], deployment["active"] if deployment else None, generation))
+                db.execute("DELETE FROM meta WHERE key=?", (android_key,))
+                self.store.event("app.deployed", {"version": manifest["app"]["version"], "digest": package["digest"]}, app_id, user_id)
         except Exception:
-            db.execute("ROLLBACK")
+            # The credential was already handed to the supervisor. If the database half of
+            # the deploy failed, the credential has to go back to what it was, or the
+            # installation is left with a token the database does not know about.
             if old_token:
                 self.supervisor.credential(app_id, old_token)
             else:
@@ -212,22 +213,20 @@ class Releases:
         self.supervisor.stop(app["id"])
         old_token = self.supervisor.token_path(app["id"]).read_text(encoding="utf-8")
         self.supervisor.credential(app["id"], token)
-        db.execute("BEGIN IMMEDIATE")
         try:
-            if restore_data:
-                db.execute("DELETE FROM vectors WHERE app_id=?", (app["id"],))
-                db.execute("DELETE FROM index_jobs WHERE app_id=?", (app["id"],))
-                db.execute("DELETE FROM objects WHERE app_id=?", (app["id"],))
-                db.execute("INSERT INTO objects SELECT app_id,user_id,key,value,bytes,source_key FROM snapshots WHERE app_id=? AND generation=?",
-                           (app["id"], deployment["generation"]))
-            db.execute("UPDATE apps SET manifest=?,grants=?,token_hash=?,state='stopped' WHERE id=?",
-                       (release["manifest"], encode(grants), token_hash(token), app["id"]))
-            # One-way rollback; no ambiguous repeated snapshot toggle.
-            db.execute("UPDATE deployments SET active=previous,previous=NULL WHERE app_id=?", (app["id"],))
-            self.store.event("app.rolled_back", {"version": release["version"], "data_restored": restore_data}, app["id"], app["user_id"])
-            db.execute("COMMIT")
+            with self.store.transaction():
+                if restore_data:
+                    db.execute("DELETE FROM vectors WHERE app_id=?", (app["id"],))
+                    db.execute("DELETE FROM index_jobs WHERE app_id=?", (app["id"],))
+                    db.execute("DELETE FROM objects WHERE app_id=?", (app["id"],))
+                    db.execute("INSERT INTO objects SELECT app_id,user_id,key,value,bytes,source_key FROM snapshots WHERE app_id=? AND generation=?",
+                               (app["id"], deployment["generation"]))
+                db.execute("UPDATE apps SET manifest=?,grants=?,token_hash=?,state='stopped' WHERE id=?",
+                           (release["manifest"], encode(grants), token_hash(token), app["id"]))
+                # One-way rollback; no ambiguous repeated snapshot toggle.
+                db.execute("UPDATE deployments SET active=previous,previous=NULL WHERE app_id=?", (app["id"],))
+                self.store.event("app.rolled_back", {"version": release["version"], "data_restored": restore_data}, app["id"], app["user_id"])
         except Exception:
-            db.execute("ROLLBACK")
             self.supervisor.credential(app["id"], old_token)
             raise
         return {"version": release["version"], "token": token, "data_restored": restore_data,

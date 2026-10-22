@@ -18,7 +18,6 @@ from ..agent.runs.engine import Runs
 from ..agent.runs.router import Router
 from ..agent.skills import Skills
 from ..agent.tools.registry import Tools
-from ..infra.database.store import encode
 from ..infra.errors import AiosError, require
 from ..models.context import build_context
 from ..models.gateway import InProcessModelGateway
@@ -449,7 +448,10 @@ class Bus:
         self.scheduler.uninstall(installation_id)
         self.learning.uninstall(installation_id)
         self.store.db.execute("DELETE FROM chunks WHERE document_id IN (SELECT id FROM documents WHERE owner=?)", (installation_id,))
-        for table in ("eval_results", "documents", "collections", "memories", "platform_assets", "artifacts", "team_messages", "run_events", "runs"):
+        # reason_notes belongs here too. It was left out, so an uninstalled installation
+        # kept every operator note it had ever written - rows nothing could read and
+        # nothing counted against a quota.
+        for table in ("eval_results", "documents", "collections", "memories", "platform_assets", "artifacts", "team_messages", "run_events", "runs", "reason_notes"):
             self.store.db.execute(f"DELETE FROM {table} WHERE owner=?", (installation_id,))
 
     def step(self, app, row, request, checkpoint):

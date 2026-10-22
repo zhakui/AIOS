@@ -13,7 +13,7 @@ even then they look at the tail rather than the whole answer - parsing 100 KiB o
 every call to notice an unclosed bracket is a cost, and guessing that a sentence "looks
 unfinished" is a worse one.
 """
-from .errors import AiosError, require
+from .errors import require
 
 __all__ = ["classify", "TAIL_WINDOW"]
 

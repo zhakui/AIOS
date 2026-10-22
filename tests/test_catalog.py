@@ -122,6 +122,35 @@ class CatalogCoverageTests(unittest.TestCase):
         finally:
             core.close()
 
+    def test_the_capability_list_can_actually_be_produced(self):
+        """`capabilities.list` is the list a tool-picker reads, and it must answer.
+
+        It called `describe()` without importing it, so the method raised
+        `NameError: name 'describe' is not defined` on every call. Nothing caught it:
+        the catalog tests check that the catalog *lists* the method and that its
+        permission is well-formed, and no test ever called it. The method was
+        routable, advertised, and broken - and the failure was a `NameError` deep
+        inside a router, which is the one shape an error handler above it will not
+        recognize as "this method is not implemented".
+        """
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        core = Core(Path(temp.name) / "core.db", ADMIN, simulate_vehicle=True)
+        self.addCleanup(core.close)
+        m = manifest(permissions=["ai.generate"])
+        token = core.dispatch(ADMIN, "admin.apps.install",
+                              {"manifest": m, "grants": m["permissions"]})["token"]
+        core.dispatch(token, "app.transition", {"state": "foreground"})
+        listed = core.dispatch(token, "capabilities.list", {})
+        self.assertTrue(listed, "the capability list was empty")
+        # Every entry names what it is and what it needs, because a tool-picker
+        # reads those two fields and nothing else.
+        for item in listed:
+            self.assertIn("name", item)
+            self.assertIn("permission", item)
+        # The method the platform routes is in the list the platform advertises.
+        self.assertIn("ai.generate", [item["name"] for item in listed])
+
     def test_an_application_credential_cannot_reach_the_operator_plane(self):
         """A catalog entry with no permission is not an invitation.
 

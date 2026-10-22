@@ -650,3 +650,284 @@
   | 改写产生语法错误 | 放弃该文件并保留原文 | 不落坏文件 |
 - **不做什么**：不改变任何测试的断言与期望值，只改等待方式
 - **测试用例**：`tests/test_capacity_limits.py` 与全量套件（645 项）
+
+### DDS-029 详细设计：调度器归 Core 所有，唤醒代替轮询
+- **实现**：ARC-022
+- **文件 / 符号**：`aios/control/core.py::Core.start/_loop/wake/tick`、
+  `aios/interface/http.py::Server.__init__`、`aios/models/tasks.py::AIRuntime.on_complete`
+- **来源**：压测复跑暴露出「模型调用已结束、依赖它的 run 却要等下一个调度周期」
+- **问题**：调度器原本住在 `interface/http.py`，作为 server 自己的 reaper 线程。
+  由此产生三处缺陷：
+  1. **不是每个 Core 都有调度器**——只有走 HTTP 的 Core 才 tick；由 CLI、测试或
+     嵌入式宿主驱动的 Core 从不推进，提交进去的 run 永远停在 `queued`。
+  2. **两个调度器**——Core 自己也拥有调度器后，server 的 reaper 线程与 Core 的线程
+     同时推进同一批 run；`_tick_lock` 因此承载了它本不该承载的负载。
+  3. **延迟下限是固定周期**——模型调用在某一趟 pass 结束后才完成，就要再等整个
+     周期才能被捡起；调用方紧循环轮询还会拿着 store 锁不放，让 pass 无法开始。
+- **处理步骤**：
+  1. `Core.__init__` 末尾调用 `self.start()`，调度线程成为 Core 的自有部件；
+     `interface/http.py` 删掉 reaper 线程。
+  2. 引入 `_tick_lock`（调度器与调度器之间）与 store 锁（数据之间）两把锁，
+     顺序固定为 **tick 锁 → store 锁**，绝不反向。
+  3. store 锁**不再横跨整趟 pass**：子系统各自在写入处取锁，run 引擎只在一��� run
+     的整步内持锁——那一步是「读—判—写」，必须原子。
+  4. `_wake` 事件 + `_wake_count` 计数器替代固定 `sleep(0.1)`：计数器在 tick **之前**
+     取走，事件在等待 **返回之后** 才清除，两处都不会吞掉一次唤醒。
+  5. `AIRuntime.on_complete` 在任务进入终态时回调 `Core.wake()`。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 同一 Core 的两处 tick 撞车 | `_tick_lock` 串行化 | 一趟 pass 一趟 pass 地跑 |
+  | RPC 与 tick 同时在等锁 | RPC 只取 store 锁，tick 只取 tick 锁 | 不会互相等 |
+  | 调度线程异常退出 | `_loop` 无兜底，线程为 daemon | 该 Core 不再推进（**已知边界**） |
+  | `wake()` 在 tick 忙时到达 | 计数器累加，下一轮读到 | 唤醒不丢 |
+  | `tick(wait=False)` 被别人占着 | 立即返回，不等待 | 调度器线程不被拖住 |
+- **不做什么**：不引入优先级抢占、不改变 run 的准入规则
+- **测试用例**：`tests/test_serve_startup.py::test_server_starts_stops_and_reports_its_port`、
+  `tests/test_scheduler.py`、`tests/test_execution_loop.py`
+
+### DDS-030 详细设计：共享连接上的事务由一个上下文管理器拥有
+- **实现**：ARC-022
+- **文件 / 符号**：`aios/infra/database/store.py::Store.transaction`、
+  `aios/control/admin.py::Admin._apps_uninstall`、`aios/control/releases.py::Releases`、
+  `aios/control/router/objects.py::ObjectsRouter`、`aios/services/knowledge/documents.py::Documents`
+- **来源**：把 store 锁横跨整趟 pass 之后，`BEGIN IMMEDIATE` 与锁的边界不再一致
+- **问题**：平台只有一条 `sqlite3.Connection`，靠一把锁串行化。手写的
+  `BEGIN IMMEDIATE … COMMIT` 只有在**整块**都在同一把锁内才是原子的。原先不是：
+  两个线程可以同时在这条连接上开着事务，第二个 `BEGIN` 要么报
+  「cannot start a transaction within a transaction」，要么把自己的写**插进**第一个
+  线程的事务里一起提交——数据库于是装着一次操作的一半和另一次操作的一半。
+- **处理步骤**：
+  1. 新增 `Store.transaction()` 上下文管理器，同时拥有锁与事务：锁全程持有，
+     事务是 `IMMEDIATE`（写锁提前取，两个写者会在 `BEGIN` 处快速失败而不是写到一半）。
+  2. 嵌套按**线程**计数（`_depth` 是 `threading.local`）：内层 `transaction()` 加入外层
+     而不是发第二个 `BEGIN`；只有开事务的那个线程负责 COMMIT/ROLLBACK。
+  3. 回滚失败不得替换原始异常：ROLLBACK 的 `sqlite3.Error` 被吞掉，原异常重新抛出。
+  4. 五处手写事务改为 `with store.transaction():`。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 内层块失败 | 外层回滚 | 内层不提交，外层一并回滚 |
+  | 外层块失败 | 回滚并重抛 | 原异常保留 |
+  | ROLLBACK 本身失败 | 吞掉回滚错误 | 原异常照常抛出 |
+  | 另一线程开事务 | 阻塞在 store 锁 | 不会交错进本线程的事务 |
+- **不做什么**：不改变事务的边界语义，只把边界与锁绑在一起
+- **测试用例**：`tests/test_capacity_limits.py::test_concurrent_finishes_and_cancellations_do_not_interleave`、
+  `tests/test_core.py::test_uninstall_leaves_no_row_of_the_installation_anywhere`
+
+### DDS-031 详细设计：run 事件树有上限，且只裁最旧的事件
+- **实现**：ARC-020
+- **文件 / 符号**：`aios/agent/runs/engine.py::Runs._trim_events`、`RUN_EVENT_CAP`
+- **来源**：`run_events` 表按安装封顶（512 棵树），但**事件日志本身没有上限**
+- **问题**：每一步都写一行事件，一个跑三十步的 run 留下三十行，比 run 本身活得还久。
+  跑过几百个长 run 的安装会积攒十万行事件，全部计入安装的状态预算——预算被没人
+  读得懂的历史吃掉，长驻安装最终拒绝自己的写入。
+- **处理步骤**：
+  1. 每棵树的事件上限 `RUN_EVENT_CAP = 200`，**按树**裁剪：一棵吵闹的树不能挤掉
+     另一棵树的��史。
+  2. **先计数、后删除**：删除是写操作，而库是 `synchronous=FULL`，每次写都是一次
+     fsync。无条件删除让「记录一条事件」的代价变成每事件一次 fsync——而这正是
+     计数所避免的。
+  3. 裁掉最旧的事件：轨迹是从游标**向前**读的，解释 run 如何结束的那几条才是值得留的。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 树内事件 ≤ 上限 | 只计数，不写 | 零额外 fsync |
+  | 树内事件 > 上限 | 删到剩 200 条 | 保留最新事件 |
+  | 另一棵树事件满 | 不受影响 | 裁剪按树隔离 |
+- **不做什么**：不改变事件的内容与顺序，不做跨树淘汰
+- **测试用例**：`tests/test_run_history_eviction.py`、`tests/test_long_output.py`
+
+### DDS-032 详细设计：run 步进中的原子性与不重复写
+- **实现**：ARC-022
+- **文件 / 符号**：`aios/agent/runs/engine.py::Runs.tick/submit/charge/settle/save`、
+  `aios/models/tasks.py::AIRuntime.submit/_complete`、`aios/control/broker.py::ResourceBroker.acquire`
+- **来源**：把准入闸门从 2 放宽到 32 之后，三处原本罕见的竞争变成可达
+- **问题与处理步骤**：
+  1. **幂等键的查与插必须是一步**（`Runs.submit`）。原先查完再插，中间没有锁：
+     两个线程都判定键不存在，后插入者撞唯一约束，调用方看到裸的
+     `sqlite3.IntegrityError` 而不是它要的 run。查与插现在同在 store 锁内，
+     输掉竞争的一方拿到赢家创建的 run。
+  2. **预算的读与写必须是一步**（`Runs.charge` / `settle`）。两个共享同一个 root 的
+     run（子 run 就 charge 到 root）可以同时读到同一份 usage、同时认为还有余额、
+     然后同时写——后一次写丢掉前一次，于是 run 为一次调用付了两次的钱，
+     root 可以精确地多花「两个线程争用的那一份」。
+  3. **租约的配额检查与发放必须是一步**（`ResourceBroker.acquire`）。原先两个线程
+     都能数到有余量、都发一份租约，`max_leases` 就成了建议值而非约束。
+  4. **tick 里的行必须读成 `dict`**（`Runs.tick`）。`sqlite3.Row` 不能就地更新，
+     于是 tick 改完状态后仍在用那份旧副本，执行器再把旧状态写回去——被提升为
+     `running` 的 run 在同一趟 tick 里被降回 `queued`，终其一生都是 `queued`；
+     准入闸门数的是 `running`/`waiting`，于是它数不到这个 run，
+     `max_active_runs` 从未被强制执行。
+  5. **`save` 只在真的变了时写**（`Runs.save`）。一步在等待模型调用时会被每个 tick
+     重新进入，原先每次都重写同样的 checkpoint，而库是 `synchronous=FULL`——
+     一排等着的 run 把调度器一半的时间花在写本来就正确的行上。
+     `updated` 不再被这种重入戳动：它意味着「这个 run 有进展」，而没有进展的重入不是。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 同一幂等键并发提交 | 输者复用赢者的 run | 不再抛裸 IntegrityError |
+  | 同一键但请求不同 | `CONFLICT` | 键复用仍被拒绝 |
+  | 并发 charge 同一 root | 临界区内读改写 | 不超支、不丢账 |
+  | 并发 acquire 同一资源 | 临界区内检查并发放 | 不超发租约 |
+  | tick 中途 run 被取消 | 行在锁内重读 | 已取消的 run 不会复活 |
+  | `save` 时 run 已不存在 | 直接返回 | 不写不存在的行 |
+- **不做什么**：不改变预算语义、不改变幂等键的规则
+- **测试用例**：`tests/test_capacity_limits.py::test_concurrent_finishes_and_cancellations_do_not_interleave`、
+  `tests/test_run_history_eviction.py::test_crossing_the_cap_evicts_rather_than_refuses`、
+  `tests/test_queue_starvation.py::test_runs_stuck_behind_a_full_queue_still_time_out`
+
+### DDS-033 详细设计：会话压缩按位置选取，按名称判定凭据
+- **实现**：ARC-019
+- **文件 / 符号**：`aios/agent/sessions/sessions.py::Sessions.compact/get/_summary_refs`、
+  `aios/policy/guardrails.py::_CREDENTIAL_PATTERN`
+- **来源**：两个「看起来在工作、其实没有」的缺陷
+- **问题与处理步骤**：
+  1. **压缩用 `id(m)` 选消息**——`id()` 是内存地址，复制一份列表地址就变了，
+     于是选择静默地什么都没留下，压缩变成空操作并报「nothing left to compact」。
+     改为按**位置**选取：位置才是「最后 N 条」真正的含义。
+  2. **会话过期只由清扫器记录**——`get()` 读回的行在清扫器跑到之前一直说 `active`，
+     问一个早已过期的会话得到「还活着」。**deadline 才是事实，清扫器只是记账**。
+  3. **摘要的 refs 被读两遍**——`get()` 要读一次判断是否已脱敏，`prepare()` 调完
+     `get()` 再读一次。改为一次读取、随参数传下去。
+  4. **凭据回显按子串匹配**——`tokenizer`（词表）、`secretary`（人）、`max_tokens`
+     （平台自己的字段名）全被拦下。一个会被普通英文触发的护栏，是运维会关掉的护栏，
+     而关掉的护栏什么都不保护。改为按**词**匹配：单数词不得被字母延续，
+     复数形式只认整名。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 压缩后无可保留消息 | `CONTEXT_LIMIT` | 语义与原来一致 |
+  | 会话已过期但清扫器未跑 | `get()` 报 `expired` | 状态与事实一致 |
+  | 摘要来源被吊销 | 摘要显示脱敏占位 | 不可信来源不得当指令 |
+  | 输出含 `tokenizer` / `secretary` | 不拦 | 不误伤普通英文 |
+  | 输出含 `db_secret` / `user_password` | 拦 | 复合名下的凭据仍被拦下 |
+  | 输出含 `max_tokens` | 不拦 | 平台不拦自己的词汇 |
+- **不做什么**：不改压缩的保留条数规则、不改护栏的其余五条
+- **测试用例**：`tests/test_governance.py::test_credential_echo_matches_a_credential_under_any_name`、
+  `tests/test_governance.py::test_credential_echo_does_not_block_words_that_merely_contain_one`、
+  `tests/test_context_compaction.py`
+
+### DDS-034 详细设计：卸载不留残行，追踪配置进程级且可关闭
+- **实现**：ARC-019
+- **文件 / 符号**：`aios/control/admin.py::Admin._apps_uninstall`、
+  `aios/services/bus.py::Bus.uninstall`、`aios/infra/trace.py::enable/disable/environment_sink`
+- **来源**：运维面：卸载后的安装仍在指标与审批队列里出现
+- **问题与处理步骤**：
+  1. **卸载漏表**——`reason_notes`（按 owner 键）与 `approvals`（按 owner 键）不在删除
+     列表里，卸载后这两张表里该安装的行永远留着；`admin.approvals.list` 仍显示一个
+     已经不存在的应用在等审批，运维还能去处理它。补进删除列表，并按各自的键列删除。
+  2. **追踪配置是线程局部**——平台长出调度线程后，run 引擎的决策（进入哪一步、
+     提交了哪个模型调用、run 怎么结束）全在那个线程上做，线程局部配置意味着那个
+     线程**什么都不记**：trace 里有 dispatch 的来龙去脉，没有 run 本身。
+     改为进程级（环形缓冲本来就是跨线程共享且有锁保护的）。
+  3. **file sink 泄漏文件描述符**——句柄在 sink 建立时打开，此后没人能关它，
+     每开一次 tracing 的 Core 泄漏一个 fd，测试里建几个 Core 就把描述符用光。
+     `disable()` 现在会关掉 sink 持有的句柄；关句柄失败不得阻止追踪停止。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 卸载后查 approvals / reason_notes | 行数为 0 | 不再有孤儿行 |
+  | 两个 Core 同时开着追踪 | 共享一份配置 | 进程级配置，一处关闭全部关闭 |
+  | sink 的 `close()` 抛异常 | 吞掉 | 追踪照常停止 |
+  | 追踪关闭后读环形缓冲 | 仍可读 | 关闭只停记录，不清历史 |
+- **不做什么**：不改追踪事件的词汇与脱敏规则
+- **测试用例**：`tests/test_core.py::test_uninstall_leaves_no_row_of_the_installation_anywhere`、
+  `tests/test_trace.py::test_a_file_sink_releases_its_handle_when_tracing_stops`、
+  `tests/test_trace.py::test_a_traced_run_names_the_steps_it_took`
+
+### DDS-035 详细设计：忙等待的扫描器必须看得见变量边界
+- **实现**：ARC-019
+- **文件 / 符号**：`tests/test_long_output.py::drain`、
+  `tests/test_core.py::wait_settled`（既有）、扫描脚本 `.scratch/scan_waits2.py`
+  （临时脚本，按 AGENTS.md §4.1 不入版本控制）
+- **来源**：DDS-028 声称已收敛全部忙等待，扫描器却报「0 处残留」
+- **问题**：扫描器的正则是 `range\(\d+\)`，**只匹配字面量**。以参数作为边界的循环
+  （`for _ in range(ticks)`）对它不可见——而 `tests/test_long_output.py::drain` 正是这一种，
+  于是它在「清除全部忙等待」的那一轮里活了下来。**报告零的扫描器，其价值等于它的
+  覆盖率，而覆盖率是会悄悄腐烂的。**
+- **处理步骤**：
+  1. `tests/test_long_output.py::drain` 改用 `wait_settled`，状态元组**保持原样**
+     （不加入 `interrupted`——这个文件的 run 不会到达该状态）。
+  2. 扫描脚本改为用 `ast` 解析，不再逐行读：匹配**任何**边界与任何循环变量。
+  3. 只看**循环自己的**函数体：进入 `if`/`try`/`with`，但不进入嵌套循环或嵌套函数
+     ——后者根本不随外层循环执行。原先逐行读法会把「体内恰好含有一个（带 sleep 的）
+     内层轮询」的外层循环误报成忙等待。
+  4. 内层轮询有自己的 `sleep` 时不算忙等待；这正是内层安全的那个条件。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 边界是变量或参数 | 匹配 | 不再漏 |
+  | 体内含带 sleep 的嵌套轮询 | 内层不算忙等待 | 不误报 |
+  | 体内含不带 sleep 的嵌套轮询 | 内层算忙等待 | 仍被抓到 |
+  | 文件语法错误 | 报 PARSE ERROR | 不静默跳过 |
+- **扫描器本身经过验证**：把 `drain` 临时改回忙等待形态，扫描器报 1 处；改回后报 0 处。
+  一个报零的扫描器，只有在它确实能报非零时才可信。
+- **不做什么**：不改变任何测试的断言与期望值
+- **测试用例**：`tests/test_long_output.py::test_a_failed_subtask_degrades_to_a_placeholder_segment`、
+  `tests/test_long_output.py::test_subtasks_run_as_ordinary_child_runs_and_are_charged_to_the_root`
+  （全量套件 655 项，连续 3 次运行结果一致）
+
+### DDS-036 详细设计：可路由的方法必须真的能应答
+- **实现**：ARC-019
+- **文件 / 符号**：`aios/control/router/capabilities.py::CapabilitiesRouter.handle`、
+  `tests/test_catalog.py::test_the_capability_list_can_actually_be_produced`
+- **来源**：本轮用 `pyflakes` 全量扫描时发现 `undefined name 'describe'`
+- **问题**：`capabilities.list` 调用了 `describe()` 却**没有导入**它，于是每次调用都抛
+  `NameError: name 'describe' is not defined`。该方法此前**从未被任何测试调用过**——
+  目录测试只检查「这个方法在目录里」与「它的权限字段合法」，没有任何一处真的调它。
+  于是一个**可路由、被广告、且必然报错**的方法长期存在。
+  这个失败形态尤其难认：`NameError` 出现在路由器的深处，不是契约里的错误码，
+  上层的错误处理不会把它当成「这个方法没实现」。
+- **处理步骤**：
+  1. `aios/control/router/capabilities.py` 补 `from ...infra.catalog import describe`。
+  2. 新增回归测试：**真的调用** `capabilities.list`，并断言它返回非空、每项都带
+     `name` 与 `permission`、且平台路由的方法出现在平台广告的列表里。
+  3. 该测试经反向验证：临时移除那一行 import，测试立即失败（`NameError`）。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 方法可路由但缺 import | `NameError` | **本轮修复的缺陷** |
+  | 方法被调用但返回空列表 | 断言失败 | 空列表不算「能应答」 |
+  | 列表项缺 `name`/`permission` | 断言失败 | 工具选择器读的就是这两项 |
+  | 分层规则 | `control/router` → `infra/catalog` | `tests/test_layering.py` 通过 |
+- **不做什么**：不改变目录内容、不改变方法的权限语义
+- **测试用例**：`tests/test_catalog.py::test_the_capability_list_can_actually_be_produced`、
+  `tests/test_layering.py::test_no_upward_imports`
+
+### DDS-037 详细设计：报告进程状态之前，先确认进程还在
+- **实现**：ARC-022
+- **文件 / 符号**：`aios/control/core.py::Core._reap_exited`、
+  `aios/control/core.py::Core.tick`、`aios/control/core.py::Core._dispatch`
+- **来源**：把调度器从 `dispatch` 移出之后，`test_android_host` 失败
+- **问题**：调度器原本住在 `dispatch` 里，因此**每次 RPC 都会顺带跑一趟 tick**，
+  而 tick 里有「回收已退出的进程」这一步。安卓宿主切换用户（`adb.user` 10）后，
+  应用必须停掉；这条检测就走 `supervisor.exited()`，而测试在切换用户**之后**紧接着
+  读 `app.self`，指望这次读取顺带完成回收。
+
+  调度器移出 `dispatch` 之后，`app.self` 不再顺带 tick，于是这次读取报告的是
+  **认证那一刻的旧状态**：`foreground`，而进程其实已经没了。
+  这个缺陷此前被掩盖了——`cryptography` 未安装，`test_android_host` 根本没有跑过。
+- **处理步骤**：
+  1. 把「回收已退出的进程」从 tick 里抽出为 `Core._reap_exited()`，两处调用。
+  2. 除调度器外，**报告应用状态的那条路径**（`app.self`）也调用它。
+  3. 回收后**重读该应用的行**：认证时取到的 `app` 副本仍写着 `foreground`，
+     而回收刚把它改成 `stopped`。
+- **理由**：这个检测回答的是「**进程还在吗**」，而答案的用处在于**读状态的人**。
+  调度器每 0.5 秒问一次只是碰巧——在两次询问之间读状态的调用方，看到的是一个
+  已经退出却仍被报成在运行的进程。检测的触发条件应当是「有人要读状态」，而不是
+  「周期到了」。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 进程仍在运行 | `exited()` 返回空 | 幂等，不改任何状态 |
+  | 进程已退出 | 撤销租约、挂起 run、置 `stopped` | 状态与事实一致 |
+  | 安卓用户已切换 | 停掉 guest 里的包 | 应用被停 |
+  | 回收后读状态 | 重读行 | 报的是回收后的状态 |
+  | `store.lock` 已被持有 | RLock 可重入 | 不会自锁 |
+- **不做什么**：不改变回收本身的语义、不改变 `supervisor.exited()` 的判定
+- **测试用例**：`tests/test_android_host.py::test_signed_apk_deployment_lifecycle_and_uninstall`、
+  `tests/test_core.py`、`tests/test_serve_startup.py`
+
+
+

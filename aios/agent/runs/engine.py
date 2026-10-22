@@ -43,6 +43,20 @@ DEFAULTS = {"model_calls": 1024, "tool_calls": 32, "child_runs": 32,
 # every other client out until an operator intervenes.
 RUN_HISTORY_CAP = 512
 
+# How many events one run tree may keep.
+#
+# The `runs` table is bounded per installation by `RUN_HISTORY_CAP`, but its event log
+# was not bounded at all: every step of every run wrote a row, and a run that took
+# thirty steps wrote thirty rows that outlived the run itself. An installation that
+# ran a few hundred long runs accumulated a hundred thousand event rows, all of them
+# counted against the installation's state budget - so the budget was consumed by
+# history nobody could read, and a long-lived installation eventually refused its own
+# writes.
+#
+# The cap is per tree, and it keeps the *newest* events: a run's trace is read forwards
+# from a cursor, so the events that explain how a run ended are the ones worth keeping.
+RUN_EVENT_CAP = 200
+
 
 class Runs:
     def __init__(self, platform):
@@ -113,6 +127,22 @@ class Runs:
                 "ORDER BY created ASC", (app["id"], app["user_id"])).fetchall()
             if not candidates:
                 return dropped
+            # An explicit flag rather than the `for`/`else` this used to rely on.
+            #
+            # The `else` branch of a `for` runs when the loop ends *without* a `break`,
+            # and the loop had two ways to end: `break` (enough room) and falling
+            # through (every candidate was skipped). The comment on the `else` said
+            # "every remaining candidate was skipped" - but that was only true because
+            # the `break` was the only other exit. It was correct, and it was correct
+            # by a coincidence of control flow: a reader who added a third `continue`
+            # path, or moved the `break`, would change the meaning without being able
+            # to see it from the `else` alone.
+            #
+            # The flag says what the `else` meant. `skipped_all` is set whenever a
+            # candidate could not be evicted, and the loop stops as soon as a whole
+            # pass produced no eviction at all - because another pass over the same
+            # candidates would skip them again.
+            skipped_all = True
             for candidate in candidates:
                 if dropped >= room:
                     break
@@ -147,10 +177,12 @@ class Runs:
                 self.store.db.execute(
                     "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE "
                     "SET value=CAST(CAST(value AS INTEGER)+? AS TEXT)",
-                    ("history.evicted." + owner, "1", 1))
+                    ("history.evicted."+owner, "1", 1))
                 dropped += 1
-            else:
-                # Every remaining candidate was skipped; another pass would not help.
+                skipped_all = False
+            if skipped_all:
+                # Every candidate was skipped; another pass over the same rows would
+                # skip them again, so there is nothing more to free here.
                 return dropped
         return dropped
 
@@ -160,13 +192,29 @@ class Runs:
             permit(app, PERMISSIONS[kind])
         require(isinstance(request, dict) and len(encode(request).encode()) <= 262144, "INVALID_ARGUMENT", "invalid run request")
         request = copy.deepcopy(request)
-        require(parent is not None or not any(k.startswith("_") for k in request), "INVALID_ARGUMENT", "reserved run request field")
+        # No run request may carry a reserved (underscore-prefixed) field.
+        #
+        # It used to be allowed for a *child* run, on the reasoning that a child is
+        # built by the platform and not by the caller. But the field it protects is
+        # `_replay_readonly`, and it is read off the *root* run's request - so the
+        # protection depended on the root being checked, while a caller who could get
+        # a child request built with the field would find the read-only mark set on a
+        # root it does not control. The check is now unconditional: the platform
+        # builds child requests itself and has no use for a reserved field in them.
+        require(not any(k.startswith("_") for k in request), "INVALID_ARGUMENT", "reserved run request field")
         key = text(request.pop("idempotency_key", None) if not parent else f"child:{parent['id']}:{label}:{parent['generation']}", "idempotency_key", 128)
         fingerprint = digest([kind, request])
-        old = self.store.db.execute("SELECT * FROM runs WHERE owner=? AND user_id=? AND request_key=?", (app["id"], app["user_id"], key)).fetchone()
-        if old:
-            require(old["fingerprint"] == fingerprint, "CONFLICT", "run idempotency key changed")
-            return self.view(app, old)
+        # The idempotency check and the insert have to be one step, or two callers with
+        # the same key both see "new" and both insert. The second one used to fail on the
+        # primary key with a bare `UNIQUE constraint failed`, which names neither the run
+        # the caller asked for nor the fact that it already existed. The check is
+        # repeated under the lock immediately before the insert - the same shape
+        # `AIRuntime.submit` uses for tasks.
+        with self.store.lock:
+            old = self.store.db.execute("SELECT * FROM runs WHERE owner=? AND user_id=? AND request_key=?", (app["id"], app["user_id"], key)).fetchone()
+            if old:
+                require(old["fingerprint"] == fingerprint, "CONFLICT", "run idempotency key changed")
+                return self.view(app, old)
         count = self.store.db.execute("SELECT COUNT(*) FROM runs WHERE owner=?", (app["id"],)).fetchone()[0]
         if count >= RUN_HISTORY_CAP:
             self._evict_history(app, count - RUN_HISTORY_CAP + 1)
@@ -210,13 +258,28 @@ class Runs:
         if parent:
             self.consume(parent, "child_runs", 1)
         state_budget(self.store, app, len(encode(request).encode()) + len(encode(checkpoint).encode()))
-        self.store.db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
-            run_id, app["id"], app["user_id"], session_id, parent["id"] if parent else None, root_id,
-            kind, key, fingerprint, encode(request), encode(authority), "queued", encode(checkpoint), None, None,
-            encode(initial_refs), encode(budget), encode({k: 0 for k in DEFAULTS}), profile, now, now, deadline, 0))
+        # The insert re-checks the key under the lock, so the check above and the insert
+        # that depends on it are one step. Whoever loses the race is handed the run the
+        # winner created, rather than a bare constraint violation.
+        with self.store.lock:
+            clash = self.store.db.execute(
+                "SELECT * FROM runs WHERE owner=? AND user_id=? AND request_key=?",
+                (app["id"], app["user_id"], key)).fetchone()
+            if clash is not None:
+                require(clash["fingerprint"] == fingerprint, "CONFLICT",
+                        "run idempotency key changed")
+                return self.view(app, clash)
+            self.store.db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                run_id, app["id"], app["user_id"], session_id, parent["id"] if parent else None, root_id,
+                kind, key, fingerprint, encode(request), encode(authority), "queued", encode(checkpoint), None, None,
+                encode(initial_refs), encode(budget), encode({k: 0 for k in DEFAULTS}), profile, now, now, deadline, 0))
         if session_id:
             self.core.sessions.reserve(app, session_id, run_id)
         self.event(run_id, "run.queued", {"kind": kind, "parent_id": parent["id"] if parent else None, "label": label})
+        # A new run is work the scheduler should pick up now, not at the next interval.
+        # The caller is usually waiting for this run, and the interval was the whole of
+        # the latency it had to wait through.
+        self.core.wake()
         return self.get(app, run_id)
 
     def view(self, app, row):
@@ -338,6 +401,30 @@ class Runs:
         if row:
             self.store.db.execute("INSERT INTO run_events(run_id,root_id,owner,user_id,type,data,created) VALUES(?,?,?,?,?,?,?)",
                                   (run_id, row["root_id"], row["owner"], row["user_id"], kind, encode(data), time.time()))
+            self._trim_events(row["root_id"])
+
+    def _trim_events(self, root_id):
+        """Keep the newest `RUN_EVENT_CAP` events of a run tree.
+
+        The trim is scoped to the tree rather than the installation, so one noisy run
+        cannot evict another run's history.
+
+        The count comes first, and the delete only happens when the tree is over the
+        cap. That order matters: a delete that names the rows to keep is one statement,
+        but it is a *write* - and the database runs in `synchronous=FULL`, so every
+        write is an fsync. Running the delete unconditionally made recording an event
+        cost an fsync per event, which is exactly the cost the count avoided.
+        """
+        count = self.store.db.execute(
+            "SELECT COUNT(*) FROM run_events WHERE root_id=?", (root_id,)).fetchone()[0]
+        if count <= RUN_EVENT_CAP:
+            return
+        # The oldest rows go first: a trace is read forwards from a cursor, so the
+        # events that explain how a run ended are the ones worth keeping.
+        self.store.db.execute(
+            "DELETE FROM run_events WHERE root_id=? AND seq <= ("
+            "  SELECT MAX(seq)-? FROM run_events WHERE root_id=?)",
+            (root_id, RUN_EVENT_CAP, root_id))
 
     def events(self, app, params):
         row = self.row(app, params.get("run_id"))
@@ -355,14 +442,25 @@ class Runs:
         self.charge(row, {kind: amount})
 
     def charge(self, row, amounts, check_only=False):
-        root = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["root_id"],)).fetchone()
-        require(root is not None and root["state"] not in TERMINAL, "INVALID_STATE", "root run ended")
-        budget, usage = json.loads(root["budget"]), json.loads(root["usage"])
-        for kind, amount in amounts.items():
-            require(usage[kind] + amount <= budget[kind], "BUDGET_EXCEEDED", "root budget exhausted: " + kind)
-            usage[kind] += amount
-        if not check_only:
-            self.store.db.execute("UPDATE runs SET usage=? WHERE id=?", (encode(usage), root["id"]))
+        """Charge a run's root budget, refusing what does not fit.
+
+        The check and the write are one step. They were not: the usage was read, the
+        budget was compared against the copy that had just been read, and the new total
+        was written back. Two runs sharing a root - which is the normal shape, since a
+        child run charges its root - could both read the same usage, both decide there
+        was room, and both write. The second write discarded the first, so the run was
+        charged for one call and had paid for two, and a root could spend past its
+        budget by exactly the amount two threads raced on.
+        """
+        with self.store.lock:
+            root = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["root_id"],)).fetchone()
+            require(root is not None and root["state"] not in TERMINAL, "INVALID_STATE", "root run ended")
+            budget, usage = json.loads(root["budget"]), json.loads(root["usage"])
+            for kind, amount in amounts.items():
+                require(usage[kind] + amount <= budget[kind], "BUDGET_EXCEEDED", "root budget exhausted: " + kind)
+                usage[kind] += amount
+            if not check_only:
+                self.store.db.execute("UPDATE runs SET usage=? WHERE id=?", (encode(usage), root["id"]))
 
     def settle(self, row, kind, reserved, actual):
         """Give back the difference between a reservation and what was actually spent.
@@ -377,28 +475,65 @@ class Runs:
         a fact about the provider, not a licence to hand the run negative usage. Charging
         the excess would fail a run that the budget actually covered.
         """
-        root = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["root_id"],)).fetchone()
-        if root is None or root["state"] in TERMINAL:
-            return 0
-        usage = json.loads(root["usage"])
-        refund = max(0, int(reserved) - int(actual))
-        if refund <= 0:
-            return 0
-        usage[kind] = max(0, usage[kind] - refund)
-        self.store.db.execute("UPDATE runs SET usage=? WHERE id=?", (encode(usage), root["id"]))
-        return refund
+        with self.store.lock:
+            root = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["root_id"],)).fetchone()
+            if root is None or root["state"] in TERMINAL:
+                return 0
+            usage = json.loads(root["usage"])
+            refund = max(0, int(reserved) - int(actual))
+            if refund <= 0:
+                return 0
+            usage[kind] = max(0, usage[kind] - refund)
+            self.store.db.execute("UPDATE runs SET usage=? WHERE id=?", (encode(usage), root["id"]))
+            return refund
 
     def save(self, row, checkpoint, state="running", refs=None):
         require(len(encode(checkpoint).encode()) <= 524288, "QUOTA_EXCEEDED", "run checkpoint too large")
-        app_row = self.store.db.execute("SELECT manifest FROM apps WHERE id=?", (row["owner"],)).fetchone()
-        current_checkpoint = self.store.db.execute("SELECT checkpoint FROM runs WHERE id=?", (row["id"],)).fetchone()
-        if app_row:
-            state_budget(self.store, {"id": row["owner"], "manifest": json.loads(app_row[0])}, len(encode(checkpoint).encode()) - len(current_checkpoint[0].encode()))
+        # A step is re-entered on every tick while it is still waiting for its model
+        # call, so `save` is called with the same checkpoint over and over. Writing it
+        # again anyway costs an fsync per call - and the database is in `synchronous=FULL`
+        # mode - so a queue of twenty runs spent half the scheduler's time writing rows
+        # that were already correct.
+        #
+        # The row is read once, and the write is issued only when something actually
+        # changed. `updated` is deliberately not touched in that case: it means "this run
+        # made progress", and a step that re-entered without progress did not.
+        current = self.store.db.execute(
+            "SELECT checkpoint,state,refs FROM runs WHERE id=?", (row["id"],)).fetchone()
+        if current is None:
+            return
+        encoded = encode(checkpoint)
+        checkpoint_changed = current["checkpoint"] != encoded
+        state_changed = current["state"] != state
+        refs_changed = False
+        merged_refs = None
         if refs is not None:
-            current = json.loads(self.store.db.execute("SELECT refs FROM runs WHERE id=?", (row["id"],)).fetchone()[0])
-            current = list({digest(r): r for r in current + refs}.values())
-            self.store.db.execute("UPDATE runs SET refs=? WHERE id=?", (encode(current), row["id"]))
-        self.store.db.execute("UPDATE runs SET checkpoint=?,state=?,updated=? WHERE id=?", (encode(checkpoint), state, time.time(), row["id"]))
+            existing = json.loads(current["refs"])
+            merged_refs = list({digest(r): r for r in existing + refs}.values())
+            refs_changed = merged_refs != existing
+        if not (checkpoint_changed or state_changed or refs_changed):
+            return
+        if checkpoint_changed:
+            app_row = self.store.db.execute("SELECT manifest FROM apps WHERE id=?", (row["owner"],)).fetchone()
+            if app_row:
+                state_budget(self.store, {"id": row["owner"], "manifest": json.loads(app_row[0])},
+                             len(encoded.encode()) - len(current["checkpoint"].encode()))
+        if refs_changed:
+            self.store.db.execute("UPDATE runs SET refs=? WHERE id=?", (encode(merged_refs), row["id"]))
+        self.store.db.execute("UPDATE runs SET checkpoint=?,state=?,updated=? WHERE id=?", (encoded, state, time.time(), row["id"]))
+        if state_changed and state == "queued":
+            # A run put back into `queued` is runnable *now*, and the step that put it
+            # there is the step that was about to return.
+            #
+            # Without this the scheduler went back to sleep for its whole interval with a
+            # run waiting to be stepped, and the caller polling for the result saw nothing
+            # until the interval expired. It is the same latency the wake-up mechanism was
+            # introduced to remove, arriving from the other direction: a completion has to
+            # wake the scheduler, and so does a step that *creates* work.
+            #
+            # A continuation round and an answerless retry both end this way, so this is
+            # the path a run takes on every extra round it needs.
+            self.core.wake()
 
     def finish(self, row, state, result=None, error=None):
         trace("run", "run.finished", run_id=row["id"], kind=row["kind"], state=state,
@@ -426,6 +561,11 @@ class Runs:
         # terminal state already persisted here is never rolled back by a learning problem.
         self.platform.learning.observe({"id": row["owner"], "user_id": row["user_id"]},
                                         {**row, "state": state})
+        # A parent run may be waiting on this one - a workflow node that failed, a child
+        # that has to be compensated. The scheduler has to look at it now, or the parent
+        # waits for the next interval, and a caller polling for the parent's result holds
+        # the store lock the scheduler needs to make that pass.
+        self.core.wake()
 
     def _cancel_work(self, row):
         checkpoint = json.loads(row["checkpoint"])
@@ -577,97 +717,171 @@ class Runs:
         return bool(checkpoint.get("pending"))
 
     def tick(self):
+        """One pass over the run engine.
+
+        A run blocked on a model call is not advanced by the tick that started the
+        call: the call has to finish first, and it finishes on a worker thread. The
+        tick that started it therefore returns before there is anything to consume,
+        and the run stays `waiting` until a *later* pass picks the result up.
+
+        That later pass is not a matter of timing - it is signalled. The model layer
+        tells the kernel when a call reaches a terminal state, the kernel wakes the
+        scheduler, and the scheduler takes the next pass. A caller that wants to wait
+        for a run waits for the *run*, which is the thing whose completion it cares
+        about; it does not have to guess how many passes a run needs.
+        """
         # Completed cancelled I/O still occupies its physical slot until it really exits.
         for run_id, future in list(self.jobs.items()):
             row = self.store.db.execute("SELECT state FROM runs WHERE id=?", (run_id,)).fetchone()
             if future.done() and (row is None or row[0] in TERMINAL | {"paused"}):
                 self.jobs.pop(run_id, None)
-        rows = self.store.db.execute("SELECT * FROM runs WHERE state IN ('queued','running','waiting','waiting_event','compensating') ORDER BY created").fetchall()
+        # The candidates, by the four columns the pass needs to *choose* between them.
+        #
+        # It used to select the whole row, which meant every tick materialised the
+        # `request` and `checkpoint` JSON of every runnable run - and a checkpoint is
+        # allowed to be 512 KB. Sixty-four of those is thirty megabytes of JSON
+        # allocated and thrown away on every pass, to read five small columns. The full
+        # row is read below, inside the lock, for the runs the pass actually steps.
+        rows = self.store.db.execute(
+            "SELECT id,priority,owner,created,updated FROM runs "
+            "WHERE state IN ('queued','running','waiting','waiting_event','compensating') "
+            "ORDER BY created").fetchall()
         now = time.time()
         levels = {"interactive": 0, "foreground": 1, "background": 2, "idle": 3}
         rows.sort(key=lambda r: (max(-1, levels[r["priority"]] - int((now - r["created"]) / 2)), r["owner"] == self.last_owner, r["updated"]))
         visited = {}
         for row in rows[:64]:
-            row = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
-            if row is None or row["state"] in TERMINAL | {"paused"}:
-                continue
+            # The store lock is taken for this run's step, and released before the
+            # next run's.
+            #
+            # The step is a read-decide-write: it reads the run, decides what to do,
+            # and writes the result back, and the three have to be atomic against
+            # anything else touching the same rows. That is what the lock is for.
+            #
+            # Holding it across the *whole pass* instead - which is what the kernel
+            # used to do - starved the model workers, which need the same lock to
+            # record that a call finished. A worker then waited for the pass to end
+            # before the run waiting on its call could be advanced, so the run was
+            # reported as still waiting for work that had already been done. Per run,
+            # the wait is a single step rather than a whole pass, and a worker that
+            # finishes mid-pass is recorded while the pass continues.
+            #
+            # The row is read *inside* the lock, not before it. A run that was cancelled
+            # between the read and the lock was still stepped, and the step wrote its
+            # state back over the cancellation - so a cancelled run came back to life.
             try:
-                app = self.context(row)
-                # The deadline is checked *before* the admission gates, not after.
-                #
-                # A run that cannot be given a slot - because `max_active_runs` is already
-                # taken, or because its root is paused - is exactly the run that still has
-                # to be allowed to die. Checking the deadline below those gates left a
-                # saturated queue permanently stuck: the queued runs were skipped before
-                # their deadline was ever read, the runs holding the slots never released
-                # them in time, and 114 of 242 runs sat in `queued` indefinitely - past
-                # their own 120s deadline - with the model pool idle.
-                if now >= row["deadline"]:
-                    # The error code is recorded here, not just the state. A run that ran
-                    # out of time is otherwise indistinguishable from one that was
-                    # cancelled, and "timed out" with no reason is an answer an operator
-                    # cannot act on - it is also the same event the task layer reports as
-                    # DEADLINE_EXCEEDED, and the two records have to agree.
-                    self.cancel({"id": row["owner"], "user_id": row["user_id"]}, row["id"],
-                                "timed_out",
-                                error={"code": "DEADLINE_EXCEEDED",
-                                       "message": "run exceeded its deadline"})
-                    continue
-                if row["parent_id"]:
-                    root_state = self.store.db.execute("SELECT state FROM runs WHERE id=?", (row["root_id"],)).fetchone()
-                    if root_state is None or root_state[0] in {"queued", "paused"}:
+                with self.store.lock:
+                    row = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
+                    if row is None or row["state"] in TERMINAL | {"paused"}:
                         continue
-                elif row["state"] == "queued":
-                    occupied = self.store.db.execute("SELECT COUNT(*) FROM runs WHERE owner=? AND parent_id IS NULL AND state IN ('running','waiting','waiting_event','compensating')", (row["owner"],)).fetchone()[0]
-                    if occupied >= app["manifest"]["resources"].get("ai", {}).get("max_active_runs", MAX_ACTIVE_RUNS):
+                    # A plain dict, not the sqlite3.Row that came out of the query.
+                    #
+                    # The row is a snapshot of the row *as it was when the tick read it*,
+                    # and the tick goes on to change that row's state. A `sqlite3.Row`
+                    # cannot be updated in place, so the state change was made in the
+                    # database and then thrown away - and the stale copy was passed on to
+                    # the executor, which wrote it straight back with
+                    # `save(row, checkpoint, row["state"])`. A run promoted to `running`
+                    # was therefore demoted to `queued` again on the same tick, and
+                    # stayed `queued` for its whole life. That is not only a wrong state:
+                    # the admission gate counts `running` and `waiting` rows to decide
+                    # how many slots are taken, so a run that never reached either was
+                    # invisible to it, the `max_active_runs` limit was never enforced,
+                    # and the promotion UPDATE was re-issued on every tick forever.
+                    row = dict(row)
+                    app = self.context(row)
+                    # The deadline is checked *before* the admission gates, not after.
+                    #
+                    # A run that cannot be given a slot - because `max_active_runs` is already
+                    # taken, or because its root is paused - is exactly the run that still has
+                    # to be allowed to die. Checking the deadline below those gates left a
+                    # saturated queue permanently stuck: the queued runs were skipped before
+                    # their deadline was ever read, the runs holding the slots never released
+                    # them in time, and 114 of 242 runs sat in `queued` indefinitely - past
+                    # their own 120s deadline - with the model pool idle.
+                    if now >= row["deadline"]:
+                        # The error code is recorded here, not just the state. A run that ran
+                        # out of time is otherwise indistinguishable from one that was
+                        # cancelled, and "timed out" with no reason is an answer an operator
+                        # cannot act on - it is also the same event the task layer reports as
+                        # DEADLINE_EXCEEDED, and the two records have to agree.
+                        self.cancel({"id": row["owner"], "user_id": row["user_id"]}, row["id"],
+                                    "timed_out",
+                                    error={"code": "DEADLINE_EXCEEDED",
+                                           "message": "run exceeded its deadline"})
                         continue
-                    self.store.db.execute("UPDATE runs SET state='running' WHERE id=?", (row["id"],))
-                if not self.platform.refs_valid(app, json.loads(row["refs"])):
-                    raise AiosError("SOURCE_REVOKED", "context source changed or authorization revoked")
-                limit = app["manifest"]["resources"].get("ai", {}).get("max_active_runs", MAX_ACTIVE_RUNS)
-                coordinator = row["kind"] in ("workflow", "team", "evaluation", "skill", "agent")
-                if not coordinator and visited.get(row["owner"], 0) >= limit:
-                    continue
-                if not coordinator:
-                    visited[row["owner"]] = visited.get(row["owner"], 0) + 1
-                self.last_owner = row["owner"]
-                if row["state"] == "waiting_event":
-                    continue
-                request, checkpoint = json.loads(row["request"]), json.loads(row["checkpoint"])
-                trace("run", "step.enter", run_id=row["id"], kind=row["kind"],
-                      state=row["state"], generation=row["generation"],
-                      iteration=checkpoint.get("iteration"))
-                result = self.platform.step(app, row, request, checkpoint)
-                self.store.db.execute("UPDATE runs SET updated=? WHERE id=?", (time.time(), row["id"]))
-                # `outstanding` is read *after* the step, from what the step persisted. A
-                # step that starts a model call marks one outstanding in the same tick it
-                # runs, so the pre-step value is stale by then - and a stale `False` paired
-                # with a token the run has visited before is indistinguishable from an
-                # A->B->A cycle, which is how a replayed model step was failed as
-                # `LOOP_OSCILLATING` on the tick it should have recovered on.
-                fresh = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
-                if result is not WAIT:
-                    self.stalls.release(row["id"])
-                    self.finish(fresh, "succeeded", result)
-                    continue
-                # M3/M9: two ways a run can spin without finishing. A stall is an
-                # unchanged checkpoint with nothing outstanding; an oscillation is a
-                # cycle that keeps revisiting states it has already seen. Fail both with
-                # a specific code instead of letting the run burn its whole budget.
-                stall, oscillating = self.stalls.observe(row["id"], progress_token(checkpoint), self._outstanding(fresh), awaiting_retry(checkpoint))
-                trace("run", "step.wait", run_id=row["id"], stall=stall, oscillating=oscillating,
-                      outstanding=self._outstanding(fresh))
-                if stall >= STALL_LIMIT:
-                    self._cancel_work(row)
-                    self.finish(row, "failed", error={"code": "LOOP_NO_PROGRESS",
-                                                      "message": "executor made no observable progress"})
-                elif oscillating:
-                    self._cancel_work(row)
-                    self.finish(row, "failed", error={"code": "LOOP_OSCILLATING",
-                                                      "message": "executor revisited an earlier state without converging"})
+                    if row["parent_id"]:
+                        root_state = self.store.db.execute("SELECT state FROM runs WHERE id=?", (row["root_id"],)).fetchone()
+                        if root_state is None or root_state[0] in {"queued", "paused"}:
+                            continue
+                    elif row["state"] == "queued":
+                        occupied = self.store.db.execute("SELECT COUNT(*) FROM runs WHERE owner=? AND parent_id IS NULL AND state IN ('running','waiting','waiting_event','compensating')", (row["owner"],)).fetchone()[0]
+                        if occupied >= app["manifest"]["resources"].get("ai", {}).get("max_active_runs", MAX_ACTIVE_RUNS):
+                            continue
+                        self.store.db.execute("UPDATE runs SET state='running' WHERE id=?", (row["id"],))
+                        # The promotion has to be visible to the rest of this tick. Without
+                        # it the row still said `queued` here, the executor was handed that
+                        # stale state, and `save(row, checkpoint, row["state"])` wrote
+                        # `queued` back over the `running` the tick had just persisted.
+                        row["state"] = "running"
+                    if not self.platform.refs_valid(app, json.loads(row["refs"])):
+                        raise AiosError("SOURCE_REVOKED", "context source changed or authorization revoked")
+                    limit = app["manifest"]["resources"].get("ai", {}).get("max_active_runs", MAX_ACTIVE_RUNS)
+                    coordinator = row["kind"] in ("workflow", "team", "evaluation", "skill", "agent")
+                    if not coordinator and visited.get(row["owner"], 0) >= limit:
+                        continue
+                    if not coordinator:
+                        visited[row["owner"]] = visited.get(row["owner"], 0) + 1
+                    self.last_owner = row["owner"]
+                    if row["state"] == "waiting_event":
+                        continue
+                    request, checkpoint = json.loads(row["request"]), json.loads(row["checkpoint"])
+                    trace("run", "step.enter", run_id=row["id"], kind=row["kind"],
+                          state=row["state"], generation=row["generation"],
+                          iteration=checkpoint.get("iteration"))
+                    result = self.platform.step(app, row, request, checkpoint)
+                    # No `UPDATE runs SET updated=?` here.
+                    #
+                    # `save` stamps `updated` every time it writes, and `save` is how a step
+                    # persists everything it changed. A step that wrote nothing made no
+                    # progress, so bumping `updated` for it was a lie - and the lie cost an
+                    # fsync per run per tick, because the database runs `synchronous=FULL`.
+                    # With a queue of runs waiting on their model calls, that write was the
+                    # single most expensive thing the scheduler did: it was more than half
+                    # the tick's time, spent recording that nothing had happened.
+                    # `outstanding` is read *after* the step, from what the step persisted. A
+                    # step that starts a model call marks one outstanding in the same tick it
+                    # runs, so the pre-step value is stale by then - and a stale `False` paired
+                    # with a token the run has visited before is indistinguishable from an
+                    # A->B->A cycle, which is how a replayed model step was failed as
+                    # `LOOP_OSCILLATING` on the tick it should have recovered on.
+                    fresh = self.store.db.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
+                    if result is not WAIT:
+                        self.stalls.release(row["id"])
+                        self.finish(fresh, "succeeded", result)
+                        continue
+                    # M3/M9: two ways a run can spin without finishing. A stall is an
+                    # unchanged checkpoint with nothing outstanding; an oscillation is a
+                    # cycle that keeps revisiting states it has already seen. Fail both with
+                    # a specific code instead of letting the run burn its whole budget.
+                    stall, oscillating = self.stalls.observe(row["id"], progress_token(checkpoint), self._outstanding(fresh), awaiting_retry(checkpoint))
+                    trace("run", "step.wait", run_id=row["id"], stall=stall, oscillating=oscillating,
+                          outstanding=self._outstanding(fresh))
+                    if stall >= STALL_LIMIT:
+                        self._cancel_work(row)
+                        self.finish(row, "failed", error={"code": "LOOP_NO_PROGRESS",
+                                                          "message": "executor made no observable progress"})
+                    elif oscillating:
+                        self._cancel_work(row)
+                        self.finish(row, "failed", error={"code": "LOOP_OSCILLATING",
+                                                          "message": "executor revisited an earlier state without converging"})
             except AiosError as error:
                 if error.code == "RESOURCE_BUSY":
-                    self.store.db.execute("UPDATE runs SET updated=? WHERE id=?", (time.time(), row["id"]))
+                    # The run is legal and simply waiting for a slot. It has not made
+                    # progress, so `updated` is deliberately left alone: stamping it would
+                    # make a waiting run look like an advancing one, and it cost an fsync
+                    # per waiting run per tick - which, with a queue of runs waiting for
+                    # one busy application, was most of the scheduler's time.
                     continue
                 if error.code == "DEADLINE_EXCEEDED":
                     # One code, one state. The run's own deadline and the model call's lease

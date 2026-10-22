@@ -12,10 +12,8 @@ Contracts: 11-scheduling-and-learning.md §3.
 import json
 import time
 
-from ...agent.runs.engine import PERMISSIONS
 from ...infra.errors import integer, require, text
 from ...policy import permit
-from ...infra.database.store import encode
 
 # What learning is allowed to remember. Each is a strategy preference, never an authority.
 SIGNALS = {

@@ -65,6 +65,36 @@ class GuardrailUnitTests(unittest.TestCase):
             apply_guardrails([{"id": "reject_credential_echo", "stage": "output"}],
                              "output", "your api_key is sk-live-123")
 
+    def test_credential_echo_matches_a_credential_under_any_name(self):
+        """The word may be namespaced, and it may be the tail of a key name.
+
+        A credential that escaped upstream is not obliged to be called `password`.
+        `db_secret`, `user_password` and `authtoken` are all names a credential
+        travels under, and all of them have to be caught.
+        """
+        for value in ("password=hunter2", "db_secret=abc", "user_password",
+                      "authtoken=abc", "private_key material",
+                      "the credentials are below", "token: abc123",
+                      "no credentials here", "the secret sauce"):
+            with self.assertRaises(AiosError, msg="not blocked: %r" % value):
+                apply_guardrails([{"id": "reject_credential_echo", "stage": "output"}],
+                                 "output", value)
+
+    def test_credential_echo_does_not_block_words_that_merely_contain_one(self):
+        """A substring match blocked ordinary English, and a guardrail that fires on
+        ordinary English is a guardrail an operator switches off.
+
+        `tokenizer` is a model's vocabulary, `tokens_used` is a count, `secretary`
+        is a person and `tokenized` is an action. None of them is a credential, and
+        an answer that contains them is not a leak.
+        """
+        for value in ("The tokenizer is slow", "tokens_used: 512",
+                      "The secretary called", "I tokenized the text",
+                      "max_tokens", "a secretion of assets"):
+            self.assertEqual(
+                apply_guardrails([{"id": "reject_credential_echo", "stage": "output"}],
+                                 "output", value), value)
+
     def test_agent_and_dag_definitions_carry_governance_fields(self):
         agent({"instructions": "hi", "tools": [],
                "guardrails": [{"id": "require_non_empty_input", "stage": "input"}],

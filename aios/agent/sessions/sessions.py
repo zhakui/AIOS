@@ -42,18 +42,49 @@ class Sessions:
         require(row is not None, "NOT_FOUND", "session not found")
         return row
 
-    def get(self, app, session_id):
+    def _summary_refs(self, app, session_id):
+        """The refs a session's summary carries, as a list.
+
+        One place reads the row, so the answer is not read twice per turn - `get()`
+        needs it to decide whether the summary is still redacted, and `prepare()`
+        needs it to decide whether the summary's refs travel with the prompt.
+        """
+        row = self.store.db.execute(
+            "SELECT refs FROM session_summary_refs WHERE id=?", (session_id,)).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def get(self, app, session_id, summary_refs=None):
+        """A session, as its owner sees it.
+
+        `summary_refs` may be passed in by a caller that has already read the
+        summary's refs. It is a parameter rather than a second call because the two
+        callers that need them are `get()` itself - which has to know whether the
+        summary is still redacted - and `prepare()`, which calls `get()` and then
+        needs the same refs again. Reading the row twice answered the same question
+        twice, on every turn of every session that had a summary.
+        """
         row = self.row(app, session_id)
         state = self.store.db.execute("SELECT * FROM session_state WHERE id=?", (session_id,)).fetchone()
+        # A session whose deadline has passed is expired, whether or not the sweeper has
+        # got to it yet.
+        #
+        # The sweep in `tick` is what *records* the expiry, and it only runs on the
+        # scheduler's schedule. Reading the row back said `active` for a session that
+        # had been expired for however long the sweep had not yet run - so a caller that
+        # asked a session for its state was told it was live when it was not. The
+        # deadline is the truth; the sweep is bookkeeping.
+        expired = (state["state"] == "active" and state["expires"] <= time.time())
         messages = json.loads(row["messages"])
         for message in messages:
             if not self.refs_valid(app, message.get("refs", [])):
                 message["content"] = "[Source deleted or authorization revoked]"
                 message["redacted"] = True
-        summary_refs = self.store.db.execute("SELECT refs FROM session_summary_refs WHERE id=?", (session_id,)).fetchone()
-        summary = state["summary"] if not summary_refs or self.refs_valid(app, json.loads(summary_refs[0])) else "[Summary source deleted or authorization revoked]"
+        if summary_refs is None:
+            summary_refs = self._summary_refs(app, session_id)
+        summary = state["summary"] if not summary_refs or self.refs_valid(app, summary_refs) else "[Summary source deleted or authorization revoked]"
         return {"id": row["id"], "binding": json.loads(row["binding"]), "messages": messages,
-                "pending_task": row["pending"], "created": row["created"], "state": state["state"],
+                "pending_task": row["pending"], "created": row["created"],
+                "state": "expired" if expired else state["state"],
                 "expires_at": state["expires"], "revision": state["revision"], "summary": summary}
 
     def list(self, app, params):
@@ -183,13 +214,25 @@ class Sessions:
                 "session history full; create a new session")
         keep_last = integer(policy.get("compact_keep_last", 8), "compact_keep_last", 1, 32)
         messages = view["messages"]
-        cited = [m for m in messages if self._cite_bearing(m)]
-        plain = [m for m in messages if not self._cite_bearing(m)]
+        # Which messages survive, by *position*.
+        #
+        # The selection used to be made with `id(m)` - the memory address of the message
+        # dict - and the survivors were found by asking which messages shared an address
+        # with the kept ones. That is an identity that does not survive anything: one
+        # copy of the list and the same messages have different addresses, so the
+        # selection silently kept nothing and the compaction was a no-op that raised
+        # "nothing left to compact" instead of compacting.
+        #
+        # Positions are what the selection actually means - "the last N messages" -
+        # and they cannot drift.
+        cited = [i for i, m in enumerate(messages) if self._cite_bearing(m)]
+        plain = [i for i, m in enumerate(messages) if not self._cite_bearing(m)]
         cited_kept = min(len(cited), max(1, keep_last // 2))
-        keep_ids = {id(m) for m in cited[-cited_kept:]}
-        keep_ids |= {id(m) for m in plain[-(keep_last - cited_kept):]} if keep_last > cited_kept else set()
-        kept = [m for m in messages if id(m) in keep_ids]
-        dropped = [m for m in messages if id(m) not in keep_ids]
+        keep_positions = set(cited[-cited_kept:])
+        if keep_last > cited_kept:
+            keep_positions |= set(plain[-(keep_last - cited_kept):])
+        kept = [m for i, m in enumerate(messages) if i in keep_positions]
+        dropped = [m for i, m in enumerate(messages) if i not in keep_positions]
         require(dropped, "CONTEXT_LIMIT", "nothing left to compact")
         old_refs = self.store.db.execute(
             "SELECT refs FROM session_summary_refs WHERE id=?", (session_id,)).fetchone()
@@ -215,19 +258,21 @@ class Sessions:
         self.active(app, session_id)
         row = self.row(app, session_id)
         require(row["pending"] is None, "RESOURCE_BUSY", "session already has a pending turn")
-        view = self.get(app, session_id)
+        # The summary's refs are read once and carried through the call.
+        summary_refs = self._summary_refs(app, session_id)
+        view = self.get(app, session_id, summary_refs=summary_refs)
         # Compact first, then re-read: an over-budget session is recovered rather than
         # rejected, unless the application has switched auto_compact off.
         if len(view["messages"]) > 63 or len(encode(view["messages"]).encode()) > SESSION_BUDGET:
             self.auto_compact(app, session_id)
-            view = self.get(app, session_id)
+            # The compaction rewrites the summary's refs, so they are read again here.
+            summary_refs = self._summary_refs(app, session_id)
+            view = self.get(app, session_id, summary_refs=summary_refs)
         messages = [{"role": m["role"], "content": m["content"],
                      **({"refs": m["refs"]} if m.get("refs") and not m.get("redacted") else {})} for m in view["messages"]]
         if view["summary"]:
-            summary_row = self.store.db.execute("SELECT refs FROM session_summary_refs WHERE id=?", (session_id,)).fetchone()
-            refs = json.loads(summary_row[0]) if summary_row else []
             messages.insert(0, {"role": "user", "content": encode({"conversation_summary": view["summary"]}),
-                               **({"refs": refs} if self.refs_valid(app, refs) else {})})
+                               **({"refs": summary_refs} if self.refs_valid(app, summary_refs) else {})})
         messages.append({"role": "user", "content": prompt})
         require(len(messages) <= 63 and len(encode(messages).encode()) <= SESSION_BUDGET,
                 "CONTEXT_LIMIT", "session history full; create a new session")

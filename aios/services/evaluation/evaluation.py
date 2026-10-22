@@ -14,13 +14,9 @@ Two design points carry the weight:
   datasets is meaningless, so `compare` refuses it instead of reporting a plausible number.
 """
 import json
-import time
 
-from ...agent import definitions
-from ...agent.runs.engine import PERMISSIONS
-from ...infra.errors import AiosError, integer, require, text
+from ...infra.errors import integer, require, text
 from ...policy import permit
-from ...infra.database.store import encode
 from ..recording import row_view
 
 # A trend is a series of recorded evaluations; cap it so a long-lived installation cannot

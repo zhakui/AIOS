@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 
 
 def encode(value):
@@ -155,6 +156,8 @@ SCHEMA = """
     CREATE TABLE IF NOT EXISTS run_events(
         seq INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,root_id TEXT NOT NULL,
         owner TEXT NOT NULL,user_id TEXT NOT NULL,type TEXT NOT NULL,data TEXT NOT NULL,created REAL NOT NULL);
+    CREATE INDEX IF NOT EXISTS run_events_root ON run_events(root_id,seq);
+    CREATE INDEX IF NOT EXISTS run_events_owner ON run_events(owner);
     CREATE TABLE IF NOT EXISTS artifacts(
         id TEXT PRIMARY KEY,run_id TEXT NOT NULL,owner TEXT NOT NULL,user_id TEXT NOT NULL,
         name TEXT NOT NULL,content TEXT NOT NULL,refs TEXT NOT NULL,created REAL NOT NULL);
@@ -172,6 +175,11 @@ class Store:
 
     def __init__(self, path):
         self.lock = threading.RLock()
+        # How deep the *current thread* is inside a `transaction()` block. The connection is
+        # shared, so the depth has to be per thread: a second thread that opens a
+        # transaction must not be told it is nested, or its COMMIT would end the first
+        # thread's transaction and half of that thread's writes would be rolled back.
+        self._depth = threading.local()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -235,10 +243,71 @@ class Store:
         self.db.execute("INSERT OR IGNORE INTO installations VALUES(?,?,?,'local',?)", (installation_id, application_id, user_id, time.time()))
 
     def event(self, kind, data, app_id=None, user_id=None):
-        self.db.execute("INSERT INTO events(app_id,user_id,type,data,created) VALUES(?,?,?,?,?)",
-                        (app_id, user_id, kind, encode(data), time.time()))
-        # Bounded replay log. Consumers detect gaps using oldest_cursor.
-        self.db.execute("DELETE FROM events WHERE seq <= (SELECT MAX(seq)-10000 FROM events)")
+        # The lock is taken here rather than trusted from the caller. `ResourceBroker`
+        # emits through this same function from code that does not hold the lock, and an
+        # INSERT into `events` that interleaves with another thread's write on the shared
+        # connection is how a WAL file ends up inconsistent.
+        with self.lock:
+            self.db.execute("INSERT INTO events(app_id,user_id,type,data,created) VALUES(?,?,?,?,?)",
+                            (app_id, user_id, kind, encode(data), time.time()))
+            # Bounded replay log. Consumers detect gaps using oldest_cursor.
+            self.db.execute("DELETE FROM events WHERE seq <= (SELECT MAX(seq)-10000 FROM events)")
+
+    @contextmanager
+    def transaction(self):
+        """Run a block as one atomic unit on the shared connection.
+
+        The platform keeps a single `sqlite3.Connection` and serializes access with one
+        lock. A transaction opened by hand - `BEGIN IMMEDIATE` ... `COMMIT` - is only
+        atomic if the *whole* block runs under that same lock. Where it did not, two
+        threads could have a transaction open at once on one connection, and the second
+        `BEGIN` either raised "cannot start a transaction within a transaction" or, worse,
+        interleaved its writes into the first thread's transaction and committed them
+        together. The database then held half of one operation and half of another, and
+        the next `PRAGMA integrity_check` reported a malformed image.
+
+        This context manager owns the transaction so the lock and the transaction are
+        always opened and closed together:
+
+        * the lock is held for the whole block, so no other thread can write mid-transaction;
+        * the transaction is re-entrant *per thread* - a nested `transaction()` joins the
+          outer one instead of issuing a second `BEGIN`, which SQLite would refuse;
+        * only the thread that opened the transaction commits or rolls it back, so a
+          rollback caused by an inner block cannot discard an outer block's writes;
+        * the transaction is `IMMEDIATE`, so the write lock is taken up front rather than
+          part way through, which is what makes two concurrent writers fail fast at
+          `BEGIN` instead of half way through their statements.
+
+        The lock is an RLock, so a caller that already holds it is unaffected.
+        """
+        depth = getattr(self._depth, "value", 0)
+        with self.lock:
+            if depth:
+                # Already inside a transaction on this thread: join it. The outermost
+                # block owns the COMMIT.
+                self._depth.value = depth + 1
+                try:
+                    yield self.db
+                finally:
+                    self._depth.value = depth
+                return
+            self.db.execute("BEGIN IMMEDIATE")
+            self._depth.value = 1
+            try:
+                yield self.db
+            except Exception:
+                self._depth.value = 0
+                try:
+                    self.db.execute("ROLLBACK")
+                except sqlite3.Error:
+                    # The transaction was already gone - SQLite rolled it back itself, or
+                    # a nested failure ended it. Re-raising the original error is what
+                    # matters; a rollback failure must not replace it.
+                    pass
+                raise
+            else:
+                self._depth.value = 0
+                self.db.execute("COMMIT")
 
     def close(self):
         self.db.close()

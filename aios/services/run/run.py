@@ -8,7 +8,6 @@ The class forwards every attribute of the bus, so a method here reads
 """
 
 import json
-import time
 
 from ...agent.runs import TERMINAL
 from ...infra.errors import AiosError, require

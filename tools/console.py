@@ -1,7 +1,22 @@
 """Local operator console for AIOS runtimes.
 
-    python -m tools.console --token-file .aios/admin.token
+    # 1. a Core, with a vehicle adapter so applications can reach the foreground
+    python -m aios --home .aios serve --simulate-vehicle --port 8765 \
+        --models-config .aios/models.json
+
+    # 2. the console, holding an *application* credential
+    python -m tools.console --token-file .aios/chat-demo.token
     # then open http://127.0.0.1:8766
+
+The credential must belong to an application, not to the administrator. The console reads
+an application's runs, and an administrator credential resolves to no application at all:
+`run.list` then fails with a bare `INTERNAL` - the Core cannot tell "this caller has no
+app" from "this call went wrong", and the console is left showing nothing with no reason.
+An application credential is also the one that matches what the operator is looking at: that
+app's runs, that app's sessions.
+
+The application must be in the foreground to answer at all; a stopped application answers
+`INVALID_STATE`, which is the platform refusing to serve an app it has not brought up.
 
 Why this is a separate server rather than pages served by `aios serve`:
 

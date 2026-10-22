@@ -22,4 +22,5 @@ from .schema_rules import schema_check, schema_validate
 
 __all__ = ["Assets", "Approvals", "Hooks", "GUARDRAILS", "REDACTED_FIELDS", "STAGES",
            "apply_guardrails", "digest", "permit", "readable", "redact", "schema_check",
-           "schema_validate", "sharing", "state_budget", "uid", "validate_guardrails"]
+           "schema_validate", "sharing", "state_budget", "state_bytes", "uid",
+           "validate_guardrails"]

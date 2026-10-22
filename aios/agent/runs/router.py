@@ -314,10 +314,6 @@ class Router:
             # would ask the model to continue from nothing, and burn the remaining rounds on
             # it. The partial answer is already in `carried_text`, and `_model` keeps it.
             return False
-            # Nothing to continue. The carried text stays put: it is what the caller needs
-            # to be handed this step's whole answer, and clearing it here would drop the
-            # first half of a completed continuation on the floor.
-            return False
 
         # The event carries the shape of the truncation and never the text: this is the
         # user's data, and an event table that accumulated every answer would be a second

@@ -20,7 +20,6 @@ it is written.** Splitting is triggered by `finish_reason == "length"` and by no
 """
 import json
 
-from ...infra.errors import require
 from . import split
 
 # A single subtask's output above this goes to an artifact instead of the checkpoint: the

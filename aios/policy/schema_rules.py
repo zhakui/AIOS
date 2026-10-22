@@ -9,7 +9,6 @@ not expressible by delegating to `jsonschema` alone:
 * **Bounded.** Depth and encoded size are capped, because a schema is stored, digested
   and re-walked on every call.
 """
-import json
 
 from ..infra.database.store import encode
 from ..infra.errors import AiosError, require

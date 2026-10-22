@@ -94,7 +94,6 @@ class DegradationTests(unittest.TestCase):
 
     def _wait(self, run_id):
         return wait_settled(self.core, lambda: self.core.dispatch(self.token, "run.get", {"run_id": run_id}), ("succeeded", "failed", "cancelled", "timed_out", "interrupted"), what=run_id)
-        self.fail("run did not finish: " + str(row))
 
     def _run(self, endpoint, agent_id, key):
         run = self.core.dispatch(self.token, "agent.run",

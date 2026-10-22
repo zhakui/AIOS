@@ -7,7 +7,6 @@ The class forwards every attribute of the bus, so a method here reads
 `self.runs` or `self.permit` exactly as it did before it moved.
 """
 
-import time
 
 from ...infra.errors import AiosError
 
