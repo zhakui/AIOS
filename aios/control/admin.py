@@ -329,6 +329,11 @@ class Admin:
                    "active_model_workers": len(self.core.runtime.active),
                    "active_network_workers": len(self.core.network.active),
                    "leases": len(self.core.broker.leases), "managed_processes": len(self.core.supervisor.processes),
+                   # Per-process budget enforcement source (systemd/rlimit/unavailable, DDS-047):
+                   # "a cap was requested" must not read as "a cap is in force".
+                   "process_budgets": {app_id: info.get("budget_source")
+                                       for app_id, info in sorted(self.core.supervisor.processes.items())
+                                       if info.get("budget_source")},
                    # Crossing the run-history cap now evicts the oldest terminal work rather
                    # than refusing, so the cap is still a bound but not a denial of service.
                    # That makes deletion an ordinary, invisible event unless it is counted.

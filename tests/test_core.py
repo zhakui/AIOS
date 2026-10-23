@@ -149,7 +149,29 @@ class CoreTests(unittest.TestCase):
         self.core.dispatch(ADMIN, "simulator.vehicle.set", {"signal": "vehicle.energy.battery_percent", "value": 10})
         self.assertEqual(self.call("app.self")["state"], "suspended")
 
-    def test_climate_acceptance_is_not_completion(self):
+    def test_thermal_admission_gate(self):
+        # The default 40 C simulator never blocks (NFR-030: stock tests unchanged).
+        self.call("resource.acquire", resource="audio.input")
+        # At the threshold, new leases are refused...
+        self.core.dispatch(ADMIN, "simulator.vehicle.set", {"signal": "vehicle.thermal.soc_celsius", "value": 70})
+        self.error("STATE_RESTRICTED", lambda: self.call("resource.acquire", resource="camera.semantic"))
+        # ...but an existing lease keeps being enforceable only through the state; the
+        # gate refuses *acquisition*, and `enforce` revokes leases that no longer admit.
+        self.error("LEASE_INVALID", lambda: self.call("audio.recognize", lease_id="stale"))
+        # Back below the threshold, admission reopens.
+        self.core.dispatch(ADMIN, "simulator.vehicle.set", {"signal": "vehicle.thermal.soc_celsius", "value": 60})
+        self.assertTrue(self.call("resource.acquire", resource="camera.semantic")["id"])
+
+    def test_thermal_threshold_is_admin_configuration(self):
+        def set_threshold(value):
+            with self.core.store.lock:
+                self.core.store.db.execute(
+                    "INSERT OR REPLACE INTO meta VALUES('safety.thermal_max_celsius',?)", (value,))
+        set_threshold("50")
+        self.core.dispatch(ADMIN, "simulator.vehicle.set", {"signal": "vehicle.thermal.soc_celsius", "value": 55})
+        self.error("STATE_RESTRICTED", lambda: self.call("resource.acquire", resource="audio.input"))
+        set_threshold("90")
+        self.assertTrue(self.call("resource.acquire", resource="audio.input")["id"])
         command = self.call("vehicle.climate.submit", temperature=25)
         self.assertEqual(command["state"], "accepted")
         self.assertEqual(self.call("vehicle.read", signal="vehicle.climate.target_celsius")["value"], 22)

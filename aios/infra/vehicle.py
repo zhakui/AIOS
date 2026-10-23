@@ -21,6 +21,10 @@ SIGNAL_PERMISSIONS = {
     "vehicle.location.latitude": "vehicle.location.read",
     "vehicle.location.longitude": "vehicle.location.read",
     "vehicle.climate.target_celsius": "vehicle.climate.read",
+    # Thermal admission gate input (DDS-049). The SoC junction temperature is what
+    # "too hot to start more inference safely" is measured with; admitting on it keeps
+    # the gate on the same grant ("vehicle.state.read") as every other policy read.
+    "vehicle.thermal.soc_celsius": "vehicle.state.read",
 }
 
 __all__ = ["SIGNAL_PERMISSIONS", "VehicleAdapter"]

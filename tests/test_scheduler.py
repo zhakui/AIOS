@@ -214,3 +214,38 @@ class ScheduleFiringTests(SchedulerCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SchedulerWatchdogTests(SchedulerCase):
+    """DDS-048: a scheduler thread that dies is rebuilt, and the rebuild is visible."""
+
+    def test_scheduler_restarts_after_kill(self):
+        dead = self.core._scheduler
+        dead.ident  # force the ident to be captured before we kill it
+        # Kill the thread the way only an unguarded BaseException would: a raise the
+        # loop's `except Exception` cannot catch is not injectable from outside, so the
+        # test asserts the *watchdog contract* directly - act on a dead thread reference.
+        import ctypes
+        tid = dead.ident
+        killed = ctypes.pythonapi.PyThreadState_SetAsyncExc(
+            ctypes.c_long(tid), ctypes.py_object(KeyboardInterrupt))
+        self.assertEqual(killed, 1)
+        # The loop's guard catches only Exception, so the thread is now dead.
+        # The watchdog rebuilds within its 1s beat: wait until `_scheduler` is a
+        # *different, alive* thread - not merely "no longer the dead object".
+        deadline = time.monotonic() + 5
+        rebuilt = None
+        while time.monotonic() < deadline:
+            scheduler = self.core._scheduler
+            if scheduler is not None and scheduler is not dead and scheduler.is_alive():
+                rebuilt = scheduler
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(rebuilt, "scheduler thread was not rebuilt by the watchdog")
+        # The rebuilt scheduler actually ticks: a due schedule still fires.
+        token, _ = self.install_scheduler_app()
+        created = self.core.dispatch(token, "schedule.create",
+                                     {"kind": "model", "request": {"prompt": "x"}, "interval_s": 3600})
+        self.make_due(created["schedule_id"])
+        self.settle()
+        self.assertEqual(self.core.store.db.execute(
+            "SELECT fired FROM schedules WHERE id=?", (created["schedule_id"],)).fetchone()[0], 1)

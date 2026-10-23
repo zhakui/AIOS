@@ -38,8 +38,12 @@ class Supervisor:
         if manifest["runtime"]["type"] == "android":
             require(not enforced, "NOT_SUPPORTED", "Android guest does not expose AIOS per-process cgroup budgets")
             return
-        require(not enforced or self.mode == "systemd", "NOT_SUPPORTED",
-                "declared process budgets require systemd hosting: " + ",".join(sorted(enforced)))
+        # Development hosting can now honor budget manifests: the process guardian applies
+        # POSIX rlimits where the platform allows (DDS-047). What each budget field maps
+        # to - and which ones a platform refuses - is reported per process in metrics
+        # (`budget_source`), never silently assumed.
+        require(not enforced or self.mode in ("systemd", "development"), "NOT_SUPPORTED",
+                "declared process budgets require systemd or development hosting: " + ",".join(sorted(enforced)))
 
     def token_path(self, app_id):
         return self.root / "credentials" / (app_id + ".token")
@@ -86,10 +90,30 @@ class Supervisor:
             env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ}
             env.update({"AIOS_ENDPOINT": self.endpoint, "AIOS_TOKEN_FILE": str(credential),
                         "PYTHONPATH": str(Path(__file__).resolve().parents[1]), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+            # Budgets travel to the guardian as AIOS_BUDGET_* env vars rather than argv:
+            # they are operating instruction, not identity, and env survives the arg list
+            # being shell-inspected. With a budget the guardian writes one readiness line
+            # ("field=source,...") to stderr - the child shares the guardian's stdout, so
+            # stderr is the only channel that is the guardian's alone. Reading the line
+            # back is what keeps metrics honest: they report what the platform enforced,
+            # never what was asked (DDS-047).
+            resources = app["manifest"]["resources"]
+            budgeted = [key for key in ("memory_limit_mb", "cpu_quota_percent", "tasks_limit")
+                        if key in resources]
+            if budgeted:
+                env.update({"AIOS_BUDGET_" + key.upper(): str(resources[key]) for key in budgeted})
             process = subprocess.Popen([sys.executable, str(_process_host()), *command], cwd=release["path"], env=env,
                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL, start_new_session=os.name != "nt")
-            self.processes[app["id"]] = {"process": process, "pid": process.pid}
+                                       stderr=subprocess.PIPE, start_new_session=os.name != "nt")
+            applied = {}
+            if budgeted:
+                line = process.stderr.readline().decode("utf-8", "replace").strip()
+                for field in line.split(","):
+                    key, _, value = field.partition("=")
+                    if key in budgeted and value in ("rlimit", "unavailable"):
+                        applied[key] = value
+            self.processes[app["id"]] = {"process": process, "pid": process.pid,
+                                         "budget_source": applied or None}
         else:
             require(not any("{token_file}" in a for a in args), "INVALID_ARGUMENT",
                     "systemd apps must read AIOS credentials from CREDENTIALS_DIRECTORY")
@@ -121,7 +145,8 @@ class Supervisor:
     def status(self, app_id):
         info = self.processes.get(app_id)
         return {"managed": info is not None, "pid": info.get("pid") if info else None,
-                "unit": info.get("unit") if info else None, "host": "android-guest" if info and info.get("android") else self.mode}
+                "unit": info.get("unit") if info else None, "host": "android-guest" if info and info.get("android") else self.mode,
+                "budget_source": info.get("budget_source") if info else None}
 
     def stop(self, app_id):
         info = self.processes.get(app_id)

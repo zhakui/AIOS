@@ -19,6 +19,16 @@ class VehicleRouter:
                 "STATE_RESTRICTED", "reference camera policy requires parked vehicle")
         require(not (profile in ("background", "idle") and self.vehicle_value("vehicle.energy.battery_percent") < 20),
                 "STATE_RESTRICTED", "background work disabled at low battery")
+        # Thermal gate (DDS-049): above the configured SoC temperature no new admission
+        # takes on more heat. Only *new* leases are refused - running work is left alone,
+        # because evicting in-flight inference to cool down a fraction of a degree trades
+        # a user-visible stall for a negligible thermal margin. The threshold is admin
+        # configuration, not code, so an OEM tune does not ship a new build.
+        threshold = self.core.store.db.execute(
+            "SELECT value FROM meta WHERE key='safety.thermal_max_celsius'").fetchone()
+        require(self.vehicle_value("vehicle.thermal.soc_celsius") <
+                (float(threshold[0]) if threshold else 70.0),
+                "STATE_RESTRICTED", "thermal admission gate: SoC at or above configured maximum")
 
     def vehicle_value(self, signal):
         # Traced before the read because a read on an unattached vehicle raises, and the

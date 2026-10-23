@@ -33,6 +33,9 @@ class SimulatedVehicle:
             "vehicle.location.latitude": 31.2304,
             "vehicle.location.longitude": 121.4737,
             "vehicle.climate.target_celsius": 22.0,
+            # Below the default admission threshold (70 C) so a simulated vehicle
+            # never blocks inference out of the box (NFR-030).
+            "vehicle.thermal.soc_celsius": 40.0,
         }
         self.commands = {}
         self.updated = time.time()
@@ -77,6 +80,7 @@ class SimulatedVehicle:
                 "vehicle.location.latitude": (-90, 90),
                 "vehicle.location.longitude": (-180, 180),
                 "vehicle.climate.target_celsius": (16, 30),
+                "vehicle.thermal.soc_celsius": (0, 125),
             }
             low, high = ranges[signal]
             require(type(value) in (int, float) and low <= value <= high,

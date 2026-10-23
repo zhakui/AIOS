@@ -195,6 +195,28 @@ class Core:
         # A host that also wants to drive the scheduler by hand can still call `tick()`;
         # the tick lock makes sure the two never step the same run at the same time.
         self.start()
+        # A dead scheduler thread must not stay dead (DDS-048).
+        #
+        # The loop guards every iteration, but `BaseException` outside a pass - a
+        # thread killed at interpreter teardown, or memory exhaustion that unwinds
+        # between passes - is not an `Exception`. `start()` refuses to start a second
+        # thread while `self._scheduler` holds the dead one, so the platform stops
+        # progressing while the HTTP server keeps answering. The watchdog is the third
+        # line: it only acts when `is_alive()` says the thread is gone, so it cannot
+        # race the tick (it takes no lock the loop holds).
+        self._watchdog = threading.Thread(target=self._watchdog_loop, name="aios-watchdog", daemon=True)
+        self._watchdog.start()
+
+    def _watchdog_loop(self):
+        while not self.closing:
+            time.sleep(1.0)
+            scheduler = self._scheduler
+            if self.closing or scheduler is None or scheduler.is_alive():
+                continue
+            LOG.error("scheduler thread died; restarting (watchdog)")
+            trace("lifecycle", "scheduler.restart", pid=scheduler.ident)
+            self._scheduler = None
+            self.start()
 
     def close(self):
         # How many runs were still in flight when the platform stopped.
@@ -216,6 +238,10 @@ class Core:
             pending = -1          # a second close, or a store already gone
         trace("lifecycle", "core.closed", runs=pending)
         self.closing = True
+        # The watchdog is stopped before the scheduler: it would otherwise see the
+        # joined thread still in `self._scheduler` and rebuild what close is tearing down.
+        if getattr(self, "_watchdog", None) is not None and self._watchdog.is_alive():
+            self._watchdog.join(timeout=2.0)
         # The scheduler is stopped before the subsystems it drives are closed, so it
         # cannot be half way through a tick when the store goes away.
         if self._scheduler is not None:

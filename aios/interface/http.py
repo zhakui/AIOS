@@ -80,6 +80,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if urllib.parse.urlsplit(self.path).path == "/v1/packages":
                 return self._upload_package()
+            if urllib.parse.urlsplit(self.path).path == "/v1/stream":
+                return self._stream()
             if self.path != "/v1/rpc":
                 raise AiosError("NOT_FOUND", "endpoint not found")
             if self.headers.get("Transfer-Encoding"):
@@ -124,6 +126,34 @@ class Handler(BaseHTTPRequestHandler):
             LOG.exception("Unhandled RPC failure")
             self._send(500, {"id": request_id, "api_version": "1",
                               "error": {"code": "INTERNAL", "message": "internal service error"}})
+
+    def _stream(self):
+        """POST /v1/stream: hand the connection to the SSE module (DDS-045).
+
+        Body parsing and auth stay here so the error mapping above is the only one;
+        the stream module owns only the frame loop.
+        """
+        auth = self.headers.get_all("Authorization", [])
+        if len(auth) != 1 or not auth[0].startswith("Bearer "):
+            raise AiosError("UNAUTHENTICATED", "Bearer credential required")
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not lengths[0].isdigit() or self.headers.get("Transfer-Encoding"):
+            raise AiosError("INVALID_ARGUMENT", "one fixed Content-Length required")
+        length = int(lengths[0])
+        if not 0 <= length <= MAX_BODY:
+            raise AiosError("INVALID_ARGUMENT", "request body must be 0..1048576 bytes")
+        if self.headers.get_content_type() != "application/json":
+            raise AiosError("INVALID_ARGUMENT", "Content-Type must be application/json")
+        raw = self.rfile.read(length) if length else b""
+        try:
+            body = json.loads(raw) if raw else {}
+        except ValueError as error:
+            raise AiosError("INVALID_ARGUMENT", "invalid JSON body") from error
+        from .stream import stream_response
+        # The stream writes frames for as long as the client stays connected - longer
+        # than the 10s read timeout in `setup()`, which is about reads, not writes.
+        self.connection.settimeout(None)
+        stream_response(self, self.server.core, auth[0][7:], body)
 
     def _upload_package(self):
         auth = self.headers.get_all("Authorization", [])
