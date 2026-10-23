@@ -128,7 +128,7 @@ def dataset(definition):
     require(isinstance(cases, list) and 1 <= len(cases) <= 64, "INVALID_ARGUMENT", "dataset requires 1..64 cases")
     for index, case in enumerate(cases):
         require(isinstance(case, dict), "INVALID_ARGUMENT", "each case must be an object")
-        require(set(case) <= {"name", "input", "contains", "not_contains", "output_schema"},
+        require(set(case) <= {"name", "input", "contains", "not_contains", "output_schema", "judge"},
                 "INVALID_ARGUMENT", "unknown case field")
         if "name" in case:
             text(case["name"], "case.name", 128)
@@ -138,7 +138,16 @@ def dataset(definition):
                 require(isinstance(case[field], list) and len(case[field]) <= 8
                         and all(isinstance(x, str) for x in case[field]),
                         "INVALID_ARGUMENT", "case %s must be a list of strings" % field)
-        require(case.get("contains") or case.get("not_contains") or case.get("output_schema"),
+        if "judge" in case:
+            judge = case["judge"]
+            require(isinstance(judge, dict) and set(judge) <= {"judge_prompt", "min_score"},
+                    "INVALID_ARGUMENT", "judge must declare judge_prompt and optional min_score")
+            # The judge prompt is the one string that goes to a model as-is; bound it so a
+            # dataset cannot be a vehicle for an arbitrarily large model call.
+            text(judge.get("judge_prompt", ""), "judge_prompt", 4096)
+            require(judge.get("judge_prompt", ""), "INVALID_ARGUMENT", "judge_prompt is required when judge is declared")
+            require(0.0 <= judge.get("min_score", 0.7) <= 1.0, "INVALID_ARGUMENT", "min_score must be 0..1")
+        require(case.get("contains") or case.get("not_contains") or case.get("output_schema") or case.get("judge"),
                 "INVALID_ARGUMENT", "a case needs at least one assertion")
         if "output_schema" in case:
             schema_check(case["output_schema"])

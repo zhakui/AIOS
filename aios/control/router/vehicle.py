@@ -7,6 +7,7 @@ the vehicle at all, so they live beside the dispatcher that applies them.
 from ...infra.database.store import encode
 from ...infra.errors import AiosError, require, text
 from ...infra.trace import trace
+from ...infra.vehicle import VSS_REGISTRY
 
 
 class VehicleRouter:
@@ -68,6 +69,14 @@ class VehicleRouter:
             require(permission is not None, "NOT_FOUND", "unknown signal")
             self.core._permit(app, permission)
             return self.core.vehicle.read(signal)
+        if method == "vehicle.vss_map":
+            # The COVESA VSS mapping (DDS-051). Same grant as vehicle.read: the table
+            # describes signals an adapter could read, not a reading of this vehicle.
+            # An adapter may override paths (contracts/04); this build returns the
+            # registry itself - the override hook is declared but not wired.
+            for permission in ("vehicle.state.read", "vehicle.energy.read"):
+                self.core._permit(app, permission)
+            return {"mapping": VSS_REGISTRY, "spec": "COVESA VSS", "adapter": self.core.vehicle.name}
         if method == "vehicle.climate.submit":
             self.core._permit(app, "vehicle.climate.write")
             require(self.vehicle_value("vehicle.state.ignition"), "STATE_RESTRICTED", "ignition is off")

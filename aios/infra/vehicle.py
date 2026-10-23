@@ -27,7 +27,31 @@ SIGNAL_PERMISSIONS = {
     "vehicle.thermal.soc_celsius": "vehicle.state.read",
 }
 
-__all__ = ["SIGNAL_PERMISSIONS", "VehicleAdapter"]
+# Platform signal -> COVESA VSS (Vehicle Signal Specification) semantics (DDS-051).
+#
+# The mapping is the OEM integration contract from contracts/04: an adapter vendor reads
+# this table to wire their bus to the platform's vocabulary, and an application that needs
+# to speak VSS to a downstream service asks `vehicle.vss_map` instead of hardcoding one.
+# unit/min/max are the VSS-side physical meaning of the *platform* signal's value.
+VSS_REGISTRY = {
+    "vehicle.state.speed_kph": {"path": "Vehicle.Speed", "unit": "km/h", "min": 0, "max": 350},
+    "vehicle.state.ignition": {"path": "Vehicle.Powertrain.CombustionEngine.IsRunning",
+                               "unit": "boolean", "min": 0, "max": 1},
+    "vehicle.energy.battery_percent": {"path": "Vehicle.Powertrain.TractionBattery.StateOfCharge.Current",
+                                       "unit": "percent", "min": 0, "max": 100},
+    "vehicle.energy.range_km": {"path": "Vehicle.Powertrain.TractionBattery.Range",
+                                "unit": "km", "min": 0, "max": 2000},
+    "vehicle.location.latitude": {"path": "Vehicle.CurrentLocation.Latitude",
+                                  "unit": "degrees", "min": -90, "max": 90},
+    "vehicle.location.longitude": {"path": "Vehicle.CurrentLocation.Longitude",
+                                   "unit": "degrees", "min": -180, "max": 180},
+    "vehicle.climate.target_celsius": {"path": "Vehicle.Cabin.HVAC.Standalone.Temp",
+                                       "unit": "Celsius", "min": 16, "max": 30},
+    "vehicle.thermal.soc_celsius": {"path": "Vehicle.Chassis.Axle.Thermal.SocTemperature",
+                                    "unit": "Celsius", "min": 0, "max": 125},
+}
+
+__all__ = ["SIGNAL_PERMISSIONS", "VSS_REGISTRY", "VehicleAdapter"]
 
 
 class VehicleAdapter(Protocol):

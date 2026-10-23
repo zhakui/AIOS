@@ -46,6 +46,7 @@ from ..policy import Approvals, Hooks
 from ..agent.prompts import PromptDocuments
 from ..services.objects.index import VectorIndex
 from ..infra.catalog import METHOD_INDEX, OPERATOR_PREFIXES, contract_info
+from ..infra.idl import build_idl
 from ..services.bus import Bus
 from ..services.media.media import Media
 from ..agent.workflow.root import WorkflowRoot
@@ -370,6 +371,10 @@ class Core:
                                     "documents": sorted(self._prompt_documents())}}
             if method == "system.contracts":
                 return contract_info()
+            if method == "system.idl":
+                # Machine-consumable method input schemas, generated from the same
+                # catalog `system.contracts` describes in prose (DDS-052).
+                return build_idl()
             require(app is not None, "PERMISSION_DENIED", "application credential required")
             return self._app_call(app, method, params)
 

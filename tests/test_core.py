@@ -172,6 +172,31 @@ class CoreTests(unittest.TestCase):
         self.error("STATE_RESTRICTED", lambda: self.call("resource.acquire", resource="audio.input"))
         set_threshold("90")
         self.assertTrue(self.call("resource.acquire", resource="audio.input")["id"])
+
+    def test_vehicle_vss_map(self):
+        mapping = self.call("vehicle.vss_map")
+        self.assertEqual(mapping["spec"], "COVESA VSS")
+        speed = mapping["mapping"]["vehicle.state.speed_kph"]
+        self.assertEqual(speed["path"], "Vehicle.Speed")
+        self.assertEqual(speed["unit"], "km/h")
+        # Every platform signal has a VSS row; nothing more, nothing less.
+        from aios.infra.vehicle import SIGNAL_PERMISSIONS, VSS_REGISTRY
+        self.assertEqual(set(mapping["mapping"]), set(SIGNAL_PERMISSIONS))
+        self.assertEqual(set(VSS_REGISTRY), set(SIGNAL_PERMISSIONS))
+
+    def test_system_idl_covers_catalog(self):
+        idl = self.core.dispatch(ADMIN, "system.idl", {})
+        from aios.infra.catalog import METHOD_INDEX
+        self.assertEqual(set(idl), set(METHOD_INDEX))
+        generate = idl["ai.generate"]
+        self.assertEqual(generate["properties"]["prompt"]["type"], "string")
+        self.assertEqual(generate["properties"]["idempotency_key"]["type"], "string")
+        self.assertIn("prompt", generate["required"])
+        # A param the heuristics cannot name stays {} - unknown, never guessed.
+        self.assertEqual(idl["vehicle.climate.submit"]["properties"]["temperature"],
+                         {"type": "number", "minimum": 16, "maximum": 30})
+        self.assertEqual(idl["memory.query"]["properties"], {})
+        self.assertEqual(idl["vehicle.read"]["properties"]["signal"]["type"], "string")
         command = self.call("vehicle.climate.submit", temperature=25)
         self.assertEqual(command["state"], "accepted")
         self.assertEqual(self.call("vehicle.read", signal="vehicle.climate.target_celsius")["value"], 22)

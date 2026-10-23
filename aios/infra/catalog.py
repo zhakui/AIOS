@@ -48,6 +48,7 @@ METHODS = [
     method("system.info", None),
     method("system.support", None, (), "reports the actual backend and what this build supports"),
     method("system.contracts", None, (), "the whole method catalog, unfiltered"),
+    method("system.idl", None, (), "generated method-level input schemas (JSON schema)"),
     method("app.self", None),
     method("app.transition", None, ("state",), "lifecycle transition; background apps must declare it"),
     method("capabilities.list", None),
@@ -88,6 +89,8 @@ METHODS = [
     method("vehicle.climate.submit", "vehicle.climate.write", ("temperature",),
            "submits a climate command; accepted is not succeeded"),
     method("vehicle.command.get", "vehicle.climate.write", ("command_id",), NONE),
+    method("vehicle.vss_map", ("vehicle.state.read", "vehicle.energy.read"), (),
+           "the COVESA VSS mapping of the platform signal vocabulary", "04"),
 
     # --- private storage and derived knowledge ---
     method("storage.put", "storage.private", ("key", "value"), "writes the caller's private JSON object"),

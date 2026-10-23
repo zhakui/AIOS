@@ -106,6 +106,11 @@ def parser():
     probe.add_argument("--serial", required=True)
     probe.add_argument("--user", type=int, default=0)
     probe.add_argument("--adb", default="adb")
+    selfhost = commands.add_parser("selfhost", help="ingest governance documents into this state's knowledge")
+    selfhost.add_argument("--query", default=None,
+                          help="after ingesting, run one governance retrieval (acceptance probe)")
+    selfhost.add_argument("--root", type=Path, default=None,
+                          help="repository root holding contracts/ and docs/requirements/ (default: this checkout)")
     return root
 
 
@@ -221,6 +226,17 @@ def run(args):
                 raise ValueError("replay only accepts simulator methods")
             results.append(client.call(step["method"], step.get("params", {})))
         return results
+    if args.command == "selfhost":
+        # Self-hosting runs against this state's own Core (DDS-054): the platform is
+        # its own first knowledge tenant, not a remote client of itself. One Core for
+        # both steps - a second Core would be a second connection to the same database.
+        from ..selfhost import selfhost, governance_retrieve
+        core = Core(Path(args.home) / "core.db", token, simulate_vehicle=True)
+        report = selfhost(core, token, root=args.root)
+        if args.query:
+            report["retrieval"] = governance_retrieve(core, report["token"], args.query)
+        core.close()
+        return report
 
 
 def _capabilities(client, args):
