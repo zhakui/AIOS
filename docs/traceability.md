@@ -221,6 +221,8 @@
 | SYS-019 | ARC-022 | DDS-039 | `aios/control/core.py::Core.tick` | `tests/test_platform.py::test_a_failing_pass_does_not_take_the_scheduler_down` |
 | NFR-022 | ARC-022 | DDS-039 | `aios/control/core.py::Core._loop` | `tests/test_platform.py::test_a_failure_outside_the_sweeps_still_does_not_take_the_scheduler_down` |
 | NFR-022 | ARC-022 | DDS-039 | `aios/control/core.py::Core._scheduler_failed` | `tests/test_catalog.py::test_every_dispatched_literal_is_catalogued` |
+| SYS-019 | ARC-022 | DDS-040 | `aios/services/isolate/parser_worker.py::main` | `tests/test_platform.py::test_the_pdf_worker_extracts_text_on_this_platform` |
+| NFR-022 | ARC-022 | DDS-040 | `aios/services/isolate/parser_worker.py::main` | `tests/test_platform.py::test_pdf_docx_parsers_and_summary_lineage` |
 
 
 

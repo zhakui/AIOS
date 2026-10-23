@@ -22,8 +22,14 @@ def parse_pdf_isolated(raw):
 def main():
     if os.name == "posix":
         import resource
-        resource.setrlimit(resource.RLIMIT_AS, (536870912, 536870912))
-        resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
+        # macOS refuses to lower RLIMIT_AS below its infinite hard limit, and
+        # RLIMIT_RSS alongside it; the CPU budget and Linux/Windows memory caps
+        # still hold, so a platform that cannot enforce a cap is not a failure.
+        for name, limit in ((resource.RLIMIT_CPU, (5, 5)), (resource.RLIMIT_AS, (536870912, 536870912))):
+            try:
+                resource.setrlimit(name, limit)
+            except (ValueError, OSError):
+                pass
     elif os.name == "nt":
         _windows_limits()
     from pypdf import PdfReader

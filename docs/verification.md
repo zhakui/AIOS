@@ -1,6 +1,47 @@
 # 验证记录
 
-## 本轮验证（2026-10-22）
+## 本轮验证（2026-10-23）
+
+### 「pypdf 版本问题」是仓库自己的缺陷——已修（DDS-040）
+
+上一轮把唯一剩下的失败
+`tests/test_platform.py::test_pdf_docx_parsers_and_summary_lineage`
+记为「本地 `pypdf` 版本未产出内容，与本仓库代码无关」。**这个结论是错的。**
+
+重新单跑 worker 本身（不经 ingest 路径），最小 PDF 同样失败，stderr 里是：
+
+```
+File "aios/services/isolate/parser_worker.py", line 25, in main
+    resource.setrlimit(resource.RLIMIT_AS, (536870912, 536870912))
+ValueError: current limit exceeds maximum limit
+```
+
+**根因**：macOS 把 `RLIMIT_AS` / `RLIMIT_RSS` 的硬上限放在无穷大，并且**不允许调低**——
+`setrlimit` 对任何更小的值都抛 `ValueError`。worker 一启动就给自己上限制，
+异常在 `import pypdf` **之前**，进程带着退出码 1 死掉，主进程把空 stdout
+读成解析失败。这台机器上**每一个 PDF 摄取**都因此成了 `INVALID_DOCUMENT`。
+worker 从来没运行到解析那一步，「pypdf 版本」从未参与。
+
+**修复**：`RLIMIT_CPU` 与 `RLIMIT_AS` 逐个尝试设置，可设则设、
+`ValueError`/`OSError` 则跳过（DDS-040 详细设计见
+`docs/design/long-output-governance.md`）。
+
+**验证**：
+- 全量套件：**660 项，0 失败**（含新增回归测试
+  `test_the_pdf_worker_extracts_text_on_this_platform`——直接调用 worker，
+  不经 ingest 路径）。
+- Linux 语义未变：两个限制在该平台实测可设，照常生效；Windows 走 Job Object
+  分支，不受影响。
+- 主进程侧的全部预算（512 KiB 文档、64 页、256 KiB 文本、10 s 超时）原样保留。
+
+**教训**：这是同一个教训的第二次命中——先有 `cryptography` 缺失掩盖了
+`test_android_host.py` 整个文件（DDS-037），现在又有「1 个失败」的记录
+在两次会话间**原样照抄**而没有重查。一个失败被转抄得越久，
+它看起来就越像「已结」，而它越可能是没人看过的东西。
+
+---
+
+## 上一轮验证（2026-10-22）
 
 本轮把上一轮遗留的在途改动落地，并找出并修掉一个**一直存在的偶发失败**。
 
@@ -78,11 +119,13 @@
 
 装上 `cryptography` 之后：
 
-- `PYTHONPATH=. .venv/bin/python -m unittest discover -s tests`：**655 项，连续 3 次
-  运行结果一致**——每次 **1 项失败**。
-  - 唯一失败：`tests/test_platform.py::test_pdf_docx_parsers_and_summary_lineage`
-    ——`INVALID_DOCUMENT: PDF extraction failed or exceeded budget`，
-    本地 `pypdf` 版本未产出内容，**与本仓库代码无关**。
+- `PYTHONPATH=. .venv/bin/python -m unittest discover -s tests`：当时 **655 项，
+  连续 3 次运行结果一致**——每次 **1 项失败**。
+  - 当时唯一失败：`tests/test_platform.py::test_pdf_docx_parsers_and_summary_lineage`
+    ——`INVALID_DOCUMENT: PDF extraction failed or exceeded budget`。
+    **当时记为「本地 pypdf 版本问题，与本仓库代码无关」——这个结论是错的**，
+    根因是 DDS-040：worker 在 macOS 上 `setrlimit(RLIMIT_AS)` 必然抛 `ValueError`，
+    pypdf 根本没机会运行。已于 2026-10-23 修复，见下文。
   - 此前那 8 项 Ed25519 签名错误随 `cryptography` 一起消失。
   - 第 655 项是本轮新增的回归测试
     (`tests/test_catalog.py::test_the_capability_list_can_actually_be_produced`)。
@@ -126,8 +169,8 @@ AssertionError: 'foreground' != 'stopped'
 - `python -m tools.managed_smoke`：**通过**（签名打包、HTTP 部署、真实子进程、
   跨应用工作流、停止回收）。
 - `python -m tools.smoke`：**通过**。
-- 唯一剩下的失败是 `tests/test_platform.py` 的 PDF 解析（`pypdf` 版本问题，
-  与本仓库代码无关）。
+- 当时唯一剩下的失败是 `tests/test_platform.py` 的 PDF 解析
+  （当时记为 `pypdf` 版本问题——2026-10-23 查明根因是 DDS-040，见下文）。
 
 ### 明确边界（本轮未覆盖）
 
@@ -229,8 +272,8 @@ POST-FIX: no traceback (expired-active=5)
 
 ### 结果
 
-- 全量套件：**659 项，1 失败**（`test_pdf_docx_parsers_and_summary_lineage`，
-  本地 `pypdf` 版本问题，与本仓库代码无关）。
+- 全量套件：当时 **659 项，1 失败**（`test_pdf_docx_parsers_and_summary_lineage`，
+  当时记为本地 `pypdf` 版本问题——2026-10-23 查明根因是 DDS-040，见下文）。
 - `python -m tools.smoke`：**通过**。
 - `python -m tools.managed_smoke`：**通过**。
 - 忙等待扫描：**0**。
@@ -544,7 +587,8 @@ worker 从 2 涨到 32 之后，原本罕见的三处竞争变成了可达：
   - 8 项在 `tests/test_releases.py` / `tests/test_android_host.py`：环境未安装
     `cryptography`（`pip install vehicle-aios[release]`），Ed25519 签名不可用；
   - 1 项在 `tests/test_platform.py`：`INVALID_DOCUMENT: PDF extraction failed or
-    exceeded budget`，PDF 解析在本地 `pypdf` 版本下未产出内容。
+    exceeded budget`。（当时记为本地 `pypdf` 版本问题；2026-10-23 查明根因是
+    DDS-040，与本仓库代码有关。）
 - `python -m tools.smoke`：三个示例应用端到端通过。
 - `python -m tools.managed_smoke`：签名打包、HTTP 部署、真实子进程、跨应用工作流、停止回收通过。
 - 专项覆盖：

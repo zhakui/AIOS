@@ -1013,3 +1013,39 @@
 
 
 
+
+### DDS-040 详细设计：PDF 解析 worker 在强制不了的限制上不得自杀
+- **实现**：ARC-022
+- **文件 / 符号**：`aios/services/isolate/parser_worker.py::main`
+- **来源**：`tests/test_platform.py::test_pdf_docx_parsers_and_summary_lineage`
+  自 2026-10-09 起一直失败，被记录为「pypdf 版本问题，与本仓库代码无关」。
+  装上 `cryptography`、`test_android_host.py` 第一次真正跑起来、DDS-037 那个被掩盖
+  的回归浮出之后，这条「已知失败」成了环境里唯一剩下的一个——重新查了它。
+- **问题**：worker 子进程的第一件事是给自己上资源限制。在 macOS 上
+  `setrlimit(RLIMIT_AS, 512 MiB)` **必然抛 `ValueError`（current limit exceeds
+  maximum limit）**——macOS 一直把 `RLIMIT_AS` 和 `RLIMIT_RSS` 的硬上限放在无穷大，
+  并且**不允许调低**。异常发生在任何 `try` 之前，worker 收尾退出（退出码 1），
+  主进程把空 stdout 读成解析失败，于是**这台机器上每一个 PDF 摄取都成了
+  `INVALID_DOCUMENT`**。那个「已知的 pypdf 版本问题」从来不是 pypdf 的事，
+  worker 在 `import pypdf` 之前就已经死了。
+- **处理步骤**：
+  1. 两个限制各试各的：`RLIMIT_CPU` 与 `RLIMIT_AS` 包在同一轮循环里逐个
+     `setrlimit`，可设则设，`ValueError`/`OSError` 则跳过。
+  2. Linux 上两个限制照常生效（实测可设）；Windows 走 Job Object 分支，不受影响。
+- **理由**：一个限制在某个平台上设不了，是平台的边界，不是解析失败。
+  worker 的资源预算（页数、字节数、超时、退出码）其余全部由
+  `parse_pdf_isolated` 与任务预算承担；把「能强制几项就强制几项」当作成功，
+  把「无法强制某一项」当作崩溃，等于在 macOS 上永远不解析 PDF。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | Linux 上设 `RLIMIT_AS` 失败 | 不发生（实测可设）；若发生则跳过 | CPU 限制仍在 |
+  | macOS 上设 `RLIMIT_AS` | 跳过（系统不允许调低） | CPU 限制生效，PDF 正常解析 |
+  | Windows | 走 Job Object 分支，不进这个循环 | 不受影响 |
+  | worker 超时 / 输出超限 | 主进程照旧报 `INVALID_DOCUMENT` | 语义不变 |
+- **不做什么**：不放宽主进程侧的任何预算（512 KiB 文档、64 页、256 KiB 文本、
+  10 s 超时原样保留）；不引入平台分支（`sys.platform` 判断）——轮询尝试本身
+  就是平台无关的。
+- **测试用例**：`tests/test_platform.py::test_the_pdf_worker_extracts_text_on_this_platform`
+  （直接调用 worker，不经过 ingest 路径——失败只可能来自 worker 本身；
+  端到端路径由 `test_pdf_docx_parsers_and_summary_lineage` 继续覆盖）。

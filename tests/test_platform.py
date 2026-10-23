@@ -187,6 +187,26 @@ class IndependentDataTests(PlatformCase):
         failed = self.wait(self.submit("workflow.run", workflow_id=workflow["id"], input={}))
         self.assertEqual(failed["state"], "failed")
 
+    def test_the_pdf_worker_extracts_text_on_this_platform(self):
+        # macOS refuses to lower RLIMIT_AS in the worker, which used to kill the
+        # subprocess before pypdf ran; the ingest path then reported every PDF
+        # as INVALID_DOCUMENT. The worker itself must extract text here.
+        import io
+        from aios.services.isolate.parser_worker import parse_pdf_isolated
+        from pypdf import PdfWriter
+        from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=612, height=792)
+        font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")})
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+        stream = DecodedStreamObject()
+        stream.set_data(b"BT /F1 12 Tf 10 10 Td (Park before charging.) Tj ET")
+        page[NameObject("/Contents")] = writer._add_object(stream)
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        pages = parse_pdf_isolated(buffer.getvalue())
+        self.assertEqual([p["text"] for p in pages], ["Park before charging."])
+
 
 class OrchestrationTests(PlatformCase):
     def test_dag_compensation_restores_state(self):
