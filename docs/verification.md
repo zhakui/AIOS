@@ -1,6 +1,96 @@
 # 验证记录
 
-## 本轮验证（2026-10-23）
+## 本轮验证（2026-10-23，梯队补齐批次）
+
+### 三梯队功能补齐（第一梯队 AI 资源内核 / 第二梯队 OS 下半层 / 第三梯队生态与治理）
+
+按 `docs/aios-vs-open-aios-gap.md` 的三梯队计划补齐 16 项功能（DDS-041..054），
+验证方式为逐项功能测试 + 全量回归。
+
+**第一梯队（模型即一等资源）**：
+- 模型包链路手工验证：打包（Ed25519 签名）→ install(staged)→ load
+  （residency 268435456 字节）→ unload → remove；target_soc 不匹配在 load 拒。
+- 篡改 blob → `INTEGRITY_ERROR`；未签名 → `SIGNATURE_REQUIRED`；未信任发布者 →
+  `UNTRUSTED_PUBLISHER`；移除已加载包 → `INVALID_STATE`（`tests/test_model_packages.py`，14 项）。
+- 驻留预算：300 MiB 预算下 background 实例被 foreground 装载驱逐，事件 `model.evicted`；
+  foreground 驱逐需 `force=True`。
+- `kind=local` 路由修复：`local` 既是协议位（进程内引擎）也是云端拼写
+  （127.0.0.1 上 OpenAI 兼容服务），此前云端分支遮蔽协议分支——协议分支现在先行。
+
+**第二梯队（OS 下半层）**：
+- 进程预算（DDS-047）：development 宿主接受预算清单；guardian 按 POSIX rlimits
+  逐字段施加并在 stderr 报告每字段来源（本机 macOS：`memory_limit_mb=unavailable`，
+  Linux 将为 `rlimit`）；`admin.system.metrics.process_budgets` 报告实际强制来源。
+  测试发现并记录了 stdin-EOF 守护语义：测试必须像 supervisor 一样持有管道。
+- SSE（DDS-045）：`POST /v1/stream` 帧序与 `events.poll` 一致
+  （`test_stream_frames_match_the_polled_stream`）；他人任务 404（与 task.get 同一
+  所有权规则，不向陌生调用方确认任务存在）；无凭据 401；终态任务立即 done 帧。
+- MCP server（DDS-046）：握手无凭据拒绝且不泄露服务器信息；工具集固定四个；
+  无 grant 凭据 100% `PERMISSION_DENIED`；admin 方法不可作为工具触达
+  （`tests/test_mcp_server.py`）。
+- watchdog（DDS-048）：异步注入 KeyboardInterrupt 杀死调度线程（该循环只捕
+  Exception），1s 内重建并继续驱动 schedule（`test_scheduler_restarts_after_kill`）。
+- 热门禁（DDS-049）：70°C 拒新租约、回 60°C 恢复；阈值管理员可配
+  （meta `safety.thermal_max_celsius`）；模拟器默认 40°C，存量测试零改动通过。
+
+**第三梯队（生态与治理）**：
+- VSS 映射（DDS-051）：8 个平台信号一一映射 COVESA VSS path/unit/range；
+  `vehicle.vss_map` 行为经 `test_vehicle_vss_map` 固定。
+- system.idl（DDS-052）：schema 全目录覆盖（与 METHOD_INDEX 集合相等断言）；
+  推断不出的参数保持 `{}`。
+- judge（DDS-053）：judge 分数 0..1 记入 case；低于 min_score 判失败；
+  judge 子 run 失败记 case error 而非崩溃 run（`tests/test_judge_assertion.py`）。
+- selfhost（DDS-054）：contracts/ 与 docs/requirements/ 摄取进专用
+  `aios.governance` 租户；同内容再跑幂等、文档零重复；缺目录显式报告
+  （`tests/test_selfhost.py`）。
+
+**文书随行**：SYS-021..036、SFR-024..038、NFR-023..030、ARC-023..027、
+DDS-041..054 已登记；`contracts/04/05/06` 增补 0.4 附录；未实现条目以
+「实现状态：设计完成，代码未实现」标记（文档引用测试与该标记共同把
+「文档引用必须真实」机械化）。
+
+**迁移测试修正**：`tests/test_migration.py` 不再硬编码 `CURRENT_VERSION=5`，
+从 Store 的实际 user_version 取值——schema 版本升级（5→6，model_packages 表）
+不再让迁移套件误报。
+
+### 全量验证
+
+全量命令 `PYTHONPATH=/Users/xavier/workspace/AIOS .venv/bin/python -u -m unittest
+discover -s tests -t /Users/xavier/workspace/AIOS`。
+
+- 首轮：714 项，2 失败 2 错误 1 跳过——全部由三个真实缺陷引起，已修复：
+  - **`process_host._apply_budgets` 的 `import resource` 写成了函数局部**，
+    而 `_set_rlimit` 是模块级函数：子进程守护一申请预算就在
+    `NameError: resource` 上炸掉，三个预算测试（单元、子进程就绪行、
+    混合上报）连锁失败。修正为模块级 `try: import resource`（Windows 无
+    resource 模块，置 None 后 `_apply_budgets` 全字段报 unavailable）。
+    逐模块验证没抓住它，因为**逐模块跑测试不经过守护进程路径**——
+    这正是全量验证存在的理由。
+  - **SDK 表面落后于目录**：`system.idl` 与 `vehicle.vss_map` 登记进目录后
+    没进三个 SDK（C/Rust/Java）。`system.idl` 归入 GENERIC_ONLY（system.*
+    发现族同列，经通用传输可达）；`vehicle.vss_map` 为三个 SDK 各补一个
+    具名方法（C 头 `aios_vehicle_vss_map`、Rust `vss_map=>` 宏项、
+    Java `vssMap()`）。
+  - **`test_sse_stream_ordered_frames_and_done` 的时序竞态**：fixture 后端
+    一次 dispatch 内就把任务跑完（实测 20 连发 19 次在打开流前已终态），
+    流打开时无 delta 可发、直接 done。这不是流实现的问题（终态任务立即
+    回 done 本来就是 DDS-045 的行为），是测试自己的假设错了。改用
+    `HeldBackend`：后端扣住第一个块直到测试确认流已打开，帧序测试从此
+    与机器负载无关；终态立即 done 的测试仍保留，用 fixture。
+  - 溯源行初版有两处格式错：`::类名::方法` 两级写法无法被
+    `test_a_documentation_test_reference_resolves` 解析（其正则只取方法名），
+    已压平为「文件::方法」单级写法；两行把
+    `test_system_support_reports_the_resource_kernel` 误标到 test_core.py，
+    已改回 test_model_packages.py——溯源检查把这两处都拦下了。
+- 第二轮：714 项，1 失败（SSE 时序竞态，即上条）。
+- 第三轮：714 项，2 失败——是本轮文书的示例文字被引用检查当成了真实
+  路径（示例不得写成路径形状）；已改为不带路径的表述。
+- **末轮：714 项全绿（ok, skipped=1——macOS 拒设 RLIMIT_AS 的按平台跳过，
+  见 DDS-040 节）**。
+
+---
+
+## 上一轮验证（2026-10-23 上午）
 
 ### 「pypdf 版本问题」是仓库自己的缺陷——已修（DDS-040）
 

@@ -20,10 +20,51 @@ from aios.sdk.client import Client
 from tests.test_core import ADMIN, manifest, wait_settled
 
 
+class HeldBackend:
+    """A streaming backend that holds its first chunk until the caller releases it.
+
+    The fixture settles a task in a single dispatch, so a stream opened even one
+    dispatch later sees an already-terminal task and no deltas - fine for the terminal
+    tests, fatal for the frame-order ones. Holding the chunk makes the streaming case
+    deterministic regardless of machine load.
+    """
+    name = "held"
+    revision = "held-1"
+    capabilities = frozenset({"generation"})
+    max_output_tokens = 65536
+
+    def __init__(self):
+        self.gate = threading.Event()
+
+    def output_limit(self, max_tokens=None):
+        return max_tokens
+
+    def generate(self, prompt, max_tokens=None, timeout=30):
+        return {"text": "[AIOS held] " + prompt, "model": "held", "backend": self.name,
+                "simulated": True, "finish_reason": "stop"}
+
+    def generate_messages(self, messages, max_tokens=None, timeout=30):
+        return self.generate(messages[-1]["content"], max_tokens, timeout)
+
+    def stream_generate(self, messages, max_tokens, timeout, reasoning_effort=None):
+        text = self.generate_messages(messages, max_tokens, timeout)["text"]
+        # Two chunks, split mid-text, with the first one held: the stream must be open
+        # (already polling) before the platform writes the first delta event.
+        if not self.gate.wait(timeout=30):
+            raise TimeoutError("stream test never released the first chunk")
+        yield text[:12]
+        yield text[12:]
+
+    def agent_step(self, messages, tools, max_tokens, timeout, reasoning_effort=None):
+        return {**self.generate_messages(messages, max_tokens, timeout), "tool_calls": []}
+
+
 class StreamTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True)
+        self.backend = HeldBackend()
+        self.core = Core(Path(self.temp.name) / "core.db", ADMIN, simulate_vehicle=True,
+                         backend=self.backend)
         self.server = Server(("127.0.0.1", 0), self.core)
         self.thread = threading.Thread(target=self.server.serve_forever)
         self.thread.start()
@@ -78,6 +119,9 @@ class StreamTests(unittest.TestCase):
         task = self.core.dispatch(self.token, "ai.generate",
                                   {"prompt": "hello", "idempotency_key": "s1", "stream": True})
         connection = self.open_stream({"task_id": task["id"]})
+        # The backend holds its first chunk until the stream is open, so the task cannot
+        # settle (and degrade to an immediate done) before any delta was streamed.
+        self.backend.gate.set()
         frames = self.frames(connection)
         deltas = [data["text"] for name, data in frames if name == "delta"]
         self.assertTrue(deltas)
@@ -89,7 +133,9 @@ class StreamTests(unittest.TestCase):
     def test_stream_frames_match_the_polled_stream(self):
         task = self.core.dispatch(self.token, "ai.generate",
                                   {"prompt": "hello", "idempotency_key": "s2", "stream": True})
-        frames = self.frames(self.open_stream({"task_id": task["id"]}))
+        connection = self.open_stream({"task_id": task["id"]})
+        self.backend.gate.set()
+        frames = self.frames(connection)
         polled = self.core.dispatch(self.token, "events.poll", {"cursor": 0})
         poll_deltas = [event["data"]["text"] for event in polled["events"]
                        if event["type"] == "task.delta" and event["data"]["task_id"] == task["id"]]

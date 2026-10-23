@@ -24,11 +24,11 @@ OPERATOR = {name for name in PLATFORM if name.startswith(("admin.", "simulator."
 # Reachable through a generic transport (aios_rpc / Client.call / PlatformService.call)
 # rather than a named helper, so their absence is a naming choice, not an omission.
 GENERIC_ONLY = {
-    "system.info", "system.support", "system.contracts", "app.self", "app.transition",
-    "capabilities.list", "capability.invoke", "task.get", "task.cancel", "task.forget",
-    "run.submit", "run.get", "run.list", "run.tree", "run.events", "run.cancel",
-    "run.pause", "run.resume", "run.forget", "run.signal", "run.trace", "run.artifacts",
-    "run.replay",
+    "system.info", "system.support", "system.contracts", "system.idl", "app.self",
+    "app.transition", "capabilities.list", "capability.invoke", "task.get", "task.cancel",
+    "task.forget", "run.submit", "run.get", "run.list", "run.tree", "run.events",
+    "run.cancel", "run.pause", "run.resume", "run.forget", "run.signal", "run.trace",
+    "run.artifacts", "run.replay",
 }
 
 

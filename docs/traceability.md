@@ -226,3 +226,52 @@
 
 
 
+
+---
+
+## 三梯队补齐批次（2026-10-23，DDS-041..054）
+
+来源：`docs/aios-vs-open-aios-gap.md` 的三梯队计划；需求登记 SYS-021..036、
+SFR-024..038、NFR-023..030；架构元素 ARC-023..027。
+
+| 需求 | 架构元素 | 详细设计 | 代码位置 | 测试 |
+|---|---|---|---|---|
+| SYS-021 | ARC-023 | DDS-041 | `aios/models/packages.py::pack_model`、`read_model_package` | `tests/test_model_packages.py::test_tampered_blob_is_refused` |
+| SYS-022 | ARC-023 | DDS-042 | `aios/models/manager.py::ModelManager.load`、`unload` | `tests/test_model_packages.py::test_install_load_unload_remove_roundtrip` |
+| SYS-023 | ARC-023 | DDS-043 | `aios/models/local_backend.py::InlineLocalBackend`、`local_backend_from_profile_config` | `tests/test_model_packages.py::test_inline_local_is_deterministic` |
+| SYS-024 | ARC-023 | DDS-044 | `aios/infra/audio.py::AudioAdapter`、`aios/control/router/sensing.py` | `tests/test_model_packages.py::test_local_kind_routes_to_the_protocol_slot` |
+| SYS-025 | ARC-023 | DDS-041 | `aios/infra/manifest.py::RESOURCES`（npu.session） | `tests/test_model_packages.py::test_system_support_reports_the_resource_kernel` |
+| SYS-026 | ARC-023 | DDS-042 | `aios/models/manager.py::ModelManager._enforce_budget`、`evict_to_budget` | `tests/test_model_packages.py::test_residency_budget_evicts_lower_level_first` |
+| SYS-027 | ARC-025 | DDS-047 | `aios/control/supervisor.py::Supervisor.start`、`aios/services/isolate/process_host.py::_apply_budgets` | `tests/test_process_budget.py::test_readiness_line_reports_per_field_sources` |
+| SYS-028 | ARC-024 | DDS-045 | `aios/interface/stream.py::stream_response`、`aios/interface/http.py::Handler._stream` | `tests/test_stream.py::test_sse_stream_ordered_frames_and_done` |
+| SYS-029 | ARC-024 | DDS-046 | `aios/mcp_server.py::StdioSession.handle`、`TOOLS` | `tests/test_mcp_server.py::test_initialize_tools_list_and_call` |
+| SYS-030 | ARC-025 | DDS-048 | `aios/control/core.py::Core._watchdog_loop` | `tests/test_scheduler.py::test_scheduler_restarts_after_kill` |
+| SYS-031 | ARC-026 | DDS-049 | `aios/control/router/vehicle.py::VehicleRouter.admit`（热门禁）、`aios/infra/vehicle.py::SIGNAL_PERMISSIONS` | `tests/test_core.py::test_thermal_admission_gate` |
+| SYS-032 | ARC-023 | DDS-050 | `contracts/05-runtime-and-deployment.md`（模型包与 OTA 节） | `tests/test_model_packages.py::test_system_support_reports_the_resource_kernel` |
+| SYS-033 | ARC-026 | DDS-051 | `aios/infra/vehicle.py::VSS_REGISTRY`、`aios/control/router/vehicle.py`（vehicle.vss_map） | `tests/test_core.py::test_vehicle_vss_map` |
+| SYS-034 | ARC-027 | DDS-052 | `aios/infra/idl.py::build_idl`、`aios/control/core.py`（system.idl） | `tests/test_core.py::test_system_idl_covers_catalog` |
+| SYS-035 | ARC-027 | DDS-053 | `aios/agent/runs/executors/evaluation.py::_judge`、`aios/agent/definitions.py::dataset` | `tests/test_judge_assertion.py::test_a_judge_case_scores_the_output` |
+| SYS-036 | ARC-027 | DDS-054 | `aios/selfhost.py::selfhost`、`aios/interface/cli.py`（selfhost 命令） | `tests/test_selfhost.py::test_governance_documents_are_ingested_and_retrievable` |
+| SFR-024 | ARC-023 | DDS-041 | `aios/control/admin.py::_model_package_install` | `tests/test_model_packages.py::test_unsigned_package_requires_signature` |
+| SFR-025 | ARC-023 | DDS-042 | `aios/models/manager.py::STATES` | `tests/test_model_packages.py::test_foreground_instance_needs_force_to_unload` |
+| SFR-026 | ARC-023 | DDS-043 | `aios/models/local_backend.py::local_backend_from_profile_config` | `tests/test_model_packages.py::test_unknown_local_keys_are_refused` |
+| SFR-027 | ARC-023 | DDS-044 | `aios/control/router/sensing.py`（audio.recognize/speak 注入分支） | `tests/test_model_packages.py::test_system_support_reports_the_resource_kernel` |
+| SFR-028 | ARC-023 | DDS-041 | `aios/infra/manifest.py::RESOURCES` | `tests/test_model_packages.py::test_system_support_reports_the_resource_kernel` |
+| SFR-029 | ARC-023 | DDS-042 | `aios/models/manager.py::LEVELS`、`DEFAULT_RESIDENCY_BUDGET` | `tests/test_model_packages.py::test_residency_budget_evicts_lower_level_first` |
+| SFR-030 | ARC-025 | DDS-047 | `aios/control/supervisor.py::support`（development 预算放行） | `tests/test_process_budget.py::test_enforced_memory_cap_actually_bounds_the_child` |
+| SFR-031 | ARC-024 | DDS-045 | `aios/interface/http.py::Handler._stream` | `tests/test_stream.py::test_stream_frames_match_the_polled_stream` |
+| SFR-032 | ARC-024 | DDS-046 | `aios/mcp_server.py::main`（AIOS_TOKEN_FILE） | `tests/test_mcp_server.py::test_handshake_requires_a_credential` |
+| SFR-033 | ARC-025 | DDS-048 | `aios/control/core.py::Core._watchdog_loop` | `tests/test_scheduler.py::test_scheduler_restarts_after_kill` |
+| SFR-034 | ARC-026 | DDS-049 | `aios/control/router/vehicle.py::VehicleRouter.admit` | `tests/test_core.py::test_thermal_threshold_is_admin_configuration` |
+| SFR-035 | ARC-026 | DDS-051 | `aios/infra/vehicle.py::VSS_REGISTRY` | `tests/test_core.py::test_vehicle_vss_map` |
+| SFR-036 | ARC-027 | DDS-052 | `aios/infra/idl.py::schema_for_param` | `tests/test_core.py::test_system_idl_covers_catalog` |
+| SFR-037 | ARC-027 | DDS-053 | `aios/agent/runs/executors/evaluation.py::_judge` | `tests/test_judge_assertion.py::test_a_failed_judge_child_records_a_case_error` |
+| SFR-038 | ARC-027 | DDS-054 | `aios/selfhost.py::selfhost` | `tests/test_selfhost.py::test_reingest_is_idempotent_per_file` |
+| NFR-023 | ARC-023 | DDS-041 | `aios/infra/package/bundle.py::read_package`（路径封闭复用） | `tests/test_model_packages.py::test_tampered_blob_is_refused` |
+| NFR-024 | ARC-023 | DDS-042 | `aios/models/manager.py`（每次转移 emit） | `tests/test_model_packages.py::test_residency_budget_evicts_lower_level_first` |
+| NFR-025 | ARC-023 | DDS-043 | `aios/models/local_backend.py`、`aios/models/backends.py::create_backend` | `tests/test_model_packages.py::test_local_kind_routes_to_the_protocol_slot` |
+| NFR-026 | ARC-025 | DDS-047 | `aios/services/isolate/process_host.py::_apply_budgets` | `tests/test_process_budget.py::test_readiness_line_reports_per_field_sources` |
+| NFR-027 | ARC-024 | DDS-045 | `aios/interface/stream.py::stream_response`（task.get 所有权） | `tests/test_stream.py::test_stream_of_another_users_task_is_refused` |
+| NFR-028 | ARC-024 | DDS-046 | `aios/mcp_server.py::TOOLS` | `tests/test_mcp_server.py::test_no_admin_method_is_reachable_as_a_tool` |
+| NFR-029 | ARC-025 | DDS-048 | `aios/control/core.py::_watchdog_loop`（is_alive 门） | `tests/test_scheduler.py::test_scheduler_restarts_after_kill` |
+| NFR-030 | ARC-026 | DDS-049 | `aios/simulator/vehicle.py::SimulatedVehicle`（默认 40°C） | `tests/test_core.py::test_thermal_admission_gate` |

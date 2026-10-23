@@ -13,6 +13,11 @@ import subprocess
 import sys
 import threading
 
+try:
+    import resource
+except ImportError:  # pragma: no cover - Windows has no resource module
+    resource = None
+
 BUDGET_ENV = {"AIOS_BUDGET_MEMORY_LIMIT_MB": "memory_limit_mb",
               "AIOS_BUDGET_CPU_QUOTA_PERCENT": "cpu_quota_percent",
               "AIOS_BUDGET_TASKS_LIMIT": "tasks_limit"}
@@ -26,9 +31,8 @@ def _apply_budgets():
     not get to veto the caps it *can* take. Report honestly, per field.
     """
     budget = _env_budget()
-    if os.name != "posix":
+    if os.name != "posix" or resource is None:
         return {field: "unavailable" for field in budget}
-    import resource
     sources = {}
     memory = budget.get("memory_limit_mb")
     if memory is not None:

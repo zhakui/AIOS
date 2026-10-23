@@ -195,6 +195,7 @@ public final class PlatformServices {
         public String unsubscribe(String signal) throws IOException { return call("unsubscribe", id("signal", signal)); }
         public String climateSubmit(String paramsJson) throws IOException { return call("climate.submit", paramsJson); }
         public String commandGet(String commandId) throws IOException { return call("command.get", id("command_id", commandId)); }
+        public String vssMap() throws IOException { return call("vss_map", "{}"); }
     }
     public static final class Resources extends Service {
         Resources(AiosClient client) { super(client, "resource"); }

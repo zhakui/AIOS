@@ -79,7 +79,7 @@ service!(Datasets, "dataset", {register=>"register", list=>"list", get=>"get", s
 service!(Schedules, "schedule", {list=>"list", get=>"get", delete=>"delete"}, {create=>"create", update=>"update"});
 service!(Learning, "learning", {preferences=>"preferences", hint=>"hint", forget=>"forget"}, {});
 service!(Networks, "network", {status=>"status", get=>"get", cancel=>"cancel", forget=>"forget"}, {request=>"request"});
-service!(Vehicles, "vehicle", {subscribe=>"subscribe", unsubscribe=>"unsubscribe", climate_submit=>"climate.submit", command_get=>"command.get", read=>"read"}, {});
+service!(Vehicles, "vehicle", {subscribe=>"subscribe", unsubscribe=>"unsubscribe", climate_submit=>"climate.submit", command_get=>"command.get", vss_map=>"vss_map", read=>"read"}, {});
 service!(Audio, "audio", {recognize=>"recognize", speak=>"speak"}, {});
 service!(Cameras, "camera", {analyze=>"analyze"}, {});
 service!(Resources, "resource", {acquire=>"acquire", renew=>"renew", release=>"release"}, {});
