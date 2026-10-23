@@ -165,7 +165,12 @@ SCHEMA = """
         seq INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,owner TEXT NOT NULL,user_id TEXT NOT NULL,
         sender TEXT NOT NULL,recipient TEXT NOT NULL,content TEXT NOT NULL,created REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS mcp_servers(id TEXT PRIMARY KEY,config TEXT NOT NULL,revision INTEGER NOT NULL);
-    PRAGMA user_version=5;
+    CREATE TABLE IF NOT EXISTS model_packages(
+        digest TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL,
+        manifest TEXT NOT NULL, publisher TEXT NOT NULL, path TEXT NOT NULL,
+        blob_bytes INTEGER NOT NULL, state TEXT NOT NULL, created REAL NOT NULL,
+        UNIQUE(name, version));
+    PRAGMA user_version=6;
         """
 
 
@@ -183,7 +188,7 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 5:
+        if version > 6:
             self.db.close()
             raise RuntimeError("database schema is newer than this AIOS runtime")
         self.db.executescript(SCHEMA)

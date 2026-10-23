@@ -244,3 +244,156 @@
 - **描述**：run 失败时，错误码与错误信息都必须出现在 run 记录中，不得被通用文案替换
 - **验收要点**：无 message 的错误码在 `run.error.message` 中仍能读到该码；不得出现不含错误码的兜底文案
 - **优先级**：必须
+
+---
+
+## 批次说明：AI 资源内核与 OS 下半层（三梯队补齐,2026-10-23）
+
+目标:把 AIOS 从「车载 AI 控制面」推进到「寄居式 AI-native 操作系统」。差距定位见
+`docs/aios-vs-open-aios-gap.md`;三个梯队 16 项中,本轮实施 12 项(其余 4 项为生态/低优先)。
+
+核心判据:**模型是否被 OS 当作一等资源管理**(对标 Apple AICore / Windows Phi Silica /
+Android AICore 的系统服务形态)。设计来源全部是行业收敛形态,不发明新抽象:
+模型包 = Ollama blob+manifest 式;生命周期 = Triton model management 式;
+驱逐 = vLLM sleep mode 式;NPU 租约 = QNN setPowerConfig 语义的 OS 层重建;
+进程托管 = manifest→宿主原语的单一翻译层。
+
+### SYS-021 系统需求:模型包必须是内容寻址、可签名、可校验的一等资源
+- **来源**:差距分析第一梯队第 1 项;现状 grep `model.package|gguf` 零命中,`contracts/04` 自认"当前 HTTP 模型后端不加载模型包"
+- **描述**:模型包(packaged model)以 manifest 描述参数量/量化/license/target_soc/sha256,
+  blob 内容寻址存储,Ed25519 发布者签名沿用既有 trust_keys 体系
+- **验收要点**:
+  - `admin.model.package.install` 校验 manifest、文件散列与签名;篡改 → `INTEGRITY_ERROR`
+  - 未信任的发布者 → `UNTRUSTED_PUBLISHER`(与 apps 同规则)
+  - 包路径穿越/符号链接/重复条目被拒
+  - `admin.model.package.list` / `remove`;remove 仅允许移除未装载的包
+- **优先级**:必须
+
+### SYS-022 系统需求:模型实例有显式装载生命周期与状态机
+- **来源**:差距分析第一梯队第 2 项;对标 Triton explicit model control
+- **描述**:模型包可 load/unload/status,状态机 `unloaded→loading→loaded→unloading`,
+  load 可带覆盖参数,预热是 API 的一部分
+- **验收要点**:
+  - load→loaded→unload→unloaded 全链路;unload 后资源计数归零
+  - `admin.model.instance.list` 报告每个实例的包、状态、租约数、驻留字节
+  - 重复 load 幂等;load 不存在的包 → `NOT_FOUND`
+- **优先级**:必须
+
+### SYS-023 系统需求:本地推理后端是可插拔接口位,fixture/OpenAI/本地同一测试集通过
+- **来源**:差距分析第一梯队第 3 项;现状 `create_backend` 实际只有 OpenAI-compatible 一条路
+- **描述**:定义 `LocalInferenceBackend` 协议(与 `VehicleAdapter` 同形):name/revision/capabilities/
+  generate/generate_messages/embed/stream_generate/agent_step,**并由内存内的 `InlineLocalBackend`
+  提供参考实现**(测试与开发用,不引入 llama.cpp 等重依赖);行业引擎(llama.cpp/Genie)按同一协议接入
+- **验收要点**:
+  - 三种后端(fixture/openai/inline-local)走同一套测试语义
+  - `local` profile 经 `admin.model.configure kind=local` 注册并被 `ai.generate` 选中
+  - 协议缺方法 → `NOT_SUPPORTED`,不伪造
+- **优先级**:必须
+
+### SYS-024 系统需求:真实语音适配器作为设备注入,模拟器退为默认
+- **来源**:差距分析第一梯队第 4 项;现状 `SimulatedMedia` 硬编码返回
+- **描述**:与 `VehicleAdapter` 同构的 `AudioAdapter` Protocol(transcribe/synthesize),
+  注入后 `audio.recognize`/`audio.speak` 走真实引擎;未注入保持模拟并**自报 simulated**
+- **验收要点**:
+  - 注入的适配器收到 audio 输入并返回 transcript;`quality != simulated`
+  - 未注入时读值 `quality == simulated` 且 `system.support` 报 `media: simulator`
+  - 适配器异常 → `AUDIO_BACKEND_FAILED`,不吞
+- **优先级**:应该
+
+### SYS-025 系统需求:broker 增加可枚举资源类别,NPU 会话按租约授予
+- **来源**:差距分析第一梯队第 5 项;现状 RESOURCES 仅 4 类,无 GPU/NPU 计量
+- **描述**:`npu.session` 成为 broker 资源类别:容量可配、可按 profile 准入、到期自动驱逐、
+  与低电量/热门禁联动
+- **验收要点**:
+  - acquire/renew/release 全链路;超容量 → `RESOURCE_BUSY`
+  - 低电量(<20%)时 background 的 npu 租约被 sweep 回收
+  - 租约到期驱逐时发生 `resource.revoked` 事件
+- **优先级**:必须
+
+### SYS-026 系统需求:多模型驻留有显式预算与分级驱逐
+- **来源**:差距分析第一梯队第 6 项;对标 vLLM sleep mode level1/level2
+- **描述**:模型实例声明 `weights_bytes/kv_cache_bytes`,平台驻留总预算可配;超限时按
+  profile 等级(unloaded < idle < background < foreground)驱逐低级别实例,驱逐可见
+- **验收要点**:
+  - 驻留超预算 → 最低级别实例被驱逐并记录 `model.evicted`
+  - foreground 实例不驱逐 idle 之外更高优先级;预算内零驱逐
+- **优先级**:应该
+
+### SYS-027 系统需求:应用进程托管由 manifest 驱动,三种宿主等价可声明
+- **来源**:差距分析第二梯队第 7 项;`aios-app@.service` 自注 "not yet driven by manifest installation"
+- **描述**:安装清单声明 runtime 资源(memory_limit_mb/cpu_quota_percent/tasks_limit)后,
+  systemd 宿主自动生成预算属性,development 宿主用 rlimit 等价强制,Android 宿主显式报告不支持
+- **验收要点**:
+  - development 模式安装带预算 manifest → 进程受 rlimit 限制(内存/cpu)
+  - system.metrics 报告每个受管进程的预算生效来源
+  - Android guest 不伪造预算,显式 `process_budgets: false`
+- **优先级**:必须
+
+### SYS-028 系统需求:流式输出有 SSE 数据平面
+- **来源**:差距分析第二梯队第 8 项;现状 http.py 只有一次性 JSON 响应;`stream_generate` 已有但到达不了端外
+- **描述**:新增 `POST /v1/stream`(SSE):按 Authorization 定位 task,把 `task.delta` 事件推给客户端,
+  心跳 keepalive,终态后发送 done 帧并关闭
+- **验收要点**:
+  - 真 HTTP 上收到有序增量帧 + done 帧;fixture 后端同样工作
+  - 鉴权失败 → 401 帧;终态后连接关闭;事件序与 events.poll 一致
+- **优先级**:必须
+
+### SYS-029 系统需求:AIOS 服务面可作为 MCP server 被外部客户端调用
+- **来源**:差距分析第二梯队第 9 项;现状仅 MCP 客户端;MCP spec 2026-07 stable 后 server 端是生态准入
+- **描述**:内置 stdio MCP server(`python -m aios.mcp_server`),把 memory/query、knowledge 检索、
+  vehicle.read、ai.generate 暴露为 MCP tools;调用以管理员签发的专用凭据执行,权限取该凭据的 grants
+- **验收要点**:
+  - initialize/tools list/tools call 三段协议握手成功
+  - 无凭据 → 拒绝;凭据无 grant → `PERMISSION_DENIED`
+  - 与 admin.mcp.configure 的客户端闸门互不影响
+- **优先级**:应该
+
+### SYS-030 系统需求:调度线程死亡必须自愈
+- **来源**:差距分析第二梯队第 10 项;`core.py` 注释自认"Nothing restarts it"
+- **描述**:独立 watchdog:周期检查 `_scheduler.is_alive()`,死亡则重建线程并追踪 `scheduler.restart`
+- **验收要点**:kill 调度线程 → 1s 内自动重启 → 排队的 run 继续推进;重启事件在 trace 可见
+- **优先级**:必须
+
+### SYS-031 系统需求:热门禁进入安全准入,读数可来自模拟器或适配器
+- **来源**:差距分析第二梯队第 11 项;现状 grep thermal 零命中
+- **描述**:车辆信号词汇增加 `vehicle.thermal.soc_celsius`(读权限 vehicle.state.read);
+  温度 ≥ 阈值(默认 70°C)时拒绝新的推理与摄像头租约,已有租约被 enforce 回收
+- **验收要点**:
+  - `simulator.vehicle.set` 设高温 → `admit` 报 `STATE_RESTRICTED`
+  - 温度回落恢复;阈值可由管理员配置
+- **优先级**:必须
+
+### SYS-032 系统需求:模型包与系统 OTA 路线在契约中立案
+- **来源**:差距分析第二梯队第 12 项;`system_ota: False` 硬编码
+- **描述**:contracts/05 增「模型包与 OTA」小节:模型包可 staged(安装不激活)与版本回退;
+  系统 OTA 明确列为 OEM 集成边界,`system.support` 如实报告而非永远 False
+- **验收要点**:契约文案与 `system.support` 字段一致;staged install 的状态机与模型实例一致
+- **优先级**:应该
+
+### SYS-033 系统需求:平台车信号映射到 COVESA VSS 语义
+- **来源**:差距分析第三梯队第 13 项;contracts/04 自列但从未映射
+- **描述**:内置 `vehicle_signal_registry`:每个平台 signal 声明 VSS 路径、单位、范围;
+  `vehicle.vss_map` 方法报告映射;适配器可声明自己的 VSS 覆盖
+- **验收要点**:7+1 个信号全部有 VSS 路径与单位;未知信号查询 → `NOT_FOUND`
+- **优先级**:应该
+
+### SYS-034 系统需求:方法目录自动产出机器可消费的接口 schema
+- **来源**:差距分析第三梯队第 14 项;现状只有 13 行 rpc 信封壳,方法级靠 catalog.py 字面量
+- **描述**:新增 `system.idl`:从 METHODS 表自动生成每个方法的 params schema(JSON Schema draft 2020-12),
+  与 rpc.schema.json 并列
+- **验收要点**:每个方法有 params 类型 schema;`system.idl` 可被测试全量断言
+- **优先级**:应该
+
+### SYS-035 系统需求:评测支持模型裁判,并保持确定性断言不变
+- **来源**:差距分析第三梯队第 15 项;现状 evaluator 只有 deterministic
+- **描述**:dataset case 可声明 `judge` 断言(judge_prompt + 阈值);evaluation.run 逐 case 先跑
+  确定性断言,失败时可选调用裁判模型;裁判调用计入该 run 的模型预算
+- **验收要点**:judge case 通过/失败都可复现;无 judge 时零模型调用(现行为不变)
+- **优先级**:应该
+
+### SYS-036 系统需求:AIOS 把自己的契约与需求登记为自己的知识租户
+- **来源**:差距分析第三梯队第 16 项;现状治理文档是"文件里的散文"
+- **描述**:`python -m aios.selfhost`(或 CLI `aios selfhost`)把 contracts/*.md、docs/requirements/*.md
+  ingest 进本机 Core 的 knowledge collection(`aios-governance`),提供 `rag` 可检索面
+- **验收要点**:ingest 后 `knowledge.retrieve("审批门")` 命中 contracts/09 内容;digest 随文件变化
+- **优先级**:应该

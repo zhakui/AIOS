@@ -49,6 +49,12 @@ RESOURCES = {
     "audio.input": ("audio.speech.input", 1),
     "audio.output": ("audio.speech.output", 1),
     "camera.semantic": ("camera.semantic.read", 2),
+    # The NPU session is the accelerator tenancy the AI resource kernel hands out
+    # (ARC-023): a lease covers one resident model's serving context, the capacity
+    # bounds how many contexts the accelerator juggles at once, and the deadline is
+    # what sweeps an idle context away. Real VRAM numbers live in the model package
+    # manifest; the lease is what the broker knows about.
+    "npu.session": ("ai.generate", 8),
 }
 
 

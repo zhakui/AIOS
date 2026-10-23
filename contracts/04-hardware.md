@@ -54,3 +54,12 @@
 真实板卡验收至少包含：启动和重启恢复、设备丢失、超时、命令重复、时钟跳变、
 热限制、并发资源耗尽、租约撤销后不再交付数据、用户切换后不可访问旧缓存。
 仓库测试验证控制面语义；BSP、驱动、HAL 数据面和实车测试需要指定目标硬件后补充。
+
+## 0.4 增补：信号语义映射与热域
+
+- 信号词汇增加 `vehicle.thermal.soc_celsius`（grant `vehicle.state.read`）；热门禁
+  （默认 70°C，管理员可配置）拒绝新的推理与摄像头租约，已有租约由既有 enforce 回收。
+- 平台 signal 到 COVESA VSS 4.x 的映射见 `infra/vehicle.py::VSS_REGISTRY`，
+  `vehicle.vss_map` 方法报告该表；OEM 适配器可声明自己的映射覆盖。
+- 音频设备与 `VehicleAdapter` 同构：`AudioAdapter`（transcribe/synthesize）由 Core 注入，
+  未注入时读值 `quality=="simulated"` 自报；适配器异常 `AUDIO_BACKEND_FAILED`。

@@ -386,3 +386,178 @@
 - **类别**：可靠性
 - **量化指标**：单次模型调用最多 2 次尝试（含首次）；workflow 节点重试须满足 `now + delay < run.deadline`；退避 base 0.4s、cap 8s、抖动 ±25%；重试不得使 run 的总墙超过其原 deadline
 - **测量方式**：`tests/test_transient_retry.py`
+
+---
+
+## AI 资源内核与 OS 下半层(三梯队补齐)
+
+### SFR-024 功能需求:模型包安装、校验与登记
+- **来源**:SYS-021
+- **描述**:新增 `aios/models/packages.py`:`pack_model(dir, dest, key)` 打包 manifest.json + blobs/;
+  `install(data)` 校验散列/签名/manifest 字段封闭;登记进 `model_packages` 表
+- **接口**:`admin.model.package.install/list/remove`(ROUTES 追加)
+- **验收要点**:见 SYS-021 四条
+- **异常处理**:manifest 字段非法 → `INVALID_ARGUMENT`;超 16 MiB → `INVALID_PACKAGE`
+
+### SFR-025 功能需求:模型实例生命周期状态机
+- **来源**:SYS-022
+- **描述**:新增 `aios/models/manager.py::ModelManager`:load/unload/status/evict,
+  状态 unloaded/loading/loaded/unloading,每次转移追踪事件
+- **接口**:`admin.model.instance.load/unload/list`
+- **验收要点**:见 SYS-022 四条
+- **异常处理**:unloading 中再 unload → 幂等;loading 失败 → 状态回 unloaded 且 error 可见
+
+### SFR-026 功能需求:LocalInferenceBackend 协议与参考实现
+- **来源**:SYS-023
+- **描述**:`aios/models/local_backend.py` 定义协议并实现 `InlineLocalBackend`
+  (规则式生成/嵌入,确定性,零依赖);`create_backend kind=local` 接入
+- **接口**:`aios/models/backends.py::create_backend`
+- **验收要点**:三种后端同一测试;`ai.generate` 能选中 local profile
+- **异常处理**:未知 kind → `INVALID_ARGUMENT`(现行为)
+
+### SFR-027 功能需求:AudioAdapter 注入点
+- **来源**:SYS-024
+- **描述**:`aios/infra/audio.py` 定义 Protocol;Core 构造参数 `audio=None`,
+  传则 `SensingRouter` 走适配器,不传走 SimulatedMedia
+- **接口**:`aios/control/router/sensing.py`
+- **验收要点**:见 SYS-024
+- **异常处理**:适配器抛错 → `AUDIO_BACKEND_FAILED`
+
+### SFR-028 功能需求:npu.session 资源类别
+- **来源**:SYS-025
+- **描述**:`infra/manifest.py` RESOURCES 增 `npu.session` (permission `ai.generate` 专用不变,容量 8);
+  broker 无需改动(容量检查是通用的)
+- **接口**:`aios/control/broker.py`(经 RESOURCES 表)
+- **验收要点**:见 SYS-025
+- **异常处理**:未知资源 → `INVALID_ARGUMENT`(现行为)
+
+### SFR-029 功能需求:多模型驻留预算与分级驱逐
+- **来源**:SYS-026
+- **描述**:`ModelManager` 维护驻留字节数与全局预算(meta 键 `model.residency_budget_bytes`,默认 8 GiB);
+  超限时按 profile 级别驱逐;事件 `model.evicted`
+- **接口**:`aios/models/manager.py`;`admin.model.configure` 可带 budget
+- **验收要点**:见 SYS-026
+- **异常处理**:驱逐 foreground 实例必须显式强制(force=True),否则 `INVALID_STATE`
+
+**实现状态**：设计完成，代码未实现。以下 SFR-030..038、NFR-026..030 属第二、三梯队
+（第一梯队 SFR-024..029、NFR-023..025 已实现并有测试）。
+
+### SFR-030 功能需求:development 宿主的 rlimit 预算
+- **来源**:SYS-027
+- **描述**:`supervisor.py` development 分支:有 budget 的 manifest 在 POSIX 下
+  用 `resource.setrlimit`(RLIMIT_AS/RLIMIT_CPU)构造子进程;不可强制则显式报错
+- **接口**:`aios/control/supervisor.py`;`aios/services/isolate/process_host.py`
+- **验收要点**:见 SYS-027
+- **异常处理**:平台不支持限制(如 macOS RLIMIT_AS)→ 进程仍启动,预算来源标记 `unavailable`
+
+### SFR-031 功能需求:POST /v1/stream(SSE)
+- **来源**:SYS-028
+- **描述**:`aios/interface/stream.py`:SSE handler,帧格式 `event: delta|done|error`,
+  事件源为 events 表按 task_id 过滤,心跳 15s
+- **接口**:`aios/interface/http.py::Server` 挂载
+- **验收要点**:见 SYS-028
+- **异常处理**:客户端断开 → 停止推送;终态后关闭
+
+### SFR-032 功能需求:内置 stdio MCP server
+- **来源**:SYS-029
+- **描述**:`aios/mcp_server.py`:JSON-RPC over stdio(initialize/list/call),
+  四个工具 memory_query/knowledge_retrieve/vehicle_read/ai_generate,
+  调用凭据来自 AIOS_TOKEN_FILE
+- **接口**:新文件 + `aios/interface/cli.py` 可选入口
+- **验收要点**:见 SYS-029
+- **异常处理**:未知工具 → `METHOD_NOT_FOUND`
+
+### SFR-033 功能需求:调度器 watchdog
+- **来源**:SYS-030
+- **描述**:`core.py` 增 watchdog 线程(1s 间隔),`is_alive()` 为 False 时重建,
+  追踪 `scheduler.restart`
+- **接口**:`aios/control/core.py`
+- **验收要点**:见 SYS-030
+- **异常处理**:重建失败 → 记录并继续尝试
+
+### SFR-034 功能需求:热门禁
+- **来源**:SYS-031
+- **描述**:信号表加 `vehicle.thermal.soc_celsius`;`VehicleRouter.admit` 增热门禁;
+  阈值 meta 键 `safety.thermal_max_celsius` 默认 70
+- **接口**:`aios/infra/vehicle.py`、`aios/control/router/vehicle.py`
+- **验收要点**:见 SYS-031
+- **异常处理**:无读数 → 维持"失败而非假定"原则
+
+### SFR-035 功能需求:VSS 映射与 vehicle.vss_map
+- **来源**:SYS-033
+- **描述**:`aios/infra/vehicle.py` 增加 VSS 表(signal→{path,unit,range});router 增 `vehicle.vss_map`
+- **接口**:`aios/infra/vehicle.py`、`aios/control/router/vehicle.py`
+- **验收要点**:见 SYS-033
+- **异常处理**:未知信号 → `NOT_FOUND`
+
+### SFR-036 功能需求:system.idl 接口 schema 生成
+- **来源**:SYS-034
+- **描述**:`aios/infra/idl.py` 从 METHODS 表自动生成 params schema(布尔/整数/字符串/对象按参数名推断),
+  `system.idl` 暴露
+- **接口**:`aios/control/core.py`
+- **验收要点**:每个方法可被断言
+- **异常处理**:推断不出 → schema 为 `{}`,不猜
+
+### SFR-037 功能需求:judge 断言
+- **来源**:SYS-035
+- **描述**:`definitions.dataset` 接受 `judge` 字段(judge_prompt 1..4096 字符,可选 min_score);
+  评测执行器在确定性断言失败后调用裁判模型一次,结果 0..1 记入 case
+- **接口**:`aios/agent/definitions.py`、`aios/agent/runs/executors/evaluation.py`
+- **验收要点**:见 SYS-035
+- **异常处理**:裁判模型不可用 → case 记 error 而非崩溃
+
+### SFR-038 功能需求:自我托管(selfhost)
+- **来源**:SYS-036
+- **描述**:`aios/selfhost.py` 把 contracts/ 与 docs/requirements/ 的 md ingest 进 `aios-governance` 集合,
+  idempotency digest 以文件内容为基;CLI 增 `aios selfhost`
+- **接口**:`aios/interface/cli.py`
+- **验收要点**:见 SYS-036
+- **异常处理**:空目录 → `NOT_FOUND`;已 ingest 相同 digest → 幂等返回
+
+### NFR-023 非功能需求:模型包校验不得引入文件系统逃逸
+- **来源**:SYS-021
+- **类别**:安全
+- **量化指标**:路径穿越/符号链接/重复条目 0 通过;包展开总大小 ≤ 16 MiB + 64 KiB
+- **测量方式**:`tests/test_model_packages.py`
+
+### NFR-024 非功能需求:模型生命周期变更必须可见
+- **来源**:SYS-022、SYS-026
+- **类别**:可观测性
+- **量化指标**:load/unload/evict 每次转移各产生 ≥1 条 trace 事件;驱逐事件含被逐 profile 与原因
+- **测量方式**:`tests/test_model_packages.py`
+
+### NFR-025 非功能需求:三后端行为语义一致
+- **来源**:SYS-023
+- **类别**:兼容性
+- **量化指标**:fixture/openai 桩/inline-local 在同一 generate/embed 测试集中结果一致率 100%(除文本内容差异)
+- **测量方式**:`tests/test_model_packages.py`
+
+### NFR-026 非功能需求:进程预算强制不得依赖管理员手写 unit
+- **来源**:SYS-027
+- **类别**:可部署性
+- **量化指标**:development 宿主 rlimit 生效(子进程内可观测);Android/不支持平台显式报告而非静默
+- **测量方式**:`tests/test_process_budget.py`
+
+### NFR-027 非功能需求:流式帧不得绕过事件可见性规则
+- **来源**:SYS-028
+- **类别**:安全
+- **量化指标**:无凭据 0 帧;他人 task 0 帧;事件序与 events.poll 完全一致
+- **测量方式**:`tests/test_stream.py`
+
+### NFR-028 非功能需求:MCP server 暴露面最小化
+- **来源**:SYS-029
+- **类别**:安全
+- **量化指标**:工具集固定为四个;无 grant 的凭据 100% 被 `PERMISSION_DENIED`;不暴露 admin 方法
+- **测量方式**:`tests/test_mcp_server.py`
+
+### NFR-029 非功能需求:watchdog 不得与 tick 竞争
+- **来源**:SYS-030
+- **类别**:可靠性
+- **量化指标**:watchdog 仅在 `is_alive()` 为 False 时动作;重启路径复用既有 `start()`(tick 锁语义不变)
+- **测量方式**:`tests/test_scheduler.py` 追加
+
+### NFR-030 非功能需求:热门禁不得默认阻断存量测试
+- **来源**:SYS-031
+- **类别**:兼容性
+- **量化指标**:模拟器默认温度 40°C(低于阈值);全部存量测试零改动通过
+- **测量方式**:全量套件

@@ -300,6 +300,8 @@ for _name in (
     "admin.apps.install", "admin.apps.list", "admin.apps.releases", "admin.apps.rollback",
     "admin.apps.grant", "admin.apps.transition", "admin.apps.rotate_token",
     "admin.apps.uninstall",
+    "admin.model.package.install", "admin.model.package.list", "admin.model.package.remove",
+    "admin.model.instance.load", "admin.model.instance.unload", "admin.model.instance.status",
     "simulator.vehicle.set", "simulator.command.confirm", "simulator.media.set",
 ):
     METHODS.append(method(_name, None, (),

@@ -1049,3 +1049,222 @@
 - **测试用例**：`tests/test_platform.py::test_the_pdf_worker_extracts_text_on_this_platform`
   （直接调用 worker，不经过 ingest 路径——失败只可能来自 worker 本身；
   端到端路径由 `test_pdf_docx_parsers_and_summary_lineage` 继续覆盖）。
+
+### DDS-041 详细设计:模型包——打包、校验与登记
+- **实现**:ARC-023
+- **文件 / 符号**:`aios/models/packages.py::pack_model/install/list_packages/remove_package`
+- **来源**:差距分析第一梯队第 1 项;Ollama blob+manifest 形态;现有 `infra/package/bundle.py` 的路径与签名纪律
+- **问题**:模型只是一段配置(base_url+model);没有包格式、没有版本、没有防篡改——
+  「模型是 OS 资源」无物可指。且 `contracts/04` 已自列为缺口。
+- **处理步骤**:
+  1. `model-package.json` manifest(字段封闭):`{name, family, parameters, quantization, license, target_soc, sdk_version, blobs:[{path,bytes,sha256}]}`;blobs 内容寻址(sha256)。
+  2. `pack_model` 生成 zip(model-package.json + blobs/);`sign` 复用 Ed25519 trust_keys。
+  3. `install(data)`:复用 `_read_package` 的路径/符号链接/重复条目纪律,校验 inventory、签名与 app 前缀;登记 `model_packages` 表(digest 主键,name/staging 状态)。
+  4. `remove_package`:仅 `unloaded` 状态可移除。
+- **理由**:包格式是 AI 资源内核的地基——没有它,装载/驱逐/OTA 都没有对象。签名沿用 apps 的信任体系,不发明第二个。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | blob 散列不符 | `INTEGRITY_ERROR` | 拒绝,无半登记 |
+  | 未信任发布者 | `UNTRUSTED_PUBLISHER` | 与 apps 同规则 |
+  | target_soc 与本机不符 | 仍可安装(staged),load 时拒绝 | 车队制品可先分发 |
+  | remove 已装载包 | `INVALID_STATE` | 先 unload |
+- **不做什么**:不做 blob 去重/硬链接/分段上传;不改 models.example.json 的 profile 形状
+- **测试用例**:`tests/test_model_packages.py::test_package_install_tamper_and_removal`
+### DDS-042 详细设计:模型实例状态机与分级驱逐
+- **实现**:ARC-023
+- **文件 / 符号**:`aios/models/manager.py::ModelManager.load/unload/status/evict`
+- **来源**:差距分析第一梯队第 2+6 项;Triton model management;vLLM sleep mode
+- **问题**:没有"装载"概念;多模型驻留无预算——最坏情形是配置 16 个云端 profile 也不占资源,但一旦有本地实例,显存无人管。
+- **处理步骤**:
+  1. `ModelManager` 持有 `instances`(包 digest→状态)与租约计数。
+  2. 状态机:unloaded→loading→loaded→unloading→unloaded;转移各发 trace 事件。
+  3. `load(model, params)`:校验包存在与本 SoC 匹配;`InlineLocalBackend` 即装即用(加载为驻留字节)。
+  4. 驻留预算:meta 键 `model.residency_budget_bytes`(默认 8 GiB);`residency()` 报告当前驻留与预算。
+  5. `evict()`:超限时按(unloaded<idle<background<foreground)排序,驱逐最低级别并加锁数;事件 `model.evicted`;foreground 需 force=True。
+- **理由**:状态机与预算分离:状态机管"装了没有",预算管"装得下吗"。合并会导致驱逐不可见。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 重复 load 已 loaded | 幂等返回 | 不重复计费 |
+  | load 失败(包损) | 回 unloaded,error 可见 | 不半开 |
+  | evict 无可逐实例 | 返回 insufficient | 调用方分支 |
+  | budget 调小至当前驻留以下 | 下一次 evict 收敛 | 不立即抢占 |
+- **不做什么**:不做 GPU handle 抽象、不做 NPU 页共享、不做跨进程 residency
+- **测试用例**:`tests/test_model_packages.py::test_model_instance_lifecycle_and_eviction`
+### DDS-043 详细设计:LocalInferenceBackend 协议与 InlineLocalBackend
+- **实现**:ARC-023
+- **文件 / 符号**:`aios/models/local_backend.py::LocalInferenceBackend/InlineLocalBackend`
+- **来源**:差距分析第一梯队第 3 项;LM Studio 引擎可插拔;现有 backend 协议
+- **问题**:`create_backend` 名义开放实际只有 openai;本地引擎没有接口位,接 llama.cpp/Genie 无从谈起。
+- **处理步骤**:
+  1. 协议=现有 backend duck-type(name/revision/capabilities/generate/generate_messages/embed/stream_generate/agent_step)。
+  2. `InlineLocalBackend`:规则式(计算 prompt 的 sha256 取模决定回应文本;embedding=确定性 hash 向量);capabilities={generation, embedding}。
+  3. `create_backend kind=local`:按 params 构造,revision 必填。
+  4. 测试:三后端同一 generate/embed/stream 测试集。
+- **理由**:先立协议位,再接引擎;反过来(先接一个引擎)会把该引擎的形状变成事实标准。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 协议缺方法 | `NOT_SUPPORTED`(tasks.submit 已检查) | 不伪造 |
+  | kind=local 无 revision | `INVALID_ARGUMENT` | 拒绝 |
+- **不做什么**:不做 prompt cache、不做 token counting API
+- **测试用例**:`tests/test_local_backend.py::test_three_backends_same_semantics`
+### DDS-044 详细设计:AudioAdapter 注入点
+- **实现**:ARC-024(配套)
+- **文件 / 符号**:`aios/infra/audio.py::AudioAdapter`;`aios/control/router/sensing.py`
+- **来源**:差距分析第一梯队第 4 项;`VehicleAdapter` 同构
+- **问题**:`audio.recognize/speak` 硬编码模拟;真实引擎无接入口。
+- **处理步骤**:
+  1. Protocol:`{name, transcribe(content_bytes, mime)->{text,confidence}, synthesize(text)->{content_bytes,mime}}`。
+  2. Core 构造参数 `audio=None`;注入则 `SensingRouter` 调适配器,结果无 `simulated` 标记。
+  3. 未注入保持 SimulatedMedia,`quality=="simulated"` 语义不变。
+  4. 适配器异常 → `AUDIO_BACKEND_FAILED`(AiosError),原样上抛。
+- **理由**:与 vehicle 同构——门禁在 router,读数在设备;换读数不需要换门禁。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 适配器抛错 | `AUDIO_BACKEND_FAILED` | 不吞,不回落模拟 |
+  | 未注入 | `quality=="simulated"` | 自报 |
+- **不做什么**:不做流式 ASR(WebRTC 级)、不做扬声器路由
+- **测试用例**:`tests/test_local_backend.py::test_injected_audio_adapter_is_used`
+### DDS-045 详细设计:POST /v1/stream(SSE 数据平面)
+- **实现**:ARC-024
+- **文件 / 符号**:`aios/interface/stream.py::StreamHandler`;`aios/interface/http.py::Server`
+- **来源**:差距分析第二梯队第 8 项;`stream_generate`/`task.delta` 已有但端外不可达
+- **问题**:token 增量写进了 events 表(events.poll 可见),但没有流式端点;外部调用方只能轮询。
+- **处理步骤**:
+  1. `POST /v1/stream` body `{task_id}`;Authorization 定位凭据(与 /v1/rpc 同规则)。
+  2. 校验:凭据存在、guard_task 通过、`ai.generate` 在 grants。
+  3. 推送:轮询 events 表(seq>cursor,type=="task.delta" AND data.task_id==task_id),每帧 `event: delta\ndata: {text}`;无事件时心跳注释帧;终态 → `event: done` 携带最终 state/result,关闭。
+  4. Content-Type: `text/event-stream`;每帧 flush。
+- **理由**:复用 events 表的既有可见性规则与删除纪律,不新造第二事件流。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 鉴权失败 | 401 + error 帧 | 不建立流 |
+  | task 不属于调用者 | 403 | 同 |
+  | task 已终态 | 立即 done 帧 | 不报错 |
+  | 客户端断开 | 停推,连接清理 | 无泄漏 |
+- **不做什么**:不做 WebSocket、不做双向流
+- **测试用例**:`tests/test_stream.py::test_sse_stream_ordered_frames_and_done`
+### DDS-046 详细设计:内置 stdio MCP server
+- **实现**:ARC-024
+- **文件 / 符号**:`aios/mcp_server.py::main`
+- **来源**:差距分析第二梯队第 9 项;MCP spec 2025-06-18(本仓客户端已实现同版本)
+- **问题**:AIOS 服务面只有 RPC;外部 agent(Claude 等)接入无门。
+- **处理步骤**:
+  1. stdio JSON-RPC:`initialize`(protocolVersion/客户端能力握手)→`tools/list`→`tools/call`。
+  2. 工具集固定四个:`memory_query`、`knowledge_retrieve`、`vehicle_read`、`ai_generate`。
+  3. 执行:每调用构造 dispatch 凭据(AIOS_TOKEN_FILE);无凭据/无 grant 拒绝。
+  4. 不暴露 admin/simulator;未知工具 `METHOD_NOT_FOUND`。
+- **理由**:stdio 与客户端闸门(admin.mcp.configure,方向=平台→外部)互不影响;
+  凭据专用化让权限交点可审计。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 无凭据 | initialize 拒绝 | 不握手 |
+  | grant 缺失 | tools/call 报 `PERMISSION_DENIED` | 不伪造成功 |
+- **测试用例**:`tests/test_mcp_server.py::test_stdio_server_handshake_and_permission`
+### DDS-047 详细设计:进程预算(development 宿主 rlimit)
+- **实现**:ARC-025
+- **文件 / 符号**:`aios/control/supervisor.py::Supervisor._spawn`;`aios/services/isolate/process_host.py`
+- **来源**:差距分析第二梯队第 7 项;`aios-app@.service` 自注;DDS-040 的 rlimit 平台事实
+- **问题**:development 模式对带预算 manifest 直接拒绝,而它是默认模式;app_root 部署故事与预算不闭环。
+- **处理步骤**:
+  1. development + POSIX:memory_limit_mb→RLIMIT_AS,cpu_quota_percent→RLIMIT_CPU(百分比对 CPU 时间无意义,取每核时间片近似:cpu_quota%×1s 每秒上限的近似不可行——实际用 RLIMIT_NICE 拒绝,报告 `unavailable`);tasks_limit→不强制(进程级无意义)。
+  2. RLIMIT_AS 设不进(如 macOS)→ 标记 `unavailable`,不崩溃(DDS-040 同纪律)。
+  3. metrics 报告每个受管进程的预算生效来源(`systemd`/`rlimit`/`unavailable`)。
+- **理由**:预算来源显式,是 DDS-040 的直接延续:能强制就强制,不能就报告。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | Linux RLIMIT_AS | 生效 | 来源 rlimit |
+  | macOS RLIMIT_AS | 跳过 | 来源 unavailable |
+  | Android | 显式拒绝带预算 manifest(现状) | 不伪造 |
+- **不做什么**:不做 cgroup 直接操作、不做 Windows Job Object 应用化
+- **测试用例**:`tests/test_process_budget.py::test_development_budget_enforced`
+### DDS-048 详细设计:调度器 watchdog 自愈
+- **实现**:ARC-025
+- **文件 / 符号**:`aios/control/core.py::Core._watchdog`
+- **来源**:差距分析第二梯队第 10 项;`core.py` 自注
+- **问题**:调度线程死于不可恢复异常后,`start()` 因 `self._scheduler is not None` 不再启动。这是在途改动的既有边界(verification.md 已声明"本轮只处理 Exception")。
+- **处理步骤**:
+  1. watchdog daemon 线程:每 1s 检查 `self._scheduler.is_alive()`。
+  2. 死亡→ `self._scheduler=None` → 复用 `start()` 重建;追踪 `scheduler.restart`。
+  3. close 时先停 watchdog。
+- **理由**:线程死掉不被重启是最坏的失败形态(同 DDS-048 自注);watchdog 只读状态,不碰 tick 锁。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 线程存活 | 无动作 | 零竞争 |
+  | 线程死亡 | 重建 | trace 可见 |
+  | close 时 | watchdog 先停 | 不重建已关闭的 Core |
+- **不做什么**:不做退避策略(1s 固定)、不做 restart 上限
+- **测试用例**:`tests/test_scheduler.py::test_scheduler_restarts_after_kill`
+### DDS-049 详细设计:热门禁
+- **实现**:ARC-026
+- **文件 / 符号**:`aios/infra/vehicle.py::SIGNAL_PERMISSIONS`、`aios/control/router/vehicle.py::VehicleRouter.admit`
+- **来源**:差距分析第二梯队第 11 项;contracts/04 适配验证要求(热限制)
+- **问题**:热管理缺失;适配验证要求已把它列为验收项。
+- **处理步骤**:
+  1. 信号词汇 + `vehicle.thermal.soc_celsius`(grant vehicle.state.read);模拟器默认 40.0。
+  2. `admit`:读温度,≥meta 阈值(默认 70)→ `STATE_RESTRICTED`(推理/摄像头)。
+  3. `enforce` 已有 AiosError 回收路径自动覆盖。
+  4. 阈值可配置:meta 键 `safety.thermal_max_celsius`。
+- **理由**:放 vocabulary + 一个 admit 检查,门禁/资源/事件全部复用存量。
+- **异常与边界**:
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 温度达标 | 新推理/摄像头租约被拒 | 已有租约 enforce 回收 |
+  | 无读数 | `STATE_UNAVAILABLE` | 失败而非假定 |
+- **不做什么**:不抢进行中推理、不做滞回
+- **测试用例**:`tests/test_core.py::test_thermal_admission_gate`
+### DDS-050 详细设计:模型包与 OTA 契约立案
+- **实现**:ARC-023(配套)
+- **文件 / 符号**:`contracts/05-runtime-and-deployment.md`;`aios/control/core.py::system.support`
+- **来源**:差距分析第二梯队第 12 项
+- **问题**:`system_ota: False` 是硬编码;模型包托管在契约中无立案。
+- **处理步骤**:
+  1. contracts/05「签名部署、更新与回退」后新增小节:模型包 install(staged)/activate/remove;系统 OTA 保持 OEM 边界声明。
+  2. `system.support` 增 `model_packages: staged-install-list-remove`;`system_ota` 保持 False 但附说明字段。
+- **理由**:契约先行(AGENTS.md 阶段门),实现可以滞后但契约不缺席。
+- **测试用例**:`tests/test_core.py::test_system_support_reports_model_packages`
+### DDS-051 详细设计:VSS 语义映射与 vehicle.vss_map
+- **实现**:ARC-026
+- **文件 / 符号**:`aios/infra/vehicle.py::VSS_REGISTRY`;`aios/control/router/vehicle.py::vehicle.vss_map`
+- **来源**:差距分析第三梯队第 13 项;contracts/04 "映射平台 signal 到 OEM/COVESA VSS 语义"
+- **问题**:contracts/04 列了要求,无映射表。
+- **处理步骤**:
+  1. VSS 表:8 个 signal→{vss_path, unit, min, max}(Vehicle.VehicleSpeed/IsMoving/…, Vehicle.Cabin…)。
+  2. `vehicle.vss_map`(无新权限,vehicle read grant)返回全表;适配器可声明 override(本 build 不接入,留接口)。
+- **测试用例**:`tests/test_core.py::test_vehicle_vss_map`
+### DDS-052 详细设计:system.idl 从目录自动生成接口 schema
+- **实现**:ARC-027
+- **文件 / 符号**:`aios/infra/idl.py::build_idl`;`aios/control/core.py::system.idl`
+- **来源**:差距分析第三梯队第 14 项;catalog.py 的 params 元组已有名字
+- **问题**:接口契约散文级;方法级 I/O 机器不可消费。
+- **处理步骤**:
+  1. params 表已有名字;按参数名启发式推断类型(含 `id`/`key`/`name`→string;`_ms`→integer;未知→{})。
+  2. `system.idl` 返回 `{method:{type:"object",properties:{...},required:[...]}}`。
+- **测试用例**:`tests/test_core.py::test_system_idl_covers_catalog`
+### DDS-053 详细设计:judge 断言
+- **实现**:ARC-027
+- **文件 / 符号**:`aios/agent/definitions.py::dataset`、`aios/agent/runs/executors/evaluation.py`
+- **来源**:差距分析第三梯队第 15 项
+- **问题**:评测只有确定性断言;主观质量无从评估。
+- **处理步骤**:
+  1. dataset case 允许 `judge:{judge_prompt, min_score?}`;确定性断言仍然可用(两者不互斥)。
+  2. 执行器:确定性断言全过后若声明 judge,调用一次裁判模型(prompt+case 输入+output),分数 0..1;`min_score` 缺省 0.7。
+  3. 裁判计入 run 模型预算;失败记 error。
+- **测试用例**:`tests/test_evaluation_trends.py` 追加或 `tests/test_local_backend.py`
+### DDS-054 详细设计:自我托管(selfhost)
+- **实现**:ARC-027
+- **文件 / 符号**:`aios/selfhost.py::selfhost`;`aios/interface/cli.py::cmd_selfhost`
+- **来源**:差距分析第三梯队第 16 项
+- **问题**:治理文档是散文;平台不消费自己的规则。
+- **处理步骤**:
+  1. 本机 Core(admin token)建 collection `aios-governance`;contracts/*.md 与 docs/requirements/*.md 逐个 ingest(html 格式,名称=相对路径)。
+  2. idempotency:digest 以 (相对路径+内容 sha256) 为基;相同 digest 幂等返回。
+  3. 验收:retrieve 命中。
+- **测试用例**:`tests/test_cli.py` 追加或 `tests/test_selfhost.py`

@@ -36,6 +36,7 @@ from .broker import ResourceBroker
 from ..infra.errors import AiosError, require
 from ..models import FixtureBackend, backend_from_profile_config
 from ..models import AIRuntime
+from ..models.manager import ModelManager
 from ..infra.database.store import Store, token_hash
 from .supervisor import Supervisor
 from .releases import Releases
@@ -59,7 +60,7 @@ class Core:
     def __init__(self, db_path, admin_token, backend=None, vehicle=None,
                  app_root=None, process_mode="disabled", endpoint="http://127.0.0.1:8765", android_host=None,
                  extension_root=None, model_config=None, prompt_root=None, workflow_root=None,
-                 simulate_vehicle=False, debug=False):
+                 simulate_vehicle=False, debug=False, audio=None, soc=None):
         require(isinstance(admin_token, str) and len(admin_token) >= 32,
                 "INVALID_ARGUMENT", "admin token must contain at least 32 characters")
         # When the platform started.
@@ -105,6 +106,11 @@ class Core:
         self.admin_hash = token_hash(admin_token)
         self.broker = ResourceBroker(self.store.event, store=self.store)
         self.runtime = AIRuntime(self.store, self.broker, backend or FixtureBackend())
+        # Model instances: presence and tenancy for packaged models (ARC-023). Wired
+        # beside the runtime, not inside it, because the runtime resolves *profiles*
+        # and the manager tracks *resident instances* - the two would otherwise share
+        # a state dictionary and neither would own its own invariants.
+        self.model_manager = ModelManager(self.store, emit=self.store.event)
         for category, entry in ((model_config or {}).get("categories") or {}).items():
             for profile_name, config in entry.get("profiles", {}).items():
                 self.runtime.profiles.register(
@@ -125,7 +131,20 @@ class Core:
         self.active_users = {self.active_user}
         self.command_owners = {}
         self.media_device = SimulatedMedia()
+        # The audio engine behind `audio.recognize`/`audio.speak`. Injected, not
+        # constructed: the gate lives in SensingRouter and does not change when the
+        # reading does, and a Core without an engine says so on every answer instead
+        # of pretending one is present.
+        self.audio_device = audio
         self.supervisor = Supervisor(app_root, process_mode, endpoint, android_host)
+        self.app_root = app_root
+        # The SoC this platform serves inference on. None until an operator (or an OEM
+        # integration) declares it; a model package whose manifest names a target SoC
+        # is checked against this at load time, not at install time - a fleet stages
+        # artifacts before the vehicles that run them exist.
+        self._soc = None
+        if soc is not None:
+            self._soc = str(soc)
         self.releases = Releases(self.store, self.supervisor)
         self.sessions = Sessions(self.store)
         self.runtime.sessions = self.sessions
@@ -207,6 +226,10 @@ class Core:
         self.network.close()
         self.runtime.close()
         self.store.close()
+
+    def _local_soc(self):
+        """The SoC identity this platform serves inference on, or None if undeclared."""
+        return self._soc
 
     @staticmethod
     def _app(row):
@@ -291,8 +314,9 @@ class Core:
                 require(app is None, "PERMISSION_DENIED", "administrator credential required")
                 trace("dispatch", "dispatch.operator", method=method)
                 return self.admin.handle(method, params)
-            trace("dispatch", "dispatch.app", method=method, app=app["id"],
-                  user=app["user_id"], state=app["state"])
+            trace("dispatch", "dispatch.app", method=method,
+                  app=(app or {}).get("id"), user=(app or {}).get("user_id"),
+                  state=(app or {}).get("state"))
             if method == "system.info":
                 return {"api_version": "1", "version": "0.3.0", "backend": self.runtime.backend.name,
                         "vehicle_adapter": self.vehicle.name, "isolation": self.supervisor.mode,
@@ -307,6 +331,9 @@ class Core:
                         "embeddings": hasattr(self.runtime.backend, "embed"), "vector_search": "cosine-private",
                         "workflows": "checkpointed-declarative", "network": "service-scoped-GET-proxy",
                         "media": "simulator", "hardware_adapter": self.vehicle.name,
+                        "audio_engine": getattr(self.audio_device, "name", None) or "simulator",
+                        "model_packages": "install-load-unload-remove",
+                        "npu_sessions": "lease-based",
                         "scheduling": "bounded-best-effort", "system_ota": False,
                         "skills": "builtin-catalog-and-extensions",
                         "model_profiles": self._model_profile_view(),

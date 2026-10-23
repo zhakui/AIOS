@@ -48,16 +48,16 @@ def inspect_package(path):
     return read_package(Path(path).read_bytes())["manifest"]
 
 
-def read_package(data):
+def read_package(data, manifest_name="manifest.json"):
     require(len(data) <= MAX_PACKAGE + 1048576, "INVALID_ARGUMENT", "archive too large")
     try:
-        return _read_package(data)
+        return _read_package(data, manifest_name)
     except (zipfile.BadZipFile, ValueError, KeyError, UnicodeError) as error:
         from ..errors import AiosError
         raise AiosError("INVALID_PACKAGE", "invalid package contents") from error
 
 
-def _read_package(data):
+def _read_package(data, manifest_name="manifest.json"):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         infos = archive.infolist()
         names = [info.filename for info in infos]
@@ -74,7 +74,7 @@ def _read_package(data):
                 for part in p.parts), "INVALID_ARGUMENT", "nonportable package path")
         require(all((info.external_attr >> 16) & 0o170000 != 0o120000 and not info.is_dir() and
                     not info.flag_bits & 1 for info in infos), "INVALID_ARGUMENT", "symlink/directory/encrypted entry forbidden")
-        require("integrity.json" in names and "manifest.json" in names, "INVALID_ARGUMENT", "invalid package")
+        require("integrity.json" in names and manifest_name in names, "INVALID_ARGUMENT", "invalid package")
         integrity = json.loads(archive.read("integrity.json"))
         require(isinstance(integrity, dict) and set(integrity) == set(names) - {"integrity.json", "signature.json"},
                 "INVALID_ARGUMENT", "integrity inventory mismatch")
@@ -82,6 +82,13 @@ def _read_package(data):
         for name, digest in integrity.items():
             require(hashlib.sha256(files[name]).hexdigest() == digest,
                     "INTEGRITY_ERROR", "package content hash mismatch")
-        return {"manifest": validate_manifest(json.loads(files["manifest.json"])), "files": files,
+        manifest_document = json.loads(files[manifest_name])
+        if manifest_name != "manifest.json":
+            # A model package's manifest is validated by the model layer, not here:
+            # bundle.py knows packaging, models.py knows models (layering).
+            return {"manifest": manifest_document, "files": files,
+                    "inventory": integrity, "digest": hashlib.sha256(data).hexdigest(),
+                    "signature": json.loads(archive.read("signature.json")) if "signature.json" in names else None}
+        return {"manifest": validate_manifest(manifest_document), "files": files,
                 "inventory": integrity, "digest": hashlib.sha256(data).hexdigest(),
                 "signature": json.loads(archive.read("signature.json")) if "signature.json" in names else None}

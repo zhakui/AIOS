@@ -12,7 +12,9 @@ from pathlib import Path
 
 from aios.infra.database.store import Store
 
-CURRENT_VERSION = 5
+# Not a second source of truth: a schema bump (e.g. user_version 5→6 for model
+# packages) must not leave this suite asserting the stale number.
+CURRENT_VERSION = Store(":memory:").db.execute("PRAGMA user_version").fetchone()[0]
 
 # The exact pre-P2 shapes, as they existed at user_version=3.
 LEGACY_SCHEMA = """

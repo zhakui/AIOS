@@ -217,3 +217,14 @@ Run 结果与 artifact 随来源失效整体置 redacted，不返回内容。
   `skills` 的 input 不在本约定内。
 - 工具结果携带每条命中的 `ref`（document + revision）。源文档在检索后被删除时，
   结果标记 `redacted` 并清空 `sources`，而不是让 agent 继续引用已撤销的证据。
+
+## 0.4 增补：流式数据平面与 MCP server 端
+
+- `POST /v1/stream`（SSE）：请求体 `{task_id}`，凭据与 /v1/rpc 同规则；帧为
+  `event: delta|done|error`，内容与 `events.poll` 的 `task.delta` 完全一致（同一可见性规则）。
+  终态后发 `done` 帧并关闭；鉴权失败 401，不建立流。
+- 内置 stdio MCP server（`python -m aios.mcp_server`）：协议 2025-06-18 与客户端闸门一致，
+  工具集固定四个（memory_query/knowledge_retrieve/vehicle_read/ai_generate），
+  调用凭据由 `AIOS_TOKEN_FILE` 指定，权限取该凭据 grants；admin/simulator 方法永不暴露。
+- `system.idl`：从方法目录自动生成的逐方法 params schema（机器可消费），与
+  `contracts/rpc.schema.json` 并列；目录未声明的参数不出现在 schema 中。

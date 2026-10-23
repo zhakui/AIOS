@@ -456,3 +456,65 @@
 - **取舍**：全局推理容量从 2 涨到 32，意味着最多 32 次并发模型调用。
   这保护上游免于被打爆的价值下降了；真实上游有速率限制时应调低
   `INFERENCE_CAPACITY`，而不是调低准入闸门
+
+### ARC-023 架构元素:AI 资源内核(模型包 + 实例管理 + 本地后端)
+- **覆盖需求**:SYS-021、SYS-022、SYS-023、SYS-025、SYS-026、SFR-024、SFR-025、SFR-026、
+  SFR-027、SFR-028、SFR-029、NFR-023、NFR-024、NFR-025
+- **职责**:把「模型」从一段配置提升为一等资源:包可签名校验、实例有状态机、
+  本地引擎有协议位、驻留有预算与驱逐
+- **接口**:`aios/models/packages.py`(打包/校验)、`aios/models/manager.py`(实例状态机与驱逐)、
+  `aios/models/local_backend.py`(协议 + InlineLocalBackend)、
+  `aios/control/admin.py`(admin.model.package.* / admin.model.instance.*)
+- **异常处理**:
+  - 篡改/未签名/未信任 → `INTEGRITY_ERROR`/`SIGNATURE_REQUIRED`/`UNTRUSTED_PUBLISHER`
+  - load 失败 → 状态回 unloaded,不半开
+  - 驻留超预算 → 按级别驱逐,事件可见;foreground 实例驱逐需显式 force
+- **非功能落点**:安全(0 文件系统逃逸)、可观测(每次转移有事件)
+- **取舍**:本轮不引入真实 llama.cpp/QNN 二进制依赖——协议位先行,参考实现
+  `InlineLocalBackend` 保证测试可跑;真实引擎按同一协议接入。NPU 显存虚拟化
+  (PagedAttention 类)在 Hexagon 上无实现,只做预算+驱逐,不做页级共享
+**实现状态**：设计完成，代码未实现。ARC-024..027 引用的
+`aios/interface/stream.py`、`aios/mcp_server.py`、`aios/infra/idl.py`、`aios/selfhost.py`
+与 watchdog/热门禁/VSS 属第二、三梯队，按 DDS-045..054 顺序落地；ARC-023(第一梯队)已实现。
+
+### ARC-024 架构元素:数据平面(SSE)与内置 MCP server
+- **覆盖需求**:SYS-028、SYS-029、SFR-031、SFR-032、NFR-027、NFR-028
+- **职责**:让流式输出与外部 agent 生态可达;事件可见性规则复用 `events.poll` 的 `visible()`
+- **接口**:`aios/interface/stream.py`(SSE)、`aios/mcp_server.py`(stdio server)、
+  `aios/interface/http.py`(挂载)
+- **异常处理**:
+  - 无凭据/无 grant → 401/PERMISSION_DENIED 帧,不降级为空流
+  - 客户端断开 → 停推;终态 → done 帧后关闭
+  - MCP 未知工具 → `METHOD_NOT_FOUND`;admin 方法永不暴露
+- **非功能落点**:互操作性(MCP 准入)、安全(事件可见性一致)
+- **取舍**:SSE 而非 WebSocket——单向流已覆盖 token 流;MCP stdio 而非 HTTP——
+  与 admin.mcp.configure 的客户端闸门(可信方向相反)互不影响
+### ARC-025 架构元素:进程预算与调度自愈
+- **覆盖需求**:SYS-027、SYS-030、SFR-030、SFR-033、NFR-026、NFR-029
+- **职责**:manifest 的预算字段在三种宿主上各有真实生效路径;调度线程死亡自愈
+- **接口**:`aios/control/supervisor.py`(rlimit 分支)、`aios/control/core.py`(watchdog)
+- **异常处理**:
+  - 平台不能强制(如 macOS RLIMIT_AS)→ 进程启动,预算来源 `unavailable` 显式可见
+  - watchdog 仅在 is_alive() 为 False 时动作;重建走既有 `start()`
+- **非功能落点**:可部署性(零手写 unit)、可靠性
+- **取舍**:macOS RLIMIT_AS 不能调低是平台事实(DDS-040 的教训);预算来源诚实报告,
+  不静默假装生效
+### ARC-026 架构元素:车辆语义映射与热安全
+- **覆盖需求**:SYS-031、SYS-033、SFR-034、SFR-035、NFR-030
+- **职责**:信号词汇扩到热域;平台信号↔VSS 路径一一映射;安全门禁读取真实(或显式模拟)温度
+- **接口**:`aios/infra/vehicle.py`(SIGNAL_PERMISSIONS + VSS 表)、
+  `aios/control/router/vehicle.py`(admit 热门禁 + vehicle.vss_map)
+- **异常处理**:无读数 → `STATE_UNAVAILABLE`(维持"失败而非假定")
+- **非功能落点**:兼容性(默认 40°C 不阻断存量测试)
+- **取舍**:热门禁阈值默认 70°C,可由管理员配置;只拦截新租约与背景任务,不抢占进行中推理
+### ARC-027 架构元素:接口 schema 生成、judge 断言与自我托管
+- **覆盖需求**:SYS-034、SYS-035、SYS-036、SFR-036、SFR-037、SFR-038
+- **职责**:目录→IDL、评测→裁判、治理文档→自家知识租户
+- **接口**:`aios/infra/idl.py`、`aios/agent/definitions.py`(dataset judge)、
+  `aios/agent/runs/executors/evaluation.py`、`aios/selfhost.py` + CLI
+- **异常处理**:
+  - 参数类型推断不出 → 空 schema,不猜
+  - 裁判模型不可用 → case 记 error
+  - selfhost 重复 ingest → 幂等
+- **非功能落点**:契约机器可消费;平台吃自己的狗粮
+- **取舍**:judge 只在确定性断言失败后调用,零 judge 时零模型调用(现行为不变)

@@ -22,6 +22,8 @@ from ..policy import Approvals, state_bytes
 from ..infra.manifest import validate_manifest
 from ..models import backend_from_profile_config
 from ..models import category_of
+from ..models.manager import LEVELS
+from ..models.packages import read_model_package
 from ..infra.database.store import encode, token_hash
 from ..simulator.vehicle import SimulatedVehicle
 
@@ -36,6 +38,12 @@ class Admin:
         "admin.model.list": "_model_list",
         "admin.model.configure": "_model_configure",
         "admin.model.remove": "_model_remove",
+        "admin.model.package.install": "_model_package_install",
+        "admin.model.package.list": "_model_package_list",
+        "admin.model.package.remove": "_model_package_remove",
+        "admin.model.instance.load": "_model_instance_load",
+        "admin.model.instance.unload": "_model_instance_unload",
+        "admin.model.instance.status": "_model_instance_status",
         "admin.user.activate": "_user_activate",
         "admin.user.switch": "_user_switch",
         "admin.installations.list": "_installations_list",
@@ -96,6 +104,111 @@ class Admin:
         result = self.core.runtime.profiles.remove(text(params.get("profile"), "profile", 128))
         self.core.runtime.profiles.persist()
         return result
+
+    # ---- packaged models (contracts/05 "模型包与 OTA") -------------------------
+    def _model_package_install(self, params):
+        """Install a model package: validate, verify the publisher, stage it.
+
+        `target_soc` mismatch installs as staged rather than refusing - a fleet's
+        artifacts are distributed before the vehicles they target are built, and the
+        gate that matters is at load time, where the SoC that will actually serve
+        the model is known.
+        """
+        require(isinstance(params.get("data"), str) and params["data"],
+                "INVALID_ARGUMENT", "package data required")
+        import base64
+        from ..infra.errors import AiosError
+        try:
+            raw = base64.b64decode(params["data"], validate=True)
+        except (ValueError, TypeError) as error:
+            raise AiosError("INVALID_ARGUMENT", "package data must be base64") from error
+        require(len(raw) <= 16777216 + 1048576, "INVALID_PACKAGE", "package too large")
+        package = read_model_package(raw)
+        signature = package["signature"]
+        require(isinstance(signature, dict), "SIGNATURE_REQUIRED",
+                "model package requires publisher signature")
+        key = self.core.store.db.execute(
+            "SELECT * FROM trust_keys WHERE id=? AND revoked=0", (signature.get("key_id"),)).fetchone()
+        require(key is not None, "UNTRUSTED_PUBLISHER", "publisher is not trusted")
+        from ..infra.signing import verify
+        verify(package["inventory"], signature, key["public_key"])
+        manifest = package["model"]
+        from pathlib import Path
+        require(self.core.app_root is not None or self.core.supervisor.root is not None,
+                "NOT_SUPPORTED", "package deployment requires app_root")
+        root = Path(self.core.supervisor.root or self.core.app_root) / "model_packages"
+        root.mkdir(parents=True, exist_ok=True)
+        target = root / package["digest"]
+        if not target.exists():
+            target.mkdir()
+            for name, content in package["files"].items():
+                path = target / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+        db = self.core.store.db
+        existing = db.execute("SELECT digest,state FROM model_packages WHERE name=? AND version=?",
+                              (manifest["name"], manifest.get("version", "1.0.0"))).fetchone()
+        require(existing is None or existing["digest"] == package["digest"],
+                "VERSION_CONFLICT", "model package version is immutable")
+        db.execute("INSERT OR REPLACE INTO model_packages VALUES(?,?,?,?,?,?,?,?,?)",
+                   (package["digest"], manifest["name"], manifest.get("version", "1.0.0"),
+                    encode(manifest), key["id"], str(target), sum(b["bytes"] for b in manifest["blobs"]),
+                    "staged", time.time()))
+        self.core.store.event("model.package.installed",
+                              {"name": manifest["name"], "digest": package["digest"],
+                               "staged": manifest.get("target_soc") != self.core._local_soc()})
+        return self._package_view(db, package["digest"])
+
+    def _model_package_list(self, params):
+        db = self.core.store.db
+        return {"packages": [self._row_package_view(row) for row in
+                             db.execute("SELECT * FROM model_packages ORDER BY created")],
+                "residency": self.core.model_manager.residency()}
+
+    def _model_package_remove(self, params):
+        db = self.core.store.db
+        name = text(params.get("name"), "name", 128)
+        version = text(params.get("version", "1.0.0"), "version", 64)
+        row = db.execute("SELECT * FROM model_packages WHERE name=? AND version=?", (name, version)).fetchone()
+        require(row is not None, "NOT_FOUND", "model package not found")
+        require(self.core.model_manager.instances.get(name, {}).get("state") != "loaded",
+                "INVALID_STATE", "unload the model before removing its package")
+        db.execute("DELETE FROM model_packages WHERE digest=?", (row["digest"],))
+        return {"removed": name}
+
+    def _model_instance_load(self, params):
+        model = text(params.get("model"), "model", 128)
+        version = text(params.get("version", "1.0.0"), "version", 64)
+        db = self.core.store.db
+        row = db.execute("SELECT * FROM model_packages WHERE name=? AND version=?", (model, version)).fetchone()
+        require(row is not None, "NOT_FOUND", "model package not found")
+        manifest = json.loads(row["manifest"])
+        target_soc = manifest.get("target_soc")
+        require(target_soc is None or target_soc == self.core._local_soc(),
+                "NOT_SUPPORTED", "model package targets %r, not this platform" % target_soc)
+        backend = backend_from_profile_config({"kind": "local", "revision": "%s-%s" % (model, row["digest"][:12])})
+        level = params.get("level", "background")
+        require(level in LEVELS and level != "unloaded", "INVALID_ARGUMENT", "unknown residency level")
+        db.execute("UPDATE model_packages SET state='loaded' WHERE digest=?", (row["digest"],))
+        return self.core.model_manager.load(model, backend, level=level)
+
+    def _model_instance_unload(self, params):
+        result = self.core.model_manager.unload(text(params.get("model"), "model", 128),
+                                                force=bool(params.get("force")))
+        return result
+
+    def _model_instance_status(self, params):
+        return self.core.model_manager.status(params.get("model"))
+
+    @staticmethod
+    def _row_package_view(row):
+        return {"digest": row["digest"], "name": row["name"], "version": row["version"],
+                "manifest": json.loads(row["manifest"]), "publisher": row["publisher"],
+                "blob_bytes": row["blob_bytes"], "state": row["state"], "created": row["created"]}
+
+    def _package_view(self, db, digest):
+        row = db.execute("SELECT * FROM model_packages WHERE digest=?", (digest,)).fetchone()
+        return self._row_package_view(row)
 
     def _model_configure(self, params):
         profile = text(params.get("profile"), "profile", 128)

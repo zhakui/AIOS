@@ -201,10 +201,26 @@ MCP 调用与 `network.request` 共用同一额度，否则应用可以把全部
 `admin.apps.rollback` 恢复上个版本，可选 restore_data=true 恢复升级前的私有 JSON 对象快照并清除向量索引。
 会话/任务历史、应用自行在 OS 文件系统保存的数据不在该快照内。
 
-APK 使用现有 Android Guest 的 PackageManager/ART 承载。PackageManager 校验 APK 自身签名及包名，AIOS 外层校验平台发布签名。
+APK 使用现有 Android Guest 的PackageManager/ART 承载。PackageManager 校验 APK 自身签名及包名，AIOS 外层校验平台发布签名。
 安装前记录持久化 intent；若 Android 安装与 Core 激活之间中断，禁止启动旧指针，需重试同一签名包。
 `admin.android.pending` 可查看待协调项。user 构建的 APK 降级/数据回退要求 OEM RollbackManager，当前明确返回 NOT_SUPPORTED。
 跨 Android 用户启动被拒绝；运行中发现 Android 用户变化或连接丢失，撤销 AIOS 运行态。
+
+## 模型包与 OTA
+
+模型是一等资源：包可分发、可校验、可装载、可回退。
+
+1. **包格式**：zip，含 `model-package.json`（字段封闭：name、family、parameters、quantization、
+   license、target_soc、sdk_version、blobs[path/bytes/sha256]）与 `blobs/`；blob 以 sha256 内容寻址。
+2. **签名**：沿用 Ed25519 `admin.publisher.trust` 体系；`target_soc` 不同仍可安装（staged），装载时按本机 SoC 拒绝。
+3. **生命周期**：`admin.model.package.install`（staged）→ `admin.model.instance.load`（unloaded→loading→loaded）→
+   `admin.model.instance.unload` → `admin.model.package.remove`（仅 unloaded 可移除）。每次转移发追踪事件。
+4. **驻留预算**：全局 `model.residency_budget_bytes`（默认 8 GiB）；驻留超限时按
+   profile 等级（unloaded < idle < background < foreground）驱逐最低级别实例，事件 `model.evicted`；
+   foreground 实例驱逐须显式 force。
+5. **系统 OTA**：系统镜像/内核/驱动升级是 OEM 集成边界，本平台不做；`system.support` 如实报告。
+
+本节是 0.4 迁移立案的一部分；实现可滞后，契约不缺席。
 
 ## 宿主与验证边界
 
@@ -213,4 +229,4 @@ APK 使用现有 Android Guest 的 PackageManager/ART 承载。PackageManager �
 - Android Guest：现有 Android 14 的 APK 生命周期，当前通过开发机 ADB 控制；不修改 QNX Hypervisor。
 - admin.system.metrics：应用/任务/工作流/网络状态计数、活动 worker/进程/租约数量。
 
-本版仍无完整模型包托管、硬件推理调度、生产 Binder 资源桥、原始媒体数据面、车队发布平台或系统镜像 OTA。
+本版仍无生产 Binder 资源桥、原始媒体数据面、车队发布平台或系统镜像 OTA（模型包托管见上一节）。

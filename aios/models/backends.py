@@ -526,6 +526,19 @@ def create_backend(kind="fixture", provider=None, base_url=None, model=None, api
     # provider filled in. They built the same backend from the same resolution, so a
     # change to one was a change that had to be made to the other, and the kind a
     # caller passed decided which of the two it reached.
+    if kind == "local":
+        # The local-inference protocol slot. The reference implementation runs in-process;
+        # a real engine (llama.cpp server, Qualcomm Genie) is wired in by replacing this
+        # constructor, not by pretending it is an OpenAI endpoint - pretending would
+        # silently lose every field the local protocol carries.
+        from .local_backend import local_backend_from_profile_config
+        config = {"kind": kind, "revision": revision,
+                  "capabilities": capabilities, "max_output_tokens": max_output_tokens}
+        if base_url is not None:
+            # A caller-supplied base_url is meaningless for an in-process engine; it
+            # goes through so the profile validator refuses it instead of dropping it.
+            config["base_url"] = base_url
+        return local_backend_from_profile_config(config)
     if kind in ("openai", "openai-compatible", "cloud", "cloud-model", "openai-compatible-cloud") \
             or kind in CLOUD_PROVIDERS:
         resolved_provider = provider
@@ -534,6 +547,9 @@ def create_backend(kind="fixture", provider=None, base_url=None, model=None, api
             # The generic spellings do not name one - except `openai`, which does, and
             # only when the caller gave no base URL of its own (a base URL means the
             # caller is pointing at a particular deployment, not at the provider).
+            # `local` names the on-box OpenAI-compatible endpoint (deploy/models.example.json),
+            # so it stays a cloud-path spelling; the *protocol* slot for an in-process
+            # local engine is the `kind == "local"` branch above, which is checked first.
             if kind in CLOUD_PROVIDERS:
                 resolved_provider = kind
             elif kind == "openai" and base_url is None:
