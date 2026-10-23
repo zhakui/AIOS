@@ -19,6 +19,7 @@ dispatch tables, and the scheduler loop that ticks every subsystem.
 """
 import hmac
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -48,7 +49,7 @@ from ..services.bus import Bus
 from ..services.media.media import Media
 from ..agent.workflow.root import WorkflowRoot
 
-
+LOG = logging.getLogger("aios.core")
 
 
 
@@ -530,15 +531,31 @@ class Core:
             # write that has to be atomic still is.
             if self.closing:
                 return
-            self.runtime.tick()
-            self.sessions.tick()
-            self.vector_index.tick()
-            self.network.tick()
-            self.platform.tick()
+            # Each subsystem's tick is swept separately.
+            #
+            # They were called in sequence with no guard between them, so an exception
+            # from any one of them ended the pass - and every subsystem *after* it in
+            # the sequence was simply not reached. A session the sweeper could not
+            # record did not just stop the session sweeper; it stopped the platform bus
+            # as well, so runs stopped advancing too, and the platform's failure in one
+            # subsystem presented as a platform that had stopped doing anything at all.
+            #
+            # The subsystems are independent: the run engine does not need the session
+            # sweeper to have run, and the platform bus does not need the network
+            # service. So one of them failing must not cost the others their turn.
+            for sweep in (self.runtime.tick, self.sessions.tick, self.vector_index.tick,
+                          self.network.tick, self.platform.tick):
+                try:
+                    sweep()
+                except Exception as error:
+                    self._scheduler_failed(error)
             if time.monotonic() - self.last_process_poll >= 0.5:
                 self.last_process_poll = time.monotonic()
-                self._reap_exited()
-                self.router["vehicle"].poll()
+                try:
+                    self._reap_exited()
+                    self.router["vehicle"].poll()
+                except Exception as error:
+                    self._scheduler_failed(error)
             # One pass. Not several.
             #
             # A pass that repeats while it is "making progress" was tried here, and it
@@ -600,22 +617,43 @@ class Core:
             with self._wake_lock:
                 pending = self._wake_count
                 self._wake_count = 0
-            self.tick(wait=False)
-            if pending:
-                continue
-            # Sleep until something is due, rather than for a fixed interval.
+            # One iteration of this loop must not end the thread.
             #
-            # The interval was the coarseness of every deadline the platform enforces: a
-            # task with a 100ms timeout was found by the sweep up to a full interval
-            # later, and reported as `running` for that whole time even though it had
-            # already overrun. The nearest deadline is the soonest thing worth waking
-            # for, so the sleep is bounded by it.
-            delay = self.runtime.next_deadline()
-            if delay is None:
-                delay = 0.1
-            else:
-                delay = min(delay, 0.1)
-            self._wake.wait(timeout=delay)
+            # There was no `try` at all, so any exception from a pass - a session whose
+            # expiry could not be recorded, a malformed row, a backend that threw - ended
+            # the thread. Nothing restarts it: `start()` only starts a scheduler when
+            # there is none, and `self._scheduler` still holds the object whose thread
+            # has died. The platform then silently stopped progressing - runs stayed
+            # queued, sessions never expired, timeouts never fired - while the HTTP
+            # server kept answering, so every symptom looked like a healthy server that
+            # had lost one run.
+            #
+            # A background thread that dies is the worst failure shape there is: nothing
+            # reports it, and the absence is mistaken for "nothing to do". So the whole
+            # iteration is guarded, the failure is recorded, and the loop carries on.
+            #
+            # The tick is guarded *again* inside, one subsystem at a time, because a
+            # single failing subsystem must not cost the others their turn - see
+            # `Core.tick`.
+            try:
+                self.tick(wait=False)
+                if pending:
+                    continue
+                # Sleep until something is due, rather than for a fixed interval.
+                #
+                # The interval was the coarseness of every deadline the platform
+                # enforces: a task with a 100ms timeout was found by the sweep up to a
+                # full interval later, and reported as `running` for that whole time even
+                # though it had already overrun. The nearest deadline is the soonest
+                # thing worth waking for, so the sleep is bounded by it.
+                delay = self.runtime.next_deadline()
+                if delay is None:
+                    delay = 0.1
+                else:
+                    delay = min(delay, 0.1)
+                self._wake.wait(timeout=delay)
+            except Exception as error:
+                self._scheduler_failed(error)
             # The counter is cleared *before* the event, never after it.
             #
             # Clearing the event last opens a window in which a completion is lost: the
@@ -633,6 +671,22 @@ class Core:
                 self._wake_count = 0
             if pending:
                 continue
+
+    def _scheduler_failed(self, error):
+        """Record a pass that raised, and keep the scheduler alive.
+
+        The point is that the failure is *visible*. A pass that raises takes one
+        subsystem out of that pass - the session sweeper, say - and the rest of the
+        platform still has work to do. Letting the exception end the thread would make
+        every subsystem stop at once, silently.
+
+        So the error is logged with its type and code, and traced. The code is what a
+        caller branches on, so it is the code that goes in the record; the message may
+        quote a caller's input, so it does not.
+        """
+        code = getattr(error, "code", type(error).__name__)
+        LOG.error("scheduler pass failed: %s: %s", type(error).__name__, error)
+        trace("error", "scheduler.pass_failed", code=code)
 
     def wake(self):
         """Tell the scheduler that something it might be waiting for has finished."""

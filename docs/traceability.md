@@ -215,6 +215,12 @@
 | NFR-022 | ARC-019 | DDS-036 | `aios/control/router/capabilities.py` | `tests/test_layering.py::test_no_upward_imports` |
 | SYS-020 | ARC-022 | DDS-037 | `aios/control/core.py::Core._reap_exited` | `tests/test_android_host.py::test_signed_apk_deployment_lifecycle_and_uninstall` |
 | NFR-022 | ARC-022 | DDS-037 | `aios/control/core.py::Core.tick` | `tests/test_core.py::test_user_switch_revokes_session_and_filters_data` |
+| SYS-019 | ARC-022 | DDS-038 | `aios/agent/sessions/sessions.py::Sessions.transition` | `tests/test_platform.py::test_a_session_whose_deadline_passed_while_the_platform_was_down_is_swept` |
+| SFR-023 | ARC-022 | DDS-038 | `aios/agent/sessions/sessions.py::Sessions.transition` | `tests/test_platform.py::test_an_expired_session_stays_terminal` |
+| NFR-022 | ARC-022 | DDS-038 | `aios/agent/sessions/sessions.py::Sessions.get` | `tests/test_platform.py::test_session_attach_compact_fork_and_expiry` |
+| SYS-019 | ARC-022 | DDS-039 | `aios/control/core.py::Core.tick` | `tests/test_platform.py::test_a_failing_pass_does_not_take_the_scheduler_down` |
+| NFR-022 | ARC-022 | DDS-039 | `aios/control/core.py::Core._loop` | `tests/test_platform.py::test_a_failure_outside_the_sweeps_still_does_not_take_the_scheduler_down` |
+| NFR-022 | ARC-022 | DDS-039 | `aios/control/core.py::Core._scheduler_failed` | `tests/test_catalog.py::test_every_dispatched_literal_is_catalogued` |
 
 
 

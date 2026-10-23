@@ -123,7 +123,22 @@ class Sessions:
 
     def transition(self, app, session_id, state):
         row = self.row(app, session_id)
-        old = self.get(app, session_id)["state"]
+        # The guard reads the *stored* state, not the one `get()` reports.
+        #
+        # `get()` synthesizes `expired` for a session whose deadline has passed, because
+        # a caller must not be told a session is live when it is not. That is the right
+        # answer to give a caller and the wrong answer to give this guard: the sweeper's
+        # job is exactly the `active` -> `expired` transition, so reading the synthesized
+        # state made the one transition that was still legal look terminal, and the
+        # sweeper refused to record the expiry it was there to record.
+        #
+        # It failed on every server start against a database with a session whose TTL had
+        # passed while the server was down - the sweeper's very first tick raised
+        # `INVALID_STATE: session is terminal` and took the scheduler thread down with
+        # it. The two questions are different: "what is this session's state" has the
+        # deadline in it, "may this session still change state" does not.
+        old = self.store.db.execute("SELECT state FROM session_state WHERE id=?",
+                                    (session_id,)).fetchone()["state"]
         require(state in {"active", "suspended", "closed", "expired"} and
                 old in ("active", "suspended"), "INVALID_STATE", "session is terminal")
         if row["pending"] and state != "active":

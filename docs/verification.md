@@ -134,10 +134,116 @@ AssertionError: 'foreground' != 'stopped'
 - **对照实验不充分**：见上「排除过的解释」第三条——`HEAD` 上那次运行因缺少
   `extensions` 目录整体报错，**不能证明本轮改动引入了这个偶发失败，也不能证明
   没有**。结论依据的是根因分析（忙等待 + 扫描器漏检），不是对照实验。
-- **调度线程无兜底**：`Core._loop` 没有任何异常捕获，一次异常会让该 Core 静默地
-  不再推进。本轮实测 `scheduler deaths: 0`，但这是观察结果不是保证。已记为
-  DDS-029 的已知边界。
 - 单进程 SQLite；未压多 Core 共享存储。
+
+### 调度线程无兜底——已修（DDS-039）
+
+上一条边界（`Core._loop` 无异常捕获）在本轮被真实触发了一次，而**触发它的正是
+本轮自己的改动**。见下节。
+
+---
+
+## 会话过期把调度器带走（DDS-038、DDS-039）
+
+### 现象
+
+`python -m aios --home .aios serve --simulate-vehicle --port 8765 --models-config .aios/models.json`
+启动即崩：
+
+```
+Exception in thread aios-scheduler:
+  File "aios/control/core.py", line 603, in _loop
+    self.tick(wait=False)
+  File "aios/control/core.py", line 534, in tick
+    self.sessions.tick()
+  File "aios/agent/sessions/sessions.py", line 173, in tick
+    self.transition({"id": row["app_id"], "user_id": row["user_id"]}, row["id"], "expired")
+  File "aios/agent/sessions/sessions.py", line 127, in transition
+    require(state in {"active", "suspended", "closed", "expired"} and
+aios.infra.errors.AiosError: session is terminal
+```
+
+HTTP 服务照常起来（traceback 下面就是 `AIOS listening at http://127.0.0.1:8765`），
+**但调度器线程已经死了**，而且没有任何东西会重启它。
+
+### 根因：合成态被当成了守卫
+
+DDS-033 给 `Sessions.get()` 加了「按截止时间合成 `expired`」——为了让调用方不被
+告知一个已经过期的会话还活着。这个合成**是对的**。
+
+但 `Sessions.transition()` 的守卫读的也是这个合成值：
+
+```python
+old = self.get(app, session_id)["state"]
+require(... and old in ("active", "suspended"), "INVALID_STATE", "session is terminal")
+```
+
+而扫除器要做的恰恰是 `active` → `expired` 这一步。于是守卫看到的是「已经过期」的
+会话，判定它是终态，**拒绝执行它唯一存在的理由**。
+
+这是两个不同的问题被当成了一个：「这个会话现在是什么状态」包含截止时间；
+「这个会话还能不能改状态」不包含。
+
+**触发是确定性的**：`.aios/core.db` 里有 4 个 `state='active'` 且 TTL 已过的会话
+（服务停机期间过期的），任何一次用旧库启动都会在第一次扫除时撞上。
+
+### 验证是本轮引入的
+
+- 在 **venv 的 3.11** 上确定性复现（系统 3.9 不是原因，尽管那个 traceback 确实
+  来自 3.9——`python` 走的是 `/usr/bin/python3`，而项目要求 `>=3.11`）：
+  ```
+  stored state : active
+  get() state  : expired
+  tick RAISED: AiosError INVALID_STATE session is terminal
+  ```
+- 在 `HEAD~1`（改动前）上同一场景：**`OLD tick OK -> stored: expired`**，正常。
+
+### 修复（三层）
+
+1. **DDS-038**：守卫改读 `session_state.state`（存储态），`get()` 继续合成
+   `expired`。过期被记账，且过期会话**仍然不可恢复**（契约 `contracts/06` 要求）。
+2. **DDS-039（子系统隔离）**：`Core.tick` 里每个子系统的 tick **各自**包一层
+   `try`。此前一轮里任何一个抛异常，**它后面的子系统根本没被轮到**——会话记不上账
+   表现出来的是「整个平台都不动了」。现在只有这一个子系统停摆。
+3. **DDS-039（循环兜底）**：`Core._loop` 整个循环体包一层 `try`，
+   失败被**记录**（日志 + `scheduler.pass_failed` 追踪事件），循环继续。
+
+第 2 层是写测试时才发现的：第一版只加了循环兜底，测试**仍然失败**——因为失败
+发生在 pass 内部，异常直接跳过了后面的 `self.platform.tick()`，run 因此永远停在
+`queued`。这说明只保住线程不够，还得保住这一轮。
+
+### 反证（每一层都是承重的）
+
+| 撤掉哪一处 | 结果 |
+|---|---|
+| DDS-038（守卫改回读合成态） | 复现原错误 `session is terminal`，2 个用例报错 |
+| DDS-039 子系统隔离 | 调度器活着，但 run 停在 `queued`，用例失败 |
+| DDS-039 循环兜底 | 调度器线程死亡（`is_alive()` 为 False），用例失败 |
+
+### 端到端对照（同一份数据库，各跑一次）
+
+```
+PRE-FIX : CRASHED (expired-active=5)   # AiosError: session is terminal
+POST-FIX: no traceback (expired-active=5)
+```
+
+### 结果
+
+- 全量套件：**659 项，1 失败**（`test_pdf_docx_parsers_and_summary_lineage`，
+  本地 `pypdf` 版本问题，与本仓库代码无关）。
+- `python -m tools.smoke`：**通过**。
+- `python -m tools.managed_smoke`：**通过**。
+- 忙等待扫描：**0**。
+- 新增 4 个用例：`test_a_session_whose_deadline_passed_while_the_platform_was_down_is_swept`、
+  `test_an_expired_session_stays_terminal`、
+  `test_a_failing_pass_does_not_take_the_scheduler_down`、
+  `test_a_failure_outside_the_sweeps_still_does_not_take_the_scheduler_down`。
+
+### 仍未覆盖
+
+- 调度器失败**不重启**：线程不死，所以不需要重启；但若线程因别的原因死掉
+  （例如 `SystemExit`），仍无兜底。本轮只处理了 `Exception`。
+- 未做多 Core 共享存储下的并发压测。
 
 ---
 

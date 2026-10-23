@@ -929,5 +929,87 @@
 - **测试用例**：`tests/test_android_host.py::test_signed_apk_deployment_lifecycle_and_uninstall`、
   `tests/test_core.py`、`tests/test_serve_startup.py`
 
+### DDS-038 详细设计：状态转移读存储态，合成态只给调用方看
+- **实现**：ARC-022
+- **文件 / 符号**：`aios/agent/sessions/sessions.py::Sessions.transition`、
+  `aios/agent/sessions/sessions.py::Sessions.get`、
+  `aios/agent/sessions/sessions.py::Sessions.tick`
+- **来源**：DDS-033 为会话加了「按截止时间合成 `expired`」之后，`serve` 启动即崩
+- **问题**：`Sessions.get()` 会为「截止时间已过、但扫除器还没记账」的会话合成
+  `expired` 状态 —— 这是对的：调用方不该被告知一个已经过期的会话还活着。
+  但 `Sessions.transition()` 的守卫读的**也是这个合成值**：
+
+  ```python
+  old = self.get(app, session_id)["state"]
+  require(... and old in ("active", "suspended"), "INVALID_STATE", "session is terminal")
+  ```
+
+  而扫除器要做的恰恰是 `active` → `expired` 这一步。于是守卫看到的是一个
+  「已经过期」的会话，判定它是终态，**拒绝执行它唯一存在的理由**。
+
+  失败形式比「拒绝」更糟：这个异常抛在**调度器线程**上，而调度器循环没有任何
+  `try`，线程就此结束，而没有任何东西会重启它。平台随即静默地停止推进——
+  run 不再前进、会话不再过期、超时不再触发——HTTP 服务却还在应答，
+  于是每一种症状都像「一台健康的服务器丢了一个 run」。
+
+  触发条件是确定性的：任何一次用旧数据库启动服务，只要有一个会话的 TTL 在
+  服务停机期间过期，第一次扫除就会撞上它。
+- **处理步骤**：
+  1. 守卫改为读 `session_state.state`（**存储态**），而不是 `get()` 的合成态。
+  2. 对外的 `get()` 继续合成 `expired` —— 那个修复本身是对的，不动。
+  3. 补一条测试：断言过期被**记账**，且过期会话**仍然不可恢复**。
+- **理由**：这是两个不同的问题。
+  「这个会话现在是什么状态」包含截止时间；「这个会话还能不能改状态」不包含。
+  把前者用作后者的判据，等于把一条唯一出路堵死。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | TTL 已过、未记账 | 守卫读存储态 `active` | 扫除成功，记账为 `expired` |
+  | 已记账为 `expired` | 守卫读存储态 `expired` | 拒绝转移，仍是终态 |
+  | 已记账为 `closed` | 守卫读存储态 `closed` | 拒绝转移，仍是终态 |
+  | idle 超时 | 存储态仍是 `active` | 不受影响（`get()` 不合成 idle 过期） |
+  | 调用方读状态 | 仍返回合成的 `expired` | 调用方看到真相 |
+- **不做什么**：不改变会话状态机本身（`active/suspended/closed/expired` 四态不变）、
+  不让 `expired` 可恢复（契约 `contracts/06-platform-services.md` 明确要求）
+- **测试用例**：`tests/test_platform.py::test_a_session_whose_deadline_passed_while_the_platform_was_down_is_swept`、
+  `tests/test_platform.py::test_an_expired_session_stays_terminal`
+
+### DDS-039 详细设计：调度器的一轮失败不得带走线程，也不得吃掉其它子系统
+- **实现**：ARC-022
+- **文件 / 符号**：`aios/control/core.py::Core._loop`、
+  `aios/control/core.py::Core.tick`、`aios/control/core.py::Core._scheduler_failed`
+- **来源**：DDS-038 的异常暴露出来：调度器线程没有 `try`
+- **问题**：后台线程死掉是最坏的失败形态 —— **没有任何东西报告它**，
+  而它的缺席被误读成「没事可做」。`Core.start()` 只在 `self._scheduler is None` 时启动
+  调度器，而线程异常退出后 `self._scheduler` 仍持有那个已死的对象，所以它永远不会被重启。
+
+  而且这不只是「线程死了」：一轮 tick 里跑着运行引擎、会话存储、向量索引、
+  网络服务和平台总线，**它们之间没有任何隔离**。任何一个抛异常，
+  这一轮就到此为止 —— 它**后面的**子系统根本没有被轮到。
+  于是一个会话记不上账，表现出来的是「整个平台都不动了」。
+- **处理步骤**：
+  1. `Core.tick` 里每个子系统的 tick **各自**包一层 `try`：
+     一个子系统失败，不影响其它子系统轮到自己。
+  2. `Core._loop` 整个循环体包一层 `try`：失败被记录，循环继续。
+     这一层覆盖的是 tick 之外的事（计算最近截止时间、等待唤醒）。
+  3. 失败被**记录**：写日志（类型与错误码，不写可能引用调用方输入的 message），
+     并发一条 `scheduler.pass_failed` 追踪事件。
+- **理由**：子系统之间是独立的 —— 运行引擎不需要会话扫除器先跑过，
+  平台总线也不需要网络服务先跑过。所以一个失败不得让其它子系统失去这一轮。
+  而「记录下来」和「继续跑」同样重要：静默地继续和一个死掉的线程一样，
+  因为症状都是「平台不再推进」。
+- **异常与边界**：
+  | 情形 | 行为 | 结果 |
+  |---|---|---|
+  | 某个子系统的 tick 抛异常 | 记日志 + 追踪，其余子系统照常 | 只有这一个子系统停摆 |
+  | 计算截止时间抛异常 | 循环体捕获 | 线程存活 |
+  | 异常发生在 `tick` 之外 | 循环体捕获 | 线程存活 |
+  | 记录本身抛异常 | `_scheduler_failed` 内的 `trace` 不抛 | 不会二次失败 |
+  | `store.lock` 被持有 | 沿用既有锁序 | 不会自锁 |
+- **不做什么**：不改变任何子系统的 tick 语义、不吞掉异常（异常仍然被记录）、
+  不在失败时重启调度器（线程不死，不需要重启）
+- **测试用例**：`tests/test_platform.py::test_a_failing_pass_does_not_take_the_scheduler_down`、
+  `tests/test_platform.py::test_a_failure_outside_the_sweeps_still_does_not_take_the_scheduler_down`
+
 
 

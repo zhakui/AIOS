@@ -63,6 +63,7 @@ NOT_METHODS = {
     "model.marker_absent", "model.submitted", "model.consumed",
     "task.submit", "task.reused", "agent.planned_tools", "signal.read",
     "transition.enter", "transition.settled",
+    "scheduler.pass_failed",
 }
 
 # Reached through a dynamic `kind.action` dispatch, so no literal names them.

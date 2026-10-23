@@ -403,3 +403,93 @@ class OrchestrationTests(PlatformCase):
         self.assertEqual(self.call("run.get", run_id=run["id"])["usage"]["model_calls"], 1)
         count = self.core.store.db.execute("SELECT COUNT(*) FROM runs WHERE root_id=? AND state IN ('queued','running','waiting')", (run["id"],)).fetchone()[0]
         self.assertEqual(count, 0)
+
+    def test_a_session_whose_deadline_passed_while_the_platform_was_down_is_swept(self):
+        """A session that expired while the server was off must be recorded as expired.
+
+        The sweeper's job is the `active` -> `expired` transition, and it is the only
+        way that transition ever happens. It used to read the session's state through
+        `get()`, which reports `expired` for a session whose deadline has passed - so
+        the guard in `transition()` saw a session that was already expired and refused
+        the very transition the sweeper existed to perform.
+
+        The failure was not a refusal but a death: the exception was raised on the
+        scheduler thread, and the scheduler loop had no `try`, so the thread ended.
+        Every server start against a database with one such session silently lost the
+        scheduler - runs stopped advancing, sessions stopped expiring, timeouts stopped
+        firing - while the HTTP server kept answering.
+
+        So this test asserts both halves: the expiry is recorded, and the scheduler is
+        still there afterwards.
+        """
+        session = self.call("session.create", ttl_ms=60000)
+        # The deadline passes while nothing is running to notice it.
+        self.core.store.db.execute("UPDATE session_state SET expires=0 WHERE id=?", (session["id"],))
+        # The row still says `active`; only the deadline says otherwise.
+        stored = self.core.store.db.execute("SELECT state FROM session_state WHERE id=?", (session["id"],)).fetchone()[0]
+        self.assertEqual(stored, "active")
+        self.assertEqual(self.call("session.get", session_id=session["id"])["state"], "expired")
+
+        self.core.sessions.tick()
+
+        self.assertEqual(self.core.store.db.execute(
+            "SELECT state FROM session_state WHERE id=?", (session["id"],)).fetchone()[0], "expired")
+        self.assertTrue(self.core._scheduler.is_alive(), "the scheduler died while sweeping a session")
+
+    def test_an_expired_session_stays_terminal(self):
+        """The guard the sweeper needs must not let a dead session be brought back.
+
+        `transition()` reads the *stored* state, which is what lets the sweeper record
+        an expiry. That must not turn into a way to resume an expired session - the
+        contract says a session that is expired cannot be recovered.
+        """
+        session = self.call("session.create", ttl_ms=60000)
+        self.core.store.db.execute("UPDATE session_state SET expires=0 WHERE id=?", (session["id"],))
+        self.core.sessions.tick()
+        with self.assertRaises(AiosError) as caught:
+            self.call("session.resume", session_id=session["id"])
+        self.assertEqual(caught.exception.code, "INVALID_STATE")
+
+    def test_a_failing_pass_does_not_take_the_scheduler_down(self):
+        """One subsystem failing must not stop the others from being swept.
+
+        The scheduler loop runs the run engine, the session store, the vector index,
+        the network service and the platform bus in one pass. An exception from any of
+        them ended the thread, and nothing restarted it - so a single bad row stopped
+        the whole platform from making progress, silently.
+
+        The failure is also recorded, because a background thread that dies is the
+        worst shape there is: nothing reports it, and the absence looks like "nothing
+        to do".
+        """
+        def explode():
+            raise RuntimeError("this pass cannot be made")
+        self.core.sessions.tick = explode
+
+        for _ in range(5):
+            time.sleep(0.05)
+            self.assertTrue(self.core._scheduler.is_alive(), "the scheduler died on a failing pass")
+
+        # And the platform is still doing work: a run submitted now still finishes.
+        # It would not, if the failure had ended the pass before the platform bus
+        # got its turn.
+        run = self.submit("run.submit", kind="model", request={"prompt": "still alive?", "idempotency_key": "after-failure"})
+        self.assertIn("still alive?", self.success(run)["text"])
+
+    def test_a_failure_outside_the_sweeps_still_does_not_take_the_scheduler_down(self):
+        """The guard covers the whole iteration, not just the sweeps.
+
+        `Core.tick` guards each subsystem separately, so a failing sweep is caught
+        there. But the tick is not the only thing the loop does - it waits on a
+        deadline, and a failure while computing that deadline would still end the
+        thread. The loop's own guard is what makes the scheduler's survival a property
+        of the loop rather than of the tick's internals.
+        """
+        def explode():
+            raise RuntimeError("the deadline cannot be computed")
+        self.core.runtime.next_deadline = explode
+
+        for _ in range(5):
+            time.sleep(0.05)
+            self.assertTrue(self.core._scheduler.is_alive(), "the scheduler died outside the sweeps")
+
