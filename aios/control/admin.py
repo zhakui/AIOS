@@ -24,6 +24,7 @@ from ..models import backend_from_profile_config
 from ..models import category_of
 from ..models.manager import LEVELS
 from ..models.packages import read_model_package
+from ..infra.package.bundle import MAX_MODEL_PACKAGE
 from ..infra.database.store import encode, token_hash
 from ..simulator.vehicle import SimulatedVehicle
 
@@ -122,7 +123,7 @@ class Admin:
             raw = base64.b64decode(params["data"], validate=True)
         except (ValueError, TypeError) as error:
             raise AiosError("INVALID_ARGUMENT", "package data must be base64") from error
-        require(len(raw) <= 16777216 + 1048576, "INVALID_PACKAGE", "package too large")
+        require(len(raw) <= MAX_MODEL_PACKAGE + 1048576, "INVALID_PACKAGE", "package too large")
         package = read_model_package(raw)
         signature = package["signature"]
         require(isinstance(signature, dict), "SIGNATURE_REQUIRED",
@@ -190,7 +191,16 @@ class Admin:
         level = params.get("level", "background")
         require(level in LEVELS and level != "unloaded", "INVALID_ARGUMENT", "unknown residency level")
         db.execute("UPDATE model_packages SET state='loaded' WHERE digest=?", (row["digest"],))
-        return self.core.model_manager.load(model, backend, level=level)
+        result = self.core.model_manager.load(model, backend, level=level)
+        # The load path registers the engine as a profile named after the model (DDS-056):
+        # without this, a resident package could not be called at all - the presence
+        # chain and the supply chain were two systems with no join. `model_manager.load`
+        # stamps `instance_of` on the engine first, so the registration is residency-bound.
+        self.core.runtime.profiles.register(model, backend, "generation", config={
+            "kind": "local", "provider": "", "base_url": "", "model": model,
+            "revision": backend.revision, "credential_env": ""})
+        self.core.runtime.profiles.persist()
+        return result
 
     def _model_instance_unload(self, params):
         result = self.core.model_manager.unload(text(params.get("model"), "model", 128),

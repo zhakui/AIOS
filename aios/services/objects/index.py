@@ -1,9 +1,8 @@
 import hashlib
 import json
-import math
 
 from ...infra.errors import require, text, integer
-from ...infra.schema import finite_number
+from ...infra.vector import cosine, norm, validate
 from ...infra.database.store import encode
 
 
@@ -58,21 +57,19 @@ class VectorIndex:
         vector = params.get("vector")
         model = text(params.get("model"), "model", 128)
         limit = integer(params.get("limit", 5), "limit", 1, 20)
-        require(isinstance(vector, list) and 1 <= len(vector) <= 4096 and all(
-            finite_number(v) for v in vector), "INVALID_ARGUMENT", "invalid vector")
-        norm = math.hypot(*vector)
-        require(math.isfinite(norm) and norm > 0, "INVALID_ARGUMENT", "vector must have finite nonzero norm")
+        validate(vector)
+        require(norm(vector), "INVALID_ARGUMENT",
+                "vector must have finite nonzero norm")
         rows = self.store.db.execute("SELECT v.*,o.value FROM vectors v JOIN objects o ON v.app_id=o.app_id AND v.user_id=o.user_id AND v.key=o.key WHERE v.app_id=? AND v.user_id=? AND v.model=?",
                                     (app["id"], app["user_id"], model)).fetchall()
         matches = []
         for row in rows:
             candidate = json.loads(row["vector"])
-            if len(candidate) != len(vector) or hashlib.sha256(row["value"].encode()).hexdigest() != row["source_hash"]:
+            if hashlib.sha256(row["value"].encode()).hexdigest() != row["source_hash"]:
                 continue
-            other_norm = math.hypot(*candidate)
-            if other_norm == 0 or not math.isfinite(other_norm):
+            score = cosine(vector, candidate)
+            if score is None:
                 continue
-            score = sum((a / norm) * (b / other_norm) for a, b in zip(vector, candidate))
             matches.append({"key": row["key"], "score": score})
         # Return references, not unbounded source contents; storage.get rechecks authorization.
         return {"matches": sorted(matches, key=lambda x: (-x["score"], x["key"]))[:limit],

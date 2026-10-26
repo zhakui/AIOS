@@ -19,20 +19,41 @@ Tool kinds, and where each one lives:
 registered before the split keep validating unchanged; it is mapped on read.
 """
 from ...infra.errors import require, text
+from ...infra.hardware import OPERATIONS
 from ...infra.manifest import permission_name
+from ...infra.vehicle import WRITABLE_SIGNALS
 from ...policy import digest, permit, schema_check, schema_validate
 
 # Platform tools: discrete actions with no state subsystem of their own.
 PLATFORM_TOOLS = {
     "vehicle.read": ([], "read"),
+    # A write is visible only to an installation that holds the signal's write grant;
+    # `prepare` narrows the static climate grant to the exact signal in the call.
+    "vehicle.write": (["vehicle.climate.write"], "write"),
     "network.status": (["network.request"], "read"),
     "network.request": (["network.request"], "read"),
+    "network.link": (["network.link.read"], "read"),
     "audio.recognize": (["audio.speech.input"], "read"),
     "audio.speak": (["audio.speech.output"], "write"),
     "camera.analyze": (["camera.semantic.read"], "read"),
+    # P3 bounded hardware operations. Capture tools require a lease id supplied by the
+    # caller; the tool gate does not mint one, so the application still owns admission.
+    "camera.capture": (["camera.frame.read"], "read"),
+    "audio.capture": (["audio.record"], "read"),
+    "audio.play_media": (["audio.play", "media.read"], "write"),
+    "gnss.get": (["gnss.read"], "read"),
+    "map.route": (["map.route"], "read"),
+    "map.search": (["map.read"], "read"),
+    "map.geocode": (["map.read"], "read"),
+    "map.reverse_geocode": (["map.read"], "read"),
+    "motion.snapshot": (["motion.read"], "read"),
     # Paging a spilled tool result. No extra permission: the artifact already belongs to
     # a run the caller owns, and tool.invoke gates reaching it at all.
     "artifact.get": ([], "read"),
+    # Controlled Python execution. The method name is also the permission an application
+    # must hold, and it is deliberately not a catalogue RPC: the tool gate is the only way
+    # in. The executor runs it as an external child, never inline with the scheduler.
+    "code.execute": (["code.execute"], "write"),
     # Another installation's exported Workflow. Reachable as a tool so a DAG node (or an
     # agent) can call across an application boundary. The permission is per capability and
     # cannot be listed here, so it is added at call time from the capability name - the
@@ -119,7 +140,109 @@ REASON_SCHEMAS = {
 MAX_REASON_NOTES = 8
 MAX_REASON_NOTE_CHARS = 2048
 
+_COORDINATE = {
+    "type": "object",
+    "properties": {"latitude": {"type": "number", "minimum": -90, "maximum": 90},
+                   "longitude": {"type": "number", "minimum": -180, "maximum": 180}},
+    "required": ["latitude", "longitude"],
+    "additionalProperties": False,
+}
+
 BUILTIN_SCHEMAS = {
+    "vehicle.write": {
+        "description": ("Write one whitelisted vehicle signal. The value is range-checked "
+                        "by the platform and the provider must confirm it before success. "
+                        "Only signals the application is granted may be named."),
+        "input_schema": {"type": "object", "properties": {
+            "signal": {"type": "string", "enum": sorted(WRITABLE_SIGNALS)},
+            "value": {"type": "number", "minimum": 16, "maximum": 30},
+        }, "required": ["signal", "value"], "additionalProperties": False},
+    },
+    "camera.capture": {
+        "description": ("Capture one still and return a media reference (blob id, mime, "
+                        "size), not the image bytes. Requires a live camera.frame lease."),
+        "input_schema": {"type": "object", "properties": {
+            "lease_id": {"type": "string"},
+            "format": {"type": "string", "enum": ["jpeg", "png", "nv12"], "default": "jpeg"},
+            "width": {"type": "integer", "minimum": 1, "maximum": 8192},
+            "height": {"type": "integer", "minimum": 1, "maximum": 8192},
+        }, "required": ["lease_id"], "additionalProperties": False},
+    },
+    "audio.capture": {
+        "description": ("Capture a bounded audio window and return a media reference. "
+                        "Requires a live audio.input lease."),
+        "input_schema": {"type": "object", "properties": {
+            "lease_id": {"type": "string"},
+            "format": {"type": "string", "enum": ["pcm16", "opus"], "default": "pcm16"},
+            "duration_ms": {"type": "integer", "minimum": 1, "maximum": 10000,
+                            "default": 1000},
+        }, "required": ["lease_id"], "additionalProperties": False},
+    },
+    "audio.play_media": {
+        "description": ("Play one media blob the application owns. Requires a live "
+                        "audio.output lease; no URL, path or inline audio is accepted."),
+        "input_schema": {"type": "object", "properties": {
+            "lease_id": {"type": "string"},
+            "media_id": {"type": "string"},
+        }, "required": ["lease_id", "media_id"], "additionalProperties": False},
+    },
+    "gnss.get": {
+        "description": ("Read the current GNSS fix: latitude, longitude, accuracy, "
+                        "heading, altitude, speed and satellite count. Data is untrusted."),
+        "input_schema": {"type": "object", "properties": {},
+                         "additionalProperties": False},
+    },
+    "map.route": {
+        "description": ("Request a route between two coordinates. Returns distance, "
+                        "duration and provider steps; the platform embeds no map data."),
+        "input_schema": {"type": "object", "properties": {
+            "destination": _COORDINATE,
+            "origin": _COORDINATE,
+            "waypoints": {"type": "array", "maxItems": 8, "items": _COORDINATE},
+            "mode": {"type": "string", "enum": ["driving", "walking", "cycling"]},
+        }, "required": ["destination"], "additionalProperties": False},
+    },
+    "map.search": {
+        "description": "Search for points of interest near a location or by text query.",
+        "input_schema": {"type": "object", "properties": {
+            "query": {"type": "string", "maxLength": 256},
+            "near": _COORDINATE,
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 10},
+        }, "required": ["query"], "additionalProperties": False},
+    },
+    "map.geocode": {
+        "description": "Resolve a postal address to coordinates.",
+        "input_schema": {"type": "object", "properties": {
+            "address": {"type": "string", "maxLength": 512},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 10},
+        }, "required": ["address"], "additionalProperties": False},
+    },
+    "map.reverse_geocode": {
+        "description": "Resolve coordinates to a postal address.",
+        "input_schema": {"type": "object", "properties": {
+            "latitude": {"type": "number", "minimum": -90, "maximum": 90},
+            "longitude": {"type": "number", "minimum": -180, "maximum": 180},
+        }, "required": ["latitude", "longitude"], "additionalProperties": False},
+    },
+    "motion.snapshot": {
+        "description": ("Read a bounded window of accelerometer/gyroscope samples and "
+                        "high-level motion events. Use this instead of a subscription."),
+        "input_schema": {"type": "object", "properties": {
+            "window_ms": {"type": "integer", "minimum": 0, "maximum": 60000,
+                          "default": 1000},
+            "max_samples": {"type": "integer", "minimum": 1, "maximum": 100,
+                            "default": 16},
+            "events": {"type": "array", "maxItems": 32,
+                       "items": {"type": "string", "maxLength": 64}},
+        }, "additionalProperties": False},
+    },
+    "network.link": {
+        "description": ("Read link-layer state: interface, link type, online, metered, "
+                        "signal strength and roaming. This is not the outbound proxy."),
+        "input_schema": {"type": "object", "properties": {
+            "interface": {"type": "string", "maxLength": 64},
+        }, "additionalProperties": False},
+    },
     "network.status": {
         "description": ("Get network service status: online state, the services this application may use, "
                         "the path convention of each service, and daily response budget usage."),
@@ -223,6 +346,35 @@ BUILTIN_SCHEMAS = {
                       "description": "maximum bytes to return"},
         }, "required": ["artifact_id"], "additionalProperties": False},
     },
+    "code.execute": {
+        "description": ("Run Python in an isolated child process with a temporary working "
+                        "directory. `files` are written into that directory before the code "
+                        "runs and are removed afterwards. Process creation, sockets, ctypes "
+                        "and SQLite are refused. stdout/stderr are returned bounded; a "
+                        "timeout or sandbox failure is returned as data."),
+        "input_schema": {"type": "object", "properties": {
+            "code": {"type": "string", "maxLength": 65536},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 10000, "default": 5000},
+            "stdin": {"type": "string", "maxLength": 65536, "default": ""},
+            "files": {"type": "object", "maxProperties": 16, "default": {},
+                      "additionalProperties": {"type": "string", "maxLength": 262144}},
+        }, "required": ["code"], "additionalProperties": False},
+        "output_schema": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "stdout": {"type": "string"}, "stderr": {"type": "string"},
+                "exit_code": {"type": "integer"},
+                "truncated": {"type": "boolean"},
+                "result": {"type": "string"},
+                "error": {"type": "string"}, "message": {"type": "string"},
+            },
+            "anyOf": [
+                {"required": ["stdout", "stderr", "exit_code"]},
+                {"required": ["result"]},
+                {"required": ["error"]},
+            ],
+        },
+    },
 }
 
 
@@ -237,7 +389,8 @@ class Tools:
             schema = BUILTIN_SCHEMAS.get(method, {})
             self.builtins[name] = {"id": name, "kind": "tool", "name": name, "version": "1.0.0", "owner": "system",
                 "definition": {"description": schema.get("description", method),
-                               "input_schema": schema.get("input_schema", EMPTY), "output_schema": {},
+                               "input_schema": schema.get("input_schema", EMPTY),
+                               "output_schema": schema.get("output_schema", {}),
                                "permissions": permissions,
                                "implementation": {"kind": KIND_OF_METHOD[method], "method": method},
                                "binding": {"type": "rpc", "method": method},
@@ -255,6 +408,34 @@ class Tools:
                                "permissions": [], "binding": {"type": "note", "sink": "run"},
                                "side_effect": "read", "timeout_ms": 5000}, "revoked": 0,
                 "digest": digest(schema["input_schema"]), "source": "builtin"}
+
+    def validate_workflow(self, definition):
+        """Refuse a DAG that names a builtin tool which does not exist or is not exposed.
+
+        Application tool ids are resolved at run time because they may be registered
+        after the Workflow. A `builtin.` id names the platform's own table, so it can be
+        checked now - and catching it at registration is the difference between a broken
+        flow the author sees immediately and one that fails after half its nodes ran.
+        """
+        for node in definition.get("nodes", []):
+            if node.get("kind") == "tool":
+                self._validate_tool_reference((node.get("params") or {}).get("tool_id"))
+            compensation = node.get("compensation")
+            if isinstance(compensation, dict) and compensation.get("tool_id"):
+                self._validate_tool_reference(compensation["tool_id"])
+        return definition
+
+    def _validate_tool_reference(self, tool_id):
+        require(isinstance(tool_id, str) and 0 < len(tool_id) <= 128,
+                "INVALID_ARGUMENT", "a tool node requires a tool_id")
+        if not tool_id.startswith("builtin."):
+            return
+        require(tool_id in self.builtins, "NOT_FOUND",
+                "unknown builtin tool: " + tool_id)
+        spec = OPERATIONS.get(tool_id[len("builtin."):])
+        if spec is not None:
+            require(spec["workflow"], "NOT_SUPPORTED",
+                    "%s is not available to a Workflow" % tool_id)
 
     # ---- contract validation ---------------------------------------------
     CONTRACT_FIELDS = {"description", "input_schema", "output_schema", "permissions",
@@ -388,6 +569,10 @@ class Tools:
                 permission = self.platform.core.vehicle.SIGNAL_PERMISSIONS.get(arguments.get("signal"))
                 require(permission is not None, "NOT_FOUND", "unknown vehicle signal")
                 permit(app, permission)
+            elif method == "vehicle.write":
+                writable = WRITABLE_SIGNALS.get(arguments.get("signal"))
+                require(writable is not None, "NOT_FOUND", "signal is not writable")
+                permit(app, writable["permission"])
         elif implementation["kind"] == "note":
             # No additional authority: the note sink reads nothing and acts on nothing.
             # It is declared read-only so a note never counts as a world-affecting write.

@@ -14,12 +14,13 @@ import re
 import unittest
 from pathlib import Path
 
-from aios.infra.catalog import METHODS
+from aios.infra.catalog import METHODS, OPERATOR_ONLY
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = {m["name"] for m in METHODS}
 # The operator plane needs the administrator credential, so no application SDK binds it.
-OPERATOR = {name for name in PLATFORM if name.startswith(("admin.", "simulator."))}
+# `hardware.health` keeps its component's family name but is operator-only all the same.
+OPERATOR = {name for name in PLATFORM if name.startswith(("admin.", "simulator."))} | OPERATOR_ONLY
 
 # Reachable through a generic transport (aios_rpc / Client.call / PlatformService.call)
 # rather than a named helper, so their absence is a naming choice, not an omission.

@@ -275,3 +275,133 @@ SFR-024..038、NFR-023..030；架构元素 ARC-023..027。
 | NFR-028 | ARC-024 | DDS-046 | `aios/mcp_server.py::TOOLS` | `tests/test_mcp_server.py::test_no_admin_method_is_reachable_as_a_tool` |
 | NFR-029 | ARC-025 | DDS-048 | `aios/control/core.py::_watchdog_loop`（is_alive 门） | `tests/test_scheduler.py::test_scheduler_restarts_after_kill` |
 | NFR-030 | ARC-026 | DDS-049 | `aios/simulator/vehicle.py::SimulatedVehicle`（默认 40°C） | `tests/test_core.py::test_thermal_admission_gate` |
+
+## 四链焊接批次(2026-10-24,DDS-055..060)
+
+设计文档:`docs/design/weld-the-four-chains.md`。
+
+| SYS | ARC | DDS | 代码 | 测试 |
+|---|---|---|---|---|
+| SYS-028 | ARC-024 | DDS-055 | `aios/interface/stream.py::stream_response`（终态前补扫） | `tests/test_stream.py::test_late_stream_of_a_settled_task_replays_deltas_then_done` |
+| SYS-037 | ARC-023 | DDS-056 | `aios/models/tasks.py::AIRuntime.select_backend`（MODEL_NOT_RESIDENT）、`aios/models/manager.py::ModelManager.resident`/`unload`、`aios/control/admin.py::_model_instance_load`（注册 profile） | `tests/test_model_packages.py::test_submit_refuses_an_unresident_bound_profile` |
+| SYS-037 | ARC-023 | DDS-056 | `aios/models/manager.py::ModelManager.unload`（in_flight 保护） | `tests/test_model_packages.py::test_unload_of_a_serving_model_requires_force` |
+| SYS-038 | ARC-023 | DDS-057 | `aios/models/manager.py::ModelManager._acquire_lease`/`_release_lease`、`aios/control/core.py`（broker 注入） | `tests/test_model_packages.py::test_load_acquires_a_npu_session_lease` |
+| SYS-038 | ARC-023 | DDS-057 | `aios/models/manager.py::load`（容量满拒绝） | `tests/test_model_packages.py::test_exhausted_npu_sessions_refuse_load` |
+| SYS-039 | ARC-023 | DDS-058 | `aios/control/core.py::Core.tick`（sweep 元组增 evict_to_budget） | `tests/test_model_packages.py::test_runtime_budget_shrink_drives_tick_eviction` |
+| SYS-040 | ARC-023 | DDS-059 | `aios/infra/package/bundle.py::MAX_MODEL_PACKAGE`、`aios/models/packages.py` | `tests/test_model_packages.py::test_model_package_limit_is_not_the_app_limit` |
+| SYS-041 | ARC-023 | DDS-060 | `aios/models/profiles.py::ModelProfiles.register`（真引擎闭环验证） | `docs/verification.md`（本地引擎 SLA 数字） |
+| SFR-039 | ARC-023 | DDS-056 | `aios/models/manager.py::ModelManager.load`（instance_of 印章） | `tests/test_model_packages.py::test_submit_refuses_an_unresident_bound_profile` |
+| NFR-031 | ARC-024 | DDS-055 | `aios/interface/stream.py::stream_response` | `tests/test_stream.py::test_stream_frames_match_the_polled_stream` |
+| NFR-032 | ARC-023 | DDS-060 | `aios/models/backends.py::OpenAICompatibleBackend.stream_generate`、`aios/models/local_backend.py::InlineLocalBackend.stream_generate`、`aios/models/tasks.py::_execute` | `tests/test_stream.py::test_sse_stream_ordered_frames_and_done` |
+
+---
+
+## Agent 运行时能力补足批次（2026-10-25，DDS-061..066）
+
+设计文档：`docs/design/agent-runtime-capabilities.md`；架构元素：ARC-028。
+范围：P0 + P1（运行内压缩、Plan-and-Execute、自动记忆、代码沙箱、run SSE、只读并行）。
+P2 明确未实施。
+
+| 需求 | 架构元素 | 详细设计 | 代码位置 | 测试 |
+|---|---|---|---|---|
+| SYS-042 | ARC-028 | DDS-061 | `aios/agent/context.py::compact`、`agent_common.ensure_setup`、`agent_plan._tail_compact` | `tests/test_agent_context.py::test_large_history_is_compacted_and_tool_pairs_stay_valid` |
+| SFR-040 | ARC-028 | DDS-061 | `aios/agent/context.py`、`aios/agent/runs/executors/agent.py` | `tests/test_agent_context.py::test_large_history_is_compacted_and_tool_pairs_stay_valid` |
+| NFR-033 | ARC-028 | DDS-061 | `aios/agent/context.py::_units`/`compact` | `tests/test_agent_context.py::test_cited_turns_outlive_plain_turns_but_not_the_newest_ones` |
+| SYS-043 | ARC-028 | DDS-062 | `aios/agent/runs/executors/agent_plan.py`、`agent_common.py`、`aios/agent/definitions.py` | `tests/test_agent_plan_execute.py::test_a_plan_runs_each_step_then_synthesises_and_reflects` |
+| SFR-041 | ARC-028 | DDS-062 | `aios/agent/runs/executors/agent_plan.py::step_plan_execute` | `tests/test_agent_plan_execute.py::test_a_plan_runs_each_step_then_synthesises_and_reflects` |
+| SFR-041 | ARC-028 | DDS-062 | `agent_plan._plan_phase`/`_replan`/`_fail_step` | `tests/test_agent_plan_execute.py::test_a_failed_step_is_replanned_without_losing_completed_work` |
+| SFR-041 | ARC-028 | DDS-062 | `agent_plan._reflect_phase` | `tests/test_agent_plan_execute.py::test_a_revise_verdict_replans_and_then_synthesises_again` |
+| SYS-044 | ARC-028 | DDS-063 | `aios/services/memory/memory.py::capture_run/commit_candidates`、`Runs.finish` | `tests/test_memory_consolidation.py::test_episode_mode_writes_one_record_without_run_provenance` |
+| SFR-042 | ARC-028 | DDS-063 | `aios/services/memory/memory.py::capture_run`、`aios/infra/manifest.py` | `tests/test_memory_consolidation.py::test_episode_mode_writes_one_record_without_run_provenance` |
+| SFR-042 | ARC-028 | DDS-063 | `aios/agent/runs/engine.py::Runs.finish`、`aios/agent/runs/router.py`（memory_extract commit） | `tests/test_memory_consolidation.py::test_extract_mode_submits_an_independent_root_run` |
+| NFR-037 | ARC-028 | DDS-063 | `aios/services/memory/memory.py::commit_candidates`（MAX_AUTO_MEMORIES） | `tests/test_memory_consolidation.py::test_the_automatic_memory_cap_refuses_new_keys` |
+| SYS-045 | ARC-028 | DDS-064 | `aios/services/isolate/code.py`、`code_worker.py`、`agent/tools/registry.py` | `tests/test_code_sandbox.py::test_stdout_and_stdin_are_data` |
+| SFR-043 | ARC-028 | DDS-064 | `aios/agent/runs/executors/tool.py`（code.execute 分支）、`aios/services/bus.py` | `tests/test_code_sandbox.py::test_an_agent_can_run_code_through_the_tool_gate` |
+| NFR-034 | ARC-028 | DDS-064 | `aios/services/isolate/code_worker.py::_limits/_install_audit_hook` | `tests/test_code_sandbox.py::test_environment_is_scrubbed`、`::test_process_creation_is_refused`、`::test_sockets_are_refused` |
+| SYS-046 | ARC-028 | DDS-065 | `aios/interface/stream.py::_run_stream`、`aios/agent/runs/engine.py::events` | `tests/test_stream_run.py::test_a_late_stream_replays_the_run_trace_then_done` |
+| SFR-044 | ARC-028 | DDS-065 | `aios/sdk/facades.py::Run.stream`、`aios/interface/http.py`（4 流槽） | `tests/test_stream_run.py::test_the_sdk_stream_yields_the_same_events` |
+| NFR-035 | ARC-028 | DDS-065 | `aios/interface/stream.py::_run_stream`（run.get 准入、lagged） | `tests/test_stream_run.py::test_a_trimmed_range_emits_one_lagged_frame`、`::test_a_foreign_run_is_not_found_before_frames_start` |
+| SYS-047 | ARC-028 | DDS-066 | `aios/agent/runs/router.py::_children`、`agent_common._batch_size/advance_calls` | `tests/test_agent_parallel_tools.py::test_two_read_calls_are_dispatched_as_one_batch` |
+| SFR-045 | ARC-028 | DDS-066 | `agent_common.advance_calls` | `tests/test_agent_parallel_tools.py::test_two_read_calls_are_dispatched_as_one_batch` |
+| NFR-036 | ARC-028 | DDS-066 | `agent_common._batch_size`（read/none 预检） | `tests/test_agent_parallel_tools.py::test_two_write_calls_stay_serial` |
+
+---
+
+## 结构收敛（2026-10-26，ARC-029）
+
+无新增外部需求；以下为内部结构约束，由测试固定。
+
+| 约束 | 架构元素 | 代码位置 | 测试 |
+|---|---|---|---|
+| 一种感知模态只有一个应答者；真实适配器优先，模拟设备如实标记 | ARC-029 | `aios/infra/perception.py::Perception`、`aios/control/router/sensing.py` | `tests/test_perception.py::test_a_registered_vision_adapter_overrides_the_simulator` |
+| 知识检索与私有对象索引共用同一套向量校验/范数/余弦 | ARC-029 | `aios/infra/vector.py`、`services/knowledge/documents.py`、`services/objects/index.py` | `tests/test_vector.py::test_incomparable_vectors_score_none` |
+| Plan 执行器不得引用 ReAct 执行器；回退由 `step_agent` 在下一 tick 分发 | ARC-029 | `agent/runs/executors/agent.py::step_agent`、`agent_plan._fallback` | `tests/test_layering.py::test_the_plan_executor_does_not_import_the_react_executor` |
+| 服务只经 `bus.py` 与 `extensions.py` 两个命名缝引用 agent | ARC-029 | `services/bus.py`、`services/extensions/extensions.py` | `tests/test_layering.py::test_services_reaches_the_agent_only_at_named_seams` |
+
+---
+
+## 车辆硬件适配层批次（2026-10-26，DDS-067..077）
+
+设计文档：`docs/design/vehicle-hardware-abstraction.md`；架构元素：ARC-030。
+范围：P1 契约层、P2 Provider 核心、P3 控制面/能力投影与 P4 流式通道/外部 Provider
+已实现；P5–P7 尚未实现。下表中“计划”的代码位置与测试文件不是现状，不得当作已验证事实。
+
+### P1 已实现（契约与不变式）
+
+| 需求 | ARC | DDS | 状态 | 代码位置 | 验证 |
+|---|---|---|---|---|---|
+| SYS-048 | ARC-030 | DDS-067/068 | P1 契约 + P2 Provider 核心已实现；路由计划 P3 | `aios/infra/hardware/contracts.py`、`aios/hal/manager.py` | `tests/test_hardware_contracts.py::test_every_component_has_a_protocol_and_bounded_agent_operations`、`tests/test_hal.py::test_hardware_simulation_registers_every_component` |
+| SFR-046 | ARC-030 | DDS-067 | 已实现 | `aios/infra/hardware/{contracts,types,capabilities,errors}.py`、`aios/infra/manifest.py`、`contracts/app-manifest.schema.json` | `tests/test_hardware_contracts.py::test_the_whole_table_validates`、`::test_a_reading_round_trips_with_optional_fields` |
+| SFR-055 | ARC-030 | DDS-076 | 流式排除不变式 P1；有界工具/Workflow 投影 P3 | `aios/infra/hardware/capabilities.py::validate_operations`、`aios/agent/tools/registry.py` | `tests/test_hardware_contracts.py::test_streaming_is_app_only`、`tests/test_hardware_routes.py::test_new_builtins_are_visible_and_streaming_tools_are_not` |
+| NFR-043 | ARC-030 | DDS-067/076/077 | 契约不变式 P1；有界操作跨 RPC/Agent/Workflow/SDK 声明 P3；Python 门面与编译 P5 | `aios/infra/hardware/capabilities.py::validate_operations`、`aios/infra/catalog.py`、`sdk/{c,rust,java}` | `tests/test_hardware_contracts.py::test_every_nonempty_permission_is_grantable`、`tests/test_hardware_routes.py::test_new_builtins_are_visible_and_streaming_tools_are_not`、`tests/test_sdk_surface.py` |
+| NFR-044 | ARC-030 | DDS-067/068/077 | 信封/上限 P1；不静默模拟 P2 | `aios/infra/hardware/types.py`、`aios/hal/config.py`、`aios/hal/registry.py` | `tests/test_hardware_contracts.py::test_large_inline_data_is_refused`、`tests/test_hal.py::test_a_simulator_is_never_selected_without_permission` |
+
+### P2 已实现（Provider 核心）
+
+| 需求 | ARC | DDS | 状态 | 代码位置 | 验证 |
+|---|---|---|---|---|---|
+| SFR-047 | ARC-030 | DDS-068 | 配置/注册/选择/健康已实现；外部进程协议 P4 | `aios/hal/{config,registry,health,manager,protocol}.py` | `tests/test_hal.py::test_an_exact_platform_match_wins_over_a_portable_provider`、`::test_a_slow_provider_hits_the_deadline_then_opens_the_breaker`、`tests/test_external_provider.py::test_handshake_and_capabilities` |
+| NFR-041 | ARC-030 | DDS-068 | deadline/熔断/错误清洗 P2；外部进程取消与重启预算 P4 | `aios/hal/manager.py`、`aios/hal/health.py`、`aios/hal/protocol.py` | `tests/test_hal.py::test_a_provider_failure_is_sanitized_and_opens_the_breaker`、`::test_a_caller_error_does_not_open_the_breaker`、`tests/test_external_provider.py::test_a_timeout_kills_the_process_and_the_next_call_restarts`、`::test_the_restart_budget_is_finite` |
+| NFR-044 | ARC-030 | DDS-068 | 生产不静默模拟 P2；真实 Provider 验收 P6 | `aios/hal/config.py`（allow_simulator）、`aios/hal/registry.py`（真实优先） | `tests/test_hal.py::test_a_simulator_needs_the_fallback_switch`、`::test_without_a_flag_the_vehicle_is_unavailable_and_no_provider_exists` |
+
+**实现状态**：P1–P4 已实现；P5–P7 仍为计划（见文末）。
+
+### P3 已实现（有界控制面与能力投影）
+
+| 需求 | ARC | DDS | 状态 | 代码位置 | 验证 |
+|---|---|---|---|---|---|
+| SYS-049 | ARC-030 | DDS-069 | 已实现 | `aios/infra/vehicle.py::WRITABLE_SIGNALS`、`aios/control/router/vehicle.py::_write` | `tests/test_hardware_routes.py::test_a_write_is_whitelisted_foreground_rate_limited_and_confirmed` |
+| SFR-048 | ARC-030 | DDS-069 | 已实现 | 同上 | `tests/test_hardware_routes.py::test_a_write_is_whitelisted_foreground_rate_limited_and_confirmed`、`::test_a_provider_answer_must_confirm_the_written_value` |
+| SYS-050 | ARC-030 | DDS-070/071 | 有界采集/播放 P3；实时流与 player/recorder P4 | `aios/control/router/sensing.py`、`aios/control/streams.py`、`aios/interface/stream.py` | `tests/test_hardware_routes.py::test_recording_and_playback_share_the_audio_tenancies`、`tests/test_hardware_stream.py` |
+| SFR-049 | ARC-030 | DDS-070 | 已实现（capture P3、stream P4） | `aios/control/router/sensing.py::_bounded`、`aios/control/streams.py::start_camera` | `tests/test_hardware_routes.py::test_camera_capture_needs_the_frame_lease_and_a_foreground_app`、`tests/test_hardware_stream.py::test_frames_are_ordered_and_terminate_with_end`、`::test_lease_expiry_terminates_an_open_stream` |
+| SFR-050 | ARC-030 | DDS-071 | 已实现（有界操作 P3、player/recorder P4） | `aios/control/router/sensing.py::_bounded`、`aios/control/streams.py::{start_recorder,open_player}`、`aios/interface/stream.py` | `tests/test_hardware_routes.py::test_recording_and_playback_share_the_audio_tenancies`、`tests/test_hardware_stream.py::test_opus_recording_can_be_retained_as_a_blob`、`::test_http_uplink_accepts_framed_chunks` |
+| SYS-051 | ARC-030 | DDS-072..075 | 已实现 | `aios/control/router/hardware.py`、`aios/simulator/providers.py` | `tests/test_hardware_routes.py::test_gnss_map_motion_and_network_link_return_readings` |
+| SFR-051 | ARC-030 | DDS-072 | 已实现 | `aios/control/router/hardware.py::handle`（`gnss.get`） | `tests/test_hardware_routes.py::test_gnss_map_motion_and_network_link_return_readings` |
+| SFR-052 | ARC-030 | DDS-073 | 已实现 | `aios/control/router/hardware.py::_route_options` | `tests/test_hardware_routes.py::test_gnss_map_motion_and_network_link_return_readings` |
+| SFR-053 | ARC-030 | DDS-074 | 已实现 | `aios/control/router/hardware.py`（`motion.snapshot` 边界） | `tests/test_hardware_routes.py::test_map_and_motion_inputs_are_bounded` |
+| SFR-054 | ARC-030 | DDS-075 | 已实现 | `aios/control/router/network.py`（`network.link`） | `tests/test_hardware_routes.py::test_gnss_map_motion_and_network_link_return_readings` |
+| SYS-052 | ARC-030 | DDS-067..077 | 有界操作 P3；流生命周期/租约追踪/Provider 环境隔离 P4 | `aios/infra/manifest.py`、`aios/control/broker.py`、`aios/control/streams.py`、`aios/hal/protocol.py` | `tests/test_hardware_routes.py::test_camera_capture_needs_the_frame_lease_and_a_foreground_app`、`tests/test_hardware_stream.py::test_lease_expiry_terminates_an_open_stream`、`tests/test_external_provider.py::test_the_provider_environment_carries_no_credentials_or_proxies` |
+| SYS-053 | ARC-030 | DDS-076 | 已实现 | `aios/agent/tools/registry.py`（`PLATFORM_TOOLS`/`BUILTIN_SCHEMAS`/`validate_workflow`） | `tests/test_hardware_routes.py::test_new_builtins_are_visible_and_streaming_tools_are_not` |
+| SYS-054 | ARC-030 | DDS-077 | C/Rust/Java 声明 P3；Python 门面、流客户端与编译 P5 | `sdk/c/include/aios_services.h`、`sdk/rust/src/services.rs`、`sdk/android/.../PlatformServices.java` | `tests/test_sdk_surface.py` |
+| SFR-056 | ARC-030 | DDS-077 | 有界方法四语言声明 P3；Python 门面/流客户端/编译 P5 | 同上 | `tests/test_sdk_surface.py::test_every_catalogued_method_is_surfaced` |
+| NFR-042 | ARC-030 | DDS-067..077 | 权限/租约执行 P3；流所有权与 Provider 环境隔离 P4；实机加固 P6/P7 | `aios/infra/manifest.py`、`aios/control/streams.py`、`aios/hal/protocol.py` | `tests/test_hardware_stream.py::test_cross_installation_stream_ids_are_not_found`、`::test_the_http_endpoint_requires_a_credential`、`tests/test_external_provider.py::test_the_provider_environment_carries_no_credentials_or_proxies` |
+
+### P4 已实现（流式通道与外部 Provider）
+
+| 需求 | ARC | DDS | 状态 | 代码位置 | 验证 |
+|---|---|---|---|---|---|
+| NFR-039 | ARC-030 | DDS-070/071 | 帧序/首帧协商/每秒 stats 已实现；延迟预算待平台 Provider P7 实测 | `aios/control/streams.py`、`aios/interface/stream.py` | `tests/test_hardware_stream.py::test_frames_are_ordered_and_terminate_with_end` |
+| NFR-040 | ARC-030 | DDS-070/071 | 已实现：有界队列、gap 聚合、单帧/时长上限 | `aios/control/streams.py`、`aios/interface/stream.py` | `tests/test_hardware_stream.py::test_a_slow_consumer_gets_a_gap_not_an_unbounded_queue`、`::test_an_oversize_frame_becomes_an_error_frame` |
+| NFR-041 | ARC-030 | DDS-068 | 已实现：外部进程超时杀进程、崩溃检测、有界重启 | `aios/hal/protocol.py` | `tests/test_external_provider.py::test_a_timeout_kills_the_process_and_the_next_call_restarts`、`::test_a_crash_is_detected_and_counted` |
+| SFR-047 | ARC-030 | DDS-068 | 已实现：stdio 长度前缀 JSON、版本协商、环境清洗 | `aios/hal/protocol.py` | `tests/test_external_provider.py::test_handshake_and_capabilities`、`::test_a_protocol_version_mismatch_is_refused` |
+| SFR-049 | ARC-030 | DDS-070 | 已实现：camera downlink、租约/前台终止 | `aios/control/streams.py` | `tests/test_hardware_stream.py::test_frames_are_ordered_and_terminate_with_end`、`::test_lease_expiry_terminates_an_open_stream` |
+| SFR-050 | ARC-030 | DDS-071 | 已实现：player 控制/上传、recorder retention | `aios/control/streams.py`、`aios/interface/stream.py` | `tests/test_hardware_stream.py::test_opus_recording_can_be_retained_as_a_blob`、`::test_http_uplink_accepts_framed_chunks` |
+| SFR-051/053/054 | ARC-030 | DDS-072..075 | 订阅走同一流通道 | `aios/control/streams.py::subscribe` | `tests/test_hardware_stream.py::test_gnss_subscription_streams_simulated_readings` |
+
+### P7 计划
+
+**实现状态**：设计完成，代码未实现（P7）；以下测试名为待建，不得当作已验证事实。
+
+| 需求 | ARC | DDS | 状态 | 计划代码位置 | 计划验证 |
+|---|---|---|---|---|---|
+| NFR-038 | ARC-030 | DDS-069 | 计划 P7 | `aios/hal` 延迟指标 | `tests/test_hardware_latency.py`（计划） |

@@ -1,12 +1,16 @@
 # 10 — 推理工具与会话上下文压缩
 
-本文件是 P1 阶段「显式推理工具」与「上下文压缩」两项能力的对外契约。
-对应实现：`aios/tools/registry.py`（`REASON_SCHEMAS`、`MAX_REASON_NOTES`）、
-`aios/services/steps/tool.py::_reason_note`、`aios/session/sessions.py::Sessions.auto_compact`、
-`aios/infra/database/store.py::reason_notes`、`aios/runs/loop.py::EVENTS`。
+本文件是「显式推理工具」「会话与运行上下文压缩」「自动记忆沉淀」的对外契约。
+对应实现：`aios/agent/tools/registry.py`（`REASON_SCHEMAS`、`MAX_REASON_NOTES`）、
+`aios/agent/runs/executors/tool.py::_reason_note`、`aios/agent/sessions/sessions.py::Sessions.auto_compact`、
+`aios/agent/context.py`（运行中压缩与工具结果溢出）、
+`aios/agent/runs/executors/agent_common.py`、`agent_plan.py`、
+`aios/services/memory/memory.py`（自动记忆）、`aios/infra/database/store.py`、`aios/agent/runs/loop.py::EVENTS`。
 
-新增运行事件 `reason.note` 与 `context.compacted`，已按 M6 要求**先修订
-`contracts/08-execution-loop.md`** 再落入封闭词表。
+运行事件 `reason.note`、`context.compacted`、`model.context_compacted`、
+`agent.planned`、`agent.plan_revised`、`agent.plan_step`、`agent.reflected`、
+`agent.memory_captured` 已按 M6 要求**先修订 `contracts/08-execution-loop.md`**
+再落入封闭词表。
 
 ---
 
@@ -198,6 +202,69 @@ Agent 每轮发给模型的内容 = 系统提示 + INVARIANTS + 检索上下文 
 3. 内联上限是常量而非清单字段：它决定的是"进模型上下文的内容形状"，
    不是安全边界；真正的边界是上下文上限与 `state_bytes`。
 
+### 2.8 运行中上下文压缩（in-loop compaction）
+
+§2 描述的是**会话**历史压缩：它改写用户下次会继续使用的 transcript。Agent 运行还有
+第二份预算：`checkpoint["messages"]`，即本 run 每轮真正发给模型的消息列表。长任务在
+多轮工具结果后可能先撞上 1 MiB 上限；旧行为只在 setup 时检查一次，等下一次模型调用前
+才发现已经超限。运行中压缩只改这份**运行内**列表，绝不回写 session。
+
+| 项 | 值 |
+| --- | --- |
+| 触发阈值 | `COMPACT_AT = 0.4 × 1 MiB`，为 checkpoint（512 KiB）与 functions/targets 留余量 |
+| 保留最近单元 | `definition.context.keep_last`，默认 8（2..32） |
+| 丢弃顺序 | 最老的无引用单元 → 有引用单元 → 新近但非最后一个单元 |
+| 占位消息 refs | ≤64；artifact id ≤16；被移除工具名 ≤32 |
+| 开关 | `resources.ai.auto_compact=false` 关闭“丢弃”，但仍执行工具结果溢出与硬上限 |
+
+**消息单元**是压缩的最小单位：带 `tool_calls` 的 assistant 消息与其 `tool_call_id`
+匹配的 tool 结果粘成一个单元，要么一起保留，要么一起丢弃。孤立 tool 消息固定保留
+（pinned），不参与丢弃，以免产生无效配对。
+每次压缩后必须满足：保留列表中每个 tool 结果都有对应的 assistant call，反之亦然。
+
+永不丢弃的单元：system/summary/untrusted head（head 之后的第一个位置放占位消息）、
+最后一条用户目标、`checkpoint["calls"]` 中尚未执行的调用单元、最后一个非 pinned 单元。
+被丢弃单元的消息 refs 与 artifact id 汇总进一条占位消息：
+
+```json
+{"compacted_turns": 12, "earliest_kept_turn": 8, "prior_compactions": 1,
+ "note": "[12 earlier turns compacted ...]", "tool_calls_removed": ["tool_0"],
+ "artifacts": ["..."], "refs": [{"kind": "memory", "id": "..."}]}
+```
+
+每次实际压缩写 `model.context_compacted {compactions, dropped_turns, dropped_messages,
+refs, bytes_before, bytes_after, reason}`。`reason` 为 `setup|budget|plan`。
+保留的 tool 消息若仍超过 64 KiB，复用 §2.7 的 artifact 溢出路径。
+
+### 2.9 Plan-and-Execute 的上下文
+
+Plan 阶段共享同一份 base 上下文：`checkpoint["messages"][:base_count]` 固定为
+setup 后的稳定输入，`protect_prefix=base_count` 使压缩永不越过它。每个 phase 的
+prompt 与工具轨迹放在独立的 `plan["tail"]`；压缩阈值按
+`max(4096, COMPACT_AT - base_bytes)` 计算，只收缩 tail，因此规划、执行、合成、反思
+四个阶段看到的是同一份目标与来源。`plan["active"]` 在调用前落盘，恢复时复用 label。
+
+### 2.10 自动记忆沉淀与词法检索
+
+清单 `resources.ai.memory_auto_capture` 三档：
+
+| 模式 | 行为 | 额外权限 |
+| --- | --- | --- |
+| `off`（默认） | 不写任何记忆 | — |
+| `episode` | 根 run 成功后写一条 `episode`，key=`episode:<root_id>` | `memory.write` |
+| `extract` | 提交独立根 run `memory_extract`，由模型抽取候选并 `commit=true` 写入 | `memory.write` + `ai.generate` |
+
+- 只处理 `succeeded` 且 `parent_id is None` 的根 run；`memory_extract` 与 `evaluation`
+  不捕获，避免自我放大。
+- 捕获内容上限 16 KiB；`provenance=[]`，因为 run 历史可被淘汰，引用会变成悬空来源。
+- extract 是**独立根 run**，不是 child：父 run 已终态后无法再为其 child 记账；固定
+  idempotency key `memory-extract:<root_id>` 使重试不产生第二份抽取。
+- 自动候选 key = `auto:<source_key>:<sha256(kind\0content)[:24]>`；重复计 duplicate，
+  单次 ≤16 条，自动 key 总数 ≤512，单条拒绝不影响其余候选。
+- 捕获/抽取失败只记 trace 与 `agent.memory_captured`，**不得**回滚已成功运行。
+- `memory.query` 的排序是 `(exact phrase, token coverage, updated)`；ASCII 词与 CJK
+  字符都参与 coverage，覆盖率 <0.5 且非整句子串的候选不返回；空查询保持 recency。
+
 ## 3. 不变量
 
 1. **推理笔记不构成授权**：权限集为空，只写自己的运行轨迹。
@@ -211,3 +278,13 @@ Agent 每轮发给模型的内容 = 系统提示 + INVARIANTS + 检索上下文 
    无文本抛 `LOOP_DEGRADED_NO_ANSWER`，不把空串当终端结果交付。
 8. **溢出不改写契约形状**：被截断的正文以 artifact 形式保留并可分页读回，
    上下文里只出现有界预览加指针。
+9. **压缩不拆工具配对**：assistant `tool_calls` 与其 `tool` 结果按单元同进同出；
+   孤立 tool 消息固定保留，避免产生无对应调用的结果。
+10. **压缩不丢目标**：system/summary/untrusted head 与最后一条用户目标固定保留；
+     Plan 的 base 前缀永不进入 tail 压缩。
+11. **运行内压缩不改会话**：`model.context_compacted` 只作用于本 run 的 checkpoint，
+    `session.compacted` 仍只属于会话历史。
+12. **自动记忆默认关闭且失败无副作用**：捕获在终态落库之后执行，失败只记 trace；
+    自动 key 有 512 条上限，候选不会绕过 `memory.write` 或配额。
+13. **自动记忆无 run provenance**：记忆不能因 run 历史淘汰或来源撤权而变成不可读，
+     因此捕获与自动候选都使用空 provenance。

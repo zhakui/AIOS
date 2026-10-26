@@ -82,7 +82,8 @@ class InlineLocalBackend:
         for offset in range(0, len(body), 24):
             yield body[offset:offset + 24]
         # The consumer reads the reason off StopIteration; `for` would discard it.
-        return output.get("finish_reason")
+        # Same shape as the openai stream: the generator's value carries the usage too.
+        return {"finish_reason": output.get("finish_reason"), "usage": output.get("usage", {})}
 
     def agent_step(self, messages, tools, max_tokens=None, timeout=60.0, reasoning_effort=None):
         require(isinstance(messages, list) and messages, "INVALID_ARGUMENT", "messages required")

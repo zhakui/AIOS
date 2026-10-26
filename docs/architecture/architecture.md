@@ -459,34 +459,40 @@
 
 ### ARC-023 架构元素:AI 资源内核(模型包 + 实例管理 + 本地后端)
 - **覆盖需求**:SYS-021、SYS-022、SYS-023、SYS-025、SYS-026、SFR-024、SFR-025、SFR-026、
-  SFR-027、SFR-028、SFR-029、NFR-023、NFR-024、NFR-025
+  SFR-027、SFR-028、SFR-029、NFR-023、NFR-024、NFR-025;
+  四链焊接批次新增 SYS-037..041、SFR-039、NFR-032(DDS-056..060)
 - **职责**:把「模型」从一段配置提升为一等资源:包可签名校验、实例有状态机、
-  本地引擎有协议位、驻留有预算与驱逐
+  本地引擎有协议位、驻留有预算与驱逐;四条链(供给×驻留、load×租约、
+  预算×tick、包尺寸×包类)互相焊接而非平行记账
 - **接口**:`aios/models/packages.py`(打包/校验)、`aios/models/manager.py`(实例状态机与驱逐)、
   `aios/models/local_backend.py`(协议 + InlineLocalBackend)、
   `aios/control/admin.py`(admin.model.package.* / admin.model.instance.*)
 - **异常处理**:
   - 篡改/未签名/未信任 → `INTEGRITY_ERROR`/`SIGNATURE_REQUIRED`/`UNTRUSTED_PUBLISHER`
-  - load 失败 → 状态回 unloaded,不半开
-  - 驻留超预算 → 按级别驱逐,事件可见;foreground 实例驱逐需显式 force
-- **非功能落点**:安全(0 文件系统逃逸)、可观测(每次转移有事件)
+  - load 失败 → 状态回 unloaded,不半开;已 acquire 的租约释放,不留孤儿
+  - 驻留超预算 → 按级别驱逐,事件可见;foreground 实例驱逐需显式 force;
+    运行期超限由 tick sweep 处理(永不 force)
+  - 请求未驻留的绑定 profile → `MODEL_NOT_RESIDENT`,指名 load 路径
+  - serving 中 unload(非 force)→ `INVALID_STATE`,在途任务数可见
+- **非功能落点**:安全(0 文件系统逃逸)、可观测(每次转移有事件)、
+  正确性(流式结果携带 usage,budget settle 不落空)
 - **取舍**:本轮不引入真实 llama.cpp/QNN 二进制依赖——协议位先行,参考实现
-  `InlineLocalBackend` 保证测试可跑;真实引擎按同一协议接入。NPU 显存虚拟化
+  `InlineLocalBackend` 保证测试可跑;真实引擎按同一协议接入(DDS-060 已实测
+  ollama/llama.cpp server 形态的 openai 兼容端点全链路)。NPU 显存虚拟化
   (PagedAttention 类)在 Hexagon 上无实现,只做预算+驱逐,不做页级共享
-**实现状态**：设计完成，代码未实现。ARC-024..027 引用的
-`aios/interface/stream.py`、`aios/mcp_server.py`、`aios/infra/idl.py`、`aios/selfhost.py`
-与 watchdog/热门禁/VSS 属第二、三梯队，按 DDS-045..054 顺序落地；ARC-023(第一梯队)已实现。
+- **实现状态**:已实现(ARC-023 本体 + 四链焊接)。ARC-024..027 已于 DDS-045..054 落地。
 
 ### ARC-024 架构元素:数据平面(SSE)与内置 MCP server
-- **覆盖需求**:SYS-028、SYS-029、SFR-031、SFR-032、NFR-027、NFR-028
-- **职责**:让流式输出与外部 agent 生态可达;事件可见性规则复用 `events.poll` 的 `visible()`
+- **覆盖需求**:SYS-028、SYS-029、SFR-031、SFR-032、NFR-027、NFR-028、NFR-031(DDS-055)
+- **职责**:让流式输出与外部 agent 生态可达;事件可见性规则复用 `events.poll` 的 `visible()`;
+  终态分支在发 done 前补扫一次 delta(终态行与 delta 行是两条语句,竞态窗口必须关闭)
 - **接口**:`aios/interface/stream.py`(SSE)、`aios/mcp_server.py`(stdio server)、
   `aios/interface/http.py`(挂载)
 - **异常处理**:
   - 无凭据/无 grant → 401/PERMISSION_DENIED 帧,不降级为空流
-  - 客户端断开 → 停推;终态 → done 帧后关闭
+  - 客户端断开 → 停推;终态 → 补扫 delta 后 done 帧关闭
   - MCP 未知工具 → `METHOD_NOT_FOUND`;admin 方法永不暴露
-- **非功能落点**:互操作性(MCP 准入)、安全(事件可见性一致)
+- **非功能落点**:互操作性(MCP 准入)、安全(事件可见性一致)、正确性(任何时序下流式=轮询帧序)
 - **取舍**:SSE 而非 WebSocket——单向流已覆盖 token 流;MCP stdio 而非 HTTP——
   与 admin.mcp.configure 的客户端闸门(可信方向相反)互不影响
 ### ARC-025 架构元素:进程预算与调度自愈
@@ -518,3 +524,91 @@
   - selfhost 重复 ingest → 幂等
 - **非功能落点**:契约机器可消费;平台吃自己的狗粮
 - **取舍**:judge 只在确定性断言失败后调用,零 judge 时零模型调用(现行为不变)
+
+### ARC-028 架构元素:Agent 运行时能力(上下文/计划/记忆/沙箱/流)
+- **覆盖需求**:SYS-042、SYS-043、SYS-044、SYS-045、SYS-046、SYS-047、
+  SFR-040、SFR-041、SFR-042、SFR-043、SFR-044、SFR-045、
+  NFR-033、NFR-034、NFR-035、NFR-036、NFR-037(DDS-061..066)
+- **职责**:把 Agent 从单轮 ReAct 循环补足为可长跑、可规划、可沉淀、可执行代码、
+  可实时观测、可并行只读调用的运行时;所有能力仍服从既有 Run 预算、权限门与事件词表
+- **接口**:`aios/agent/context.py`(运行内压缩)、`agent/runs/executors/agent_plan.py`
+  与 `agent_common.py`(Plan 阶段机与批处理)、`aios/services/memory/memory.py`(自动沉淀)、
+  `aios/services/isolate/code.py` + `code_worker.py`(进程级沙箱)、
+  `aios/interface/stream.py`(run SSE)、`aios/agent/runs/router.py::_children`
+- **异常处理**:
+  - 压缩无法取得进展 → `CONTEXT_LIMIT`;开关关闭时只溢出、不丢轮
+  - planner 连续非法且无结果 → 回退 ReAct;有结果 → partial 合成;replan 耗尽 → `PLAN_FAILED`
+  - 自动记忆捕获失败 → 只记 trace,不回滚已成功运行
+  - 沙箱超时/取消/拒绝能力 → 结构化数据返回,不伪装成工具成功或 `TOOL_FAILED`
+  - run SSE 保留窗口截断 → `lagged`,不把缺口伪装成完整历史
+- **非功能落点**:正确性(工具配对/目标保留/写顺序)、安全(沙箱与环境清洗、SSE 所有权)、
+  成本(自动记忆默认 off 且有界)、可观测(新增事件全部进入封闭词表)
+- **取舍**:沙箱是进程级而非容器;macOS 无特权网络命名空间,生产需 systemd/容器。
+  自动记忆只做词法检索(phrase+coverage+recency),不引入向量检索;动态 Team、MCP OAuth
+  与结果卡片留待 P2
+
+### ARC-029 架构元素:感知/向量接口收敛与执行器依赖单向化
+- **覆盖需求**:无新增外部需求;对 DDS-044(音频适配器)与分层约束做结构收敛
+- **职责**:把"谁来应答某个感知模态"与"什么样的向量可比"各收敛到一个 `infra` 接口;
+  把 Plan-and-Execute 到 ReAct 的回退从双向惰性导入改为单向分发
+- **接口**:`aios/infra/perception.py::Perception`(`audio.input`/`audio.output`/`vision`
+  注册表;`control/router/sensing.py` 只保留权限、租约与技能门)、
+  `aios/infra/vector.py::validate/norm/cosine`(知识检索的 BM25+cosine 与私有对象索引共用)、
+  `agent/runs/executors/agent.py::step_agent`(下一 tick 读取 `strategy_fallback` 后分发 ReAct)
+- **异常处理**:未知模态或缺少必需方法 → `NOT_SUPPORTED`/`INVALID_ARGUMENT`;
+  向量维度不符、非有限值或零范数 → 拒绝或返回 `None`,不静默计零分;
+  规划器回退只改变下一 tick 的执行器,不重复规划同一目标
+- **非功能落点**:可维护性(新增模态只改注册与路由表)、一致性(两处向量判定同一实现)、
+  正确性(Plan 回退继续既有 ReAct 状态)
+- **取舍**:注册表放在 `infra` 而非新服务包,避免服务暴露与分层分类的再次扩张;
+  `services` 对 `agent` 的构造性依赖只保留在 `bus.py`(组合根)与
+  `extensions/extensions.py`(外部资产编译)两个明确缝,其余服务改用
+  `infra.states`/`infra.catalog` 的共享常量
+
+### ARC-030 架构元素:跨 OS 硬件适配层与统一能力面
+- **覆盖需求**:SYS-048、SYS-049、SYS-050、SYS-051、SYS-052、SYS-053、SYS-054、
+  SFR-046、SFR-047、SFR-048、SFR-049、SFR-050、SFR-051、SFR-052、SFR-053、SFR-054、
+  SFR-055、SFR-056、NFR-038、NFR-039、NFR-040、NFR-041、NFR-042、NFR-043、NFR-044
+  (DDS-067..077)
+- **职责**:把 Vehicle/Camera/Audio/GNSS/Map/Motion/NetworkLink 收敛为一组可替换
+  Provider 的组件契约,使同一 Core 可运行在 Linux/Android/QNX;控制面只传 JSON 与
+  元数据,原始帧和音频经独立二进制流通道;能力表是 RPC、Agent 工具、Workflow 节点与
+  四语言 SDK 的唯一投影来源
+- **分层落点**:
+  - `aios/infra/hardware`:组件协议、reading/媒体引用信封、错误码、`OPERATIONS` 能力表
+  - `aios/hal`(P2):Provider 注册、配置选择、外部进程协议与健康;只依赖 `infra`
+  - `aios/control/router/hardware`(P3):权限、租约、安全门与审计;P4 的流生命周期在
+    `aios/control/streams.py`
+  - `aios/interface/stream.py`(P4):`POST /v1/hardware/stream` framed 数据面与上行
+  - `aios/agent/tools/registry.py`(P3):仅投影有界、非流式的操作
+  - `aios/sdk`(P5):Python 门面与生成/校验的 C/Rust/Java 客户端
+- **接口**:
+  - 控制面沿用 `core.dispatch` 与 catalog;新增方法必须同时有 router、权限、租约与
+    SDK surface,禁止只落 Provider 不落路由
+  - 数据面帧:`frame|gap|stats|end|error`;每帧带 `stream_id`、序号、时间戳与属性;
+    慢消费者按 drop-oldest 丢弃并让缺口显式可见
+  - 能力描述字段:`component/permission/side_effect/bounded/agent/workflow/stream/
+    lease/timeout_ms`;流式或长连接操作 `bounded=false` 且禁止进入 Agent/Workflow
+- **异常处理**:
+  - Provider 缺失/崩溃/超时/协议版本不符 → 结构化组件错误;其他组件与 Core tick 不受影响
+  - 生产未配置真实 Provider → `unavailable`,不回退模拟;模拟结果恒带 `simulated=true`
+  - 权限/租约/前台/点火/低电/热门 → 在进入 Provider 前拒绝;流已建立则立即 `end`
+  - 慢消费者/队满 → 丢弃旧帧并累计 `gap`;内存与句柄在关闭后有时限释放
+- **非功能落点**:可移植性(OS/Provider 矩阵)、性能(控制面 p95 与流吞吐)、
+  可靠性(背压与故障隔离)、安全(权限/租约/隐私/秘密环境隔离)、
+  一致性(能力表单一来源,跨面零漂移)
+- **取舍**:
+  - Map 只做 route/search/geocode,不做瓦片渲染和 turn-by-turn,避免把地图引擎纳入 OS
+  - Camera/Audio 首期即定义实时流与背压,而不是只做静态采集;但流仅对应用开放,
+    Agent/Workflow 只拿有界快照,避免隐藏长连接钉住 run
+  - QNX 通过 OEM 网关契约接入,不在本仓库内实现 QNX 驱动;macOS/Windows 仅作开发模拟
+  - P1 只落契约、能力表与惰性权限/资源声明;`hal` 属 P2,catalog/router/Agent 投影
+    属 P3,流协议/player/recorder/订阅与外部 Provider 属 P4,避免出现"可发现但
+    无路由"的悬空方法
+- **实现状态**:P1 已实现(`aios/infra/hardware/*`、`aios/infra/manifest.py` 的
+  权限与 `camera.frame` 租约、manifest schema、`tests/test_hardware_contracts.py`);
+  P2 已实现(`aios/hal/{config,registry,health,manager}.py`、`aios/simulator/providers.py`、
+  `Core` 注入与 CLI、`tests/test_hal.py`);P3 已实现(catalog/router/Agent/Workflow
+  投影、`tests/test_hardware_routes.py`);P4 已实现(`aios/control/streams.py`、
+  `/v1/hardware/stream`、`aios/hal/protocol.py`、`tests/test_hardware_stream.py`、
+  `tests/test_external_provider.py`)。P5 起按设计文档任务计划实施

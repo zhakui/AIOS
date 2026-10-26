@@ -66,14 +66,20 @@ class MediaBlobTests(MediaCase):
         self.assertNotIn("content_base64", fetched)
         self.assertEqual(len(self.call("media.list")), 1)
 
-    def test_only_bounded_still_image_types_are_accepted(self):
+    def test_only_bounded_image_and_compressed_audio_types_are_accepted(self):
         with self.assertRaises(AiosError) as caught:
             self.put(mime="application/octet-stream")
         self.assertEqual(caught.exception.code, "INVALID_ARGUMENT")
         with self.assertRaises(AiosError) as caught:
             self.put(mime="video/mp4")
         self.assertEqual(caught.exception.code, "INVALID_ARGUMENT")
+        # Raw PCM is the stream payload, not a bounded blob.
+        with self.assertRaises(AiosError) as caught:
+            self.put(mime="audio/wav")
+        self.assertEqual(caught.exception.code, "INVALID_ARGUMENT")
         self.assertTrue(self.put(mime="image/jpeg", content_base64=JPEG)["media_id"])
+        self.assertTrue(self.put(name="clip", mime="audio/mpeg",
+                                 content_base64=JPEG)["media_id"])
 
     def test_a_blob_over_the_per_blob_limit_is_refused_with_the_remedy(self):
         token, _ = self.install("com.example.tight", media={"max_blob_bytes": 1024, "quota_bytes": 8192})

@@ -1,9 +1,10 @@
-"""Bounded, lease-aware media blobs: still-image inputs referenced by id.
+"""Bounded, lease-aware blobs: still images and compressed audio clips by id.
 
 This is deliberately *not* a data plane. `contracts/04-hardware.md` forbids carrying raw
 PCM, video frames or tensors over this JSON RPC, and that is still true here: a blob is a
-small bounded still image, uploaded once and then referenced by `media_id`. What the store
-buys is the two things a handle-based path needs before any frame can be:
+small bounded image or compressed audio file, uploaded once and then referenced by
+`media_id`. What the store buys is the two things a handle-based path needs before any
+frame can be:
 
 * **A bounded, metered, digested store** so a model call can reference media without
   re-sending bytes through every prompt, checkpoint and event log.
@@ -22,12 +23,17 @@ import time
 from ...infra.errors import AiosError, require, text
 from ...policy import permit, state_budget
 
-# Content types a still-image capture path plausibly produces. An allowlist rather than a
-# free string: `mime` is what tells a model endpoint how to interpret the bytes, so an
+# Content types a bounded capture or playback path plausibly produces. An allowlist rather
+# than a free string: `mime` is what tells a consumer how to interpret the bytes, so an
 # unrecognised type would silently degrade to "text".
 ALLOWED_MIME = {
     "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
     "image/gif": ".gif", "image/bmp": ".bmp",
+    # Compressed audio can be played through `audio.play_media` and transcribed by a
+    # hardware provider. Raw PCM/WAV is deliberately absent: it is the stream payload
+    # contracts/04 excludes, not a bounded file this store should carry.
+    "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/aac": ".aac",
+    "audio/ogg": ".ogg", "audio/opus": ".opus", "audio/flac": ".flac",
 }
 
 

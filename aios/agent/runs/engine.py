@@ -7,6 +7,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from ...infra.states import TERMINAL
+from ...infra.catalog import RUN_KIND_PERMISSIONS as PERMISSIONS
 from ...infra.errors import AiosError, integer, require, text
 from ...infra.trace import trace
 from .loop import STALL_LIMIT, StallDetector, awaiting_retry, progress_token
@@ -15,11 +16,6 @@ from ...infra.manifest import MAX_ACTIVE_RUNS, QUEUE_LIMIT
 from ...infra.database.store import encode
 
 WAIT = object()
-PERMISSIONS = {"model": "ai.generate", "embedding": "ai.embed", "tool": "tool.invoke",
-               "retrieve": "rag.read", "rag": "rag.read", "index": "knowledge.write",
-               "skill": "skill.run", "agent": "agent.run", "workflow": "workflow.execute",
-               "team": "team.run", "evaluation": "evaluation.run", "value": None, "wait": "workflow.execute",
-               "ingest": "knowledge.write", "mcp": "mcp.call", "memory_extract": "memory.write"}
 # `model_calls` is deliberately not a small number. A run is bounded by the work it
 # actually does, and an arbitrary round cap rejected legal work (an agent that needed 20
 # turns simply failed). It is a backstop against a runaway loop, not a budget policy.
@@ -436,7 +432,14 @@ class Runs:
             child = self.store.db.execute("SELECT refs FROM runs WHERE id=?", (r["run_id"],)).fetchone()
             valid = child is not None and self.platform.refs_valid(app, json.loads(child[0]))
             events.append({"cursor": r["seq"], "run_id": r["run_id"], "type": r["type"], "data": json.loads(r["data"]) if valid else {"redacted": True}, "timestamp": r["created"]})
-        return {"events": events, "cursor": rows[-1]["seq"] if rows else cursor}
+        # `first`/`last` describe the retained trace, not this page: a streaming caller
+        # uses them to notice that the 200-event retention cap has dropped events it
+        # asked for, rather than presenting a gap as a complete history.
+        span = self.store.db.execute(
+            "SELECT MIN(seq),MAX(seq) FROM run_events WHERE root_id=? AND owner=? AND user_id=?",
+            (row["root_id"], app["id"], app["user_id"])).fetchone()
+        return {"events": events, "cursor": rows[-1]["seq"] if rows else cursor,
+                "first": span[0] or 0, "last": span[1] or 0}
 
     def consume(self, row, kind, amount):
         self.charge(row, {kind: amount})
@@ -561,6 +564,21 @@ class Runs:
         # terminal state already persisted here is never rolled back by a learning problem.
         self.platform.learning.observe({"id": row["owner"], "user_id": row["user_id"]},
                                         {**row, "state": state})
+        # Automatic memory capture is advisory in exactly the same sense as learning: the
+        # terminal row is already persisted, and a capture problem may not roll it back.
+        # The owner's manifest decides whether anything happens; capture_run enforces the
+        # grants and swallows its own submission errors.
+        if state == "succeeded" and row["parent_id"] is None:
+            owner_row = self.store.db.execute(
+                "SELECT * FROM apps WHERE id=? AND user_id=?",
+                (row["owner"], row["user_id"])).fetchone()
+            if owner_row:
+                try:
+                    self.platform.memory.capture_run(
+                        self.core._app(owner_row), row, state, result)
+                except Exception as error:  # noqa: BLE001 - advisory, like learning
+                    trace("run", "memory.capture_failed", run_id=row["id"],
+                          error=type(error).__name__)
         # A parent run may be waiting on this one - a workflow node that failed, a child
         # that has to be compensated. The scheduler has to look at it now, or the parent
         # waits for the next interval, and a caller polling for the parent's result holds
@@ -686,9 +704,13 @@ class Runs:
         self.finish(row, "succeeded", value)
         return self.get(app, row["id"])
 
-    def start_external(self, row, checkpoint, function, side_effect="read"):
+    def start_external(self, row, checkpoint, function, side_effect="read", kind=None):
         require(row["id"] not in self.jobs and len(self.jobs) < 4, "RESOURCE_BUSY", "external workers occupied")
         checkpoint["pending"] = {"source": "external", "side_effect": side_effect}
+        if kind:
+            # The consumer needs to know *which* external job it is collecting: MCP tool
+            # errors are exceptions, while a code-sandbox failure is ordinary tool data.
+            checkpoint["pending"]["kind"] = kind
         self.save(row, checkpoint, "waiting")
         self.jobs[row["id"]] = self.pool.submit(function)
 

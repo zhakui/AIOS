@@ -3,7 +3,9 @@ import json
 import time
 from ..engine import WAIT
 from ....policy import schema_validate
-from ...tools.registry import MAX_REASON_NOTE_CHARS, MAX_REASON_NOTES, RPC, RUN_BACKED_TOOLS
+from ...tools.registry import (MAX_REASON_NOTE_CHARS, MAX_REASON_NOTES, RPC,
+                               RUN_BACKED_TOOLS)
+from ....infra.vehicle import WRITABLE_SIGNALS
 from ....infra.errors import require, text
 from ....infra.database.store import encode
 
@@ -67,6 +69,8 @@ def step_tool(platform, app, row, request, checkpoint):
         permissions += RPC[implementation["method"]][0]
         if implementation["method"] == "vehicle.read":
             permissions.append(platform.core.vehicle.SIGNAL_PERMISSIONS[arguments["signal"]])
+        elif implementation["method"] == "vehicle.write":
+            permissions.append(WRITABLE_SIGNALS[arguments["signal"]]["permission"])
         elif implementation["method"] == "capability.invoke":
             # The permission is per capability (`capability.<name>.invoke`), so it cannot
             # be a static entry in the binding table. Naming the capability names the
@@ -110,10 +114,20 @@ def step_tool(platform, app, row, request, checkpoint):
                       "note": "the source documents were revoked after retrieval; "
                               "the excerpts are no longer available"}
     elif checkpoint.get("pending", {}).get("source") == "external":
+        pending = checkpoint["pending"]
         result = platform.runs.external_result(row)
         if result is WAIT:
             return WAIT
-        require(not result.get("isError", False), "TOOL_FAILED", "MCP server reported a tool error")
+        if pending.get("kind") == "code.execute":
+            # A sandbox timeout, OSError or blocked operation is information the model
+            # needs in order to recover; treating it as TOOL_FAILED would turn every
+            # recoverable bug in generated code into a failed run.
+            checkpoint.pop("pending", None)
+            checkpoint.pop("write_intent", None)
+            platform.runs.save(row, checkpoint)
+        else:
+            require(not result.get("isError", False), "TOOL_FAILED",
+                    "MCP server reported a tool error")
     else:
         require(not checkpoint.get("write_intent"), "INDETERMINATE_SIDE_EFFECT", "write outcome must be reconciled")
         platform.runs.consume(row, "tool_calls", 1)
@@ -126,6 +140,18 @@ def step_tool(platform, app, row, request, checkpoint):
         if effect == "write":
             checkpoint["write_intent"] = True
             platform.runs.save(row, checkpoint)
+        if implementation.get("method") == "code.execute":
+            # Off the scheduler thread: generated code can take seconds and may hang.
+            # `cancelled` is the same predicate cancellation and deadlines already use,
+            # so cancel kills the process group rather than waiting for the timeout.
+            platform.runs.start_external(
+                row, checkpoint,
+                lambda: platform.code.run_code(
+                    arguments["code"], arguments.get("timeout_ms", 5000),
+                    arguments.get("stdin", ""), arguments.get("files") or {},
+                    lambda: platform.runs.cancelled(row["id"])),
+                effect, kind="code.execute")
+            return WAIT
         if implementation["kind"] == "note":
             result = _reason_note(platform, row, checkpoint, tool, arguments)
         else:

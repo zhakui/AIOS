@@ -561,3 +561,276 @@
 - **类别**:兼容性
 - **量化指标**:模拟器默认温度 40°C(低于阈值);全部存量测试零改动通过
 - **测量方式**:全量套件
+
+### NFR-031 非功能需求:流式与轮询在任何时序下帧序一致
+- **来源**:SYS-028、SYS-037(实测缺陷:终态与 delta 写入竞态时流少帧)
+- **类别**:正确性
+- **量化指标**:终态命中前补扫一次 `seq>cursor`;晚开流可回放;压测 60 次零差异
+- **测量方式**:`tests/test_stream.py::test_late_stream_of_a_settled_task_replays_deltas_then_done`
+
+### NFR-032 非功能需求:流式结果携带 token 用量
+- **来源**:SYS-035(budget settle 依赖 result.usage)
+- **类别**:正确性
+- **量化指标**:stream_generate 的返回值携带 usage;无用量报告的后端回退字符计量;
+  旧形状(纯字符串 finish_reason)保持兼容
+- **测量方式**:`tests/test_models.py` + 本地真引擎闭环
+
+### SFR-039 功能需求:模型实例加载即注册可调用 profile
+- **来源**:SYS-037(焊链时发现:实例链与供给链无 join,加载的包实际不可被调用)
+- **描述**:`admin.model.instance.load` 成功后以模型名注册 generation profile;
+  卸载实例后该 profile 受驻留门约束(需求 SYS-037)
+- **验收要点**:load → profile 可解析;unload → 解析拒绝并指名 load 路径;再 load → 同一 profile 恢复
+- **测量方式**:`tests/test_model_packages.py::test_submit_refuses_an_unresident_bound_profile`
+
+## 批次：Agent 运行时能力补足（SYS-042..047）
+
+### SFR-040 功能需求：运行内消息上下文压缩
+- **来源**：SYS-042
+- **描述**：`agent/context.py::compact` 在模型调用前按消息单元压缩，阈值 0.4 MiB；
+  丢弃顺序为最老无引用 → 有引用 → 新近非末尾；head、目标、pending call、最新单元 pinned
+- **接口**：`aios/agent/context.py::compact`、`agent_common.ensure_setup`、
+  `agent.py::step_react`、`agent_plan.py::_tail_compact`
+- **验收要点**：见 SYS-042
+- **异常处理**：压缩未减少体积 → `CONTEXT_LIMIT`；关闭开关时不丢弃，仍受硬上限约束
+
+### SFR-041 功能需求：Plan-and-Execute Agent 策略
+- **来源**：SYS-043
+- **描述**：`strategy=plan_execute` 启用 plan→execute→synthesize→reflect 状态机；
+  Planner/Critic 使用严格 JSON schema 与一次 repair；`checkpoint["plan"]` 可恢复
+- **接口**：`aios/agent/definitions.py`、`aios/agent/runs/executors/agent_plan.py`、
+  `agent_common.py`
+- **验收要点**：见 SYS-043
+- **异常处理**：两次非法计划回退 ReAct；无结果且 replan 耗尽 → `PLAN_FAILED`
+
+### SFR-042 功能需求：自动记忆捕获与候选提交
+- **来源**：SYS-044
+- **描述**：根 run 成功后按 `resources.ai.memory_auto_capture` 写 episode 或提交
+  `memory_extract`；候选提交使用确定性 key、去重与 512 条上限
+- **接口**：`aios/infra/manifest.py`、`aios/services/memory/memory.py`、
+  `aios/agent/runs/engine.py::Runs.finish`、`router.py` 的 `memory_extract`
+- **验收要点**：见 SYS-044
+- **异常处理**：捕获异常只 trace；单候选失败不影响其他候选
+
+### SFR-043 功能需求：受控 Python 执行沙箱
+- **来源**：SYS-045
+- **描述**：`builtin.code.execute` 经工具门进入 `services/isolate/code.py`，以
+  `python -I -S` 子进程运行，临时 cwd、环境白名单、rlimit、audit hook、输出上限与进程组取消
+- **接口**：`aios/services/isolate/code.py`、`code_worker.py`、`agent/tools/registry.py`、
+  `agent/runs/executors/tool.py`
+- **验收要点**：见 SYS-045
+- **异常处理**：沙箱错误作为工具数据返回，不转 `TOOL_FAILED`；不新增 RPC/catalog
+
+### SFR-044 功能需求：Run 级 SSE
+- **来源**：SYS-046
+- **描述**：`/v1/stream` 接受 `{run_id,cursor}`，帧为 `run|lagged|beat|done`；
+  `run.events` 增加 `first/last`，SDK `Run.stream()` 逐帧产出
+- **接口**：`aios/interface/stream.py`、`aios/interface/http.py`、
+  `aios/agent/runs/engine.py::events`、`aios/sdk/facades.py`
+- **验收要点**：见 SYS-046
+- **异常处理**：所有权/凭据错误在 200 前返回；流中撤权或 forget 以 `done` 说明
+
+### SFR-045 功能需求：只读工具批次并行
+- **来源**：SYS-047
+- **描述**：`advance_calls` 预检最多 4 个 tool 目标，全部 read/none 才批量提交；
+  `Router._children` 统一批量提交/轮询，`_child` 为单元素委托
+- **接口**：`aios/agent/runs/router.py::_children`、`agent_common.py::_batch_size/advance_calls`
+- **验收要点**：见 SYS-047
+- **异常处理**：任一预检失败或非 tool 目标 → 退回串行，保留原失败语义
+
+### NFR-033 非功能需求：运行内压缩不得破坏消息配对或目标
+- **来源**：SYS-042
+- **类别**：正确性
+- **量化指标**：压缩后 tool 结果集合 = assistant call 集合；目标/head/pending 保留率 100%；
+  第二次压缩零写入
+- **测量方式**：`tests/test_agent_context.py`
+
+### NFR-034 非功能需求：代码沙箱边界必须可验证且诚实描述
+- **来源**：SYS-045
+- **类别**：安全
+- **量化指标**：进程/socket/ctypes/SQLite 拒绝 100%；环境秘密变量泄漏 0；超时/取消 5s 内返回；
+  输出 ≤1 MiB；文档明确非容器隔离
+- **测量方式**：`tests/test_code_sandbox.py`
+
+### NFR-035 非功能需求：Run SSE 与轮询可见性一致
+- **来源**：SYS-046
+- **类别**：正确性/安全
+- **量化指标**：同 cursor 下流帧序 = `run.events` 顺序；他人 run 0 帧；截断时恰好一条 `lagged`
+- **测量方式**：`tests/test_stream_run.py`
+
+### NFR-036 非功能需求：并行不得改变写副作用顺序
+- **来源**：SYS-047
+- **类别**：正确性
+- **量化指标**：只并行 read/none；写/未知/skill/workflow 的 observe 批次大小恒为 1；
+  结果顺序与模型调用顺序一致
+- **测量方式**：`tests/test_agent_parallel_tools.py`
+
+### NFR-037 非功能需求：自动记忆默认关闭且有界
+- **来源**：SYS-044
+- **类别**：安全/成本
+- **量化指标**：off 零写入；单次候选 ≤16；自动 key ≤512；捕获失败不改变 run 终态；
+  自动记忆 provenance 为空
+- **测量方式**：`tests/test_memory_consolidation.py`
+
+## 批次：车辆系统组件适配层与统一 SDK（SYS-048..054）
+
+设计与任务拆分见 `docs/design/vehicle-hardware-abstraction.md`。本批先落契约，
+Provider 实现、catalog 投影和 SDK 生成按 P2–P6 分期验收。
+
+### SFR-046 功能需求：硬件组件契约、结果信封与能力表
+- **来源**：SYS-048、SYS-053、SYS-054
+- **描述**：`aios/infra/hardware` 定义 VehicleBus/Camera/AudioIo/Gnss/MapProvider/
+  MotionSensor/NetworkLink 结构协议、统一 reading 信封与媒体引用；`OPERATIONS` 为每个
+  操作声明权限、副作用、是否有界、是否可被 Agent/Workflow 使用、是否流式、租约与超时
+- **接口**：`aios/infra/hardware/{contracts,types,capabilities,errors}.py`；
+  `aios/infra/manifest.py`；`contracts/app-manifest.schema.json`
+- **验收要点**：见 SYS-048、SYS-053、SYS-054
+- **异常处理**：非法信封/媒体引用/能力项在构造或校验时 fail closed；流式操作不得
+  同时声明为 Agent/Workflow 可见
+
+**实现状态**：P1 契约、P2 Provider 核心、P3 有界控制面/能力投影与 P4 流式通道/
+外部 Provider 已实现；P5–P7 尚未实现。SFR-049/SFR-050 的实时流与 player/recorder
+在 P4 落地，SFR-056 的 Python 门面/流客户端与四语言编译属 P5；下文标注为计划的
+测试名尚不存在，按 AGENTS.md 的待建约定保留。
+
+### SFR-047 功能需求：Provider 注册、配置与外部进程协议
+- **来源**：SYS-048
+- **描述**：`aios/hal` 按 `(component, os)` 选择 Provider，进程内 Provider 直接注入，
+  外部 Provider 经本地 IPC 启动；配置显式声明 provider、模式、设备、限频与超时；
+  未配置时返回 unavailable，simulator 只能显式启用
+- **接口**：`aios/hal/{registry,manager,protocol}.py`；平台配置
+  `hardware.providers[]`
+- **验收要点**：配置校验、版本协商、健康检查、重启退避、模块缺失降级均有测试
+- **异常处理**：Provider 崩溃/协议错误只影响该组件；不得回退为模拟数据
+
+### SFR-048 功能需求：车辆信号与执行器
+- **来源**：SYS-049
+- **描述**：保留 `vehicle.read/subscribe/vss_map`；新增白名单 `vehicle.write`，写入带
+  范围校验、命令归属、确认回执与限频；信号权限继续由 `SIGNAL_PERMISSIONS` 按域解析
+- **接口**：`aios/infra/vehicle.py`、`aios/control/router/vehicle.py`、
+  `aios/infra/hardware/contracts.py::VehicleBus`
+- **验收要点**：见 SYS-049
+- **异常处理**：未知信号/越界值/未确认写/无域权限全部拒绝；原始总线帧不可达
+
+### SFR-049 功能需求：Camera 采集、分析与实时流
+- **来源**：SYS-050
+- **描述**：新增 `camera.capture` 与 `camera.stream.start/stop`；流走
+  `POST /v1/hardware/stream` 的 framed 通道，帧类型 `frame|gap|stats|end|error`；
+  analyze 保持语义结果，capture 返回元数据/blob 引用
+- **接口**：`aios/infra/hardware/contracts.py::Camera`、`aios/interface/stream.py`、
+  `aios/control/router/sensing.py`
+- **验收要点**：见 SYS-050
+- **异常处理**：租约到期/前台丢失/超时立即停流并发 `end`；慢消费者按策略丢弃并上报
+
+### SFR-050 功能需求：Audio 播放、录制、语音与实时流
+- **来源**：SYS-050
+- **描述**：新增 player 打开/播放/暂停/停止/定位/音量/关闭、recorder 开始/读块/停止；
+  保留 `audio.recognize/speak`；录制默认不落盘，显式导出才生成 blob 引用
+- **接口**：`aios/infra/hardware/contracts.py::AudioIo`、
+  `aios/control/router/sensing.py`、`aios/interface/stream.py`
+- **验收要点**：见 SYS-050
+- **异常处理**：player/recorder 句柄跨应用或过期即拒绝；设备中断以 `error` 帧结束
+
+### SFR-051 功能需求：GNSS 定位
+- **来源**：SYS-051
+- **描述**：`gnss.get` 返回 fix 类型、经纬度、精度、航向、海拔、速度、卫星数、时间；
+  location 信号继续由 router 派生，不静默改写既有信号
+- **接口**：`aios/infra/hardware/contracts.py::Gnss`、`aios/infra/hardware/capabilities.py`
+- **验收要点**：见 SYS-051
+- **异常处理**：无 fix/过期数据标记 `unavailable`/`stale`，不返回猜测坐标
+
+### SFR-052 功能需求：Map 路线、搜索与地理编码
+- **来源**：SYS-051
+- **描述**：`map.route/search/geocode/reverse_geocode`；结果含距离、时长、步骤摘要或
+  POI 元数据；不做瓦片渲染与 turn-by-turn 导航
+- **接口**：`aios/infra/hardware/contracts.py::MapProvider`
+- **验收要点**：见 SYS-051
+- **异常处理**：上游超时/限流以组件错误返回；响应大小受限，外部文本视为不可信数据
+
+### SFR-053 功能需求：Motion（G-sensor/IMU）快照与事件
+- **来源**：SYS-051
+- **描述**：`motion.snapshot` 返回有界窗口内的加速度/角速度/姿态与派生事件；无界采样
+  仅经流式通道，不进入事件表或 checkpoint
+- **接口**：`aios/infra/hardware/contracts.py::MotionSensor`
+- **验收要点**：见 SYS-051
+- **异常处理**：窗口/样本数超限拒绝；传感器离线返回 `unavailable`
+
+### SFR-054 功能需求：NetworkLink 链路状态
+- **来源**：SYS-051
+- **描述**：`network.link` 返回接口类型、在线状态、计量标志、信号强度与漫游状态；
+  与既有 `network.request` HTTP 代理分离，不替代其配额与域名约束
+- **接口**：`aios/infra/hardware/contracts.py::NetworkLink`、
+  `aios/services/network/network.py`
+- **验收要点**：见 SYS-051
+- **异常处理**：未知接口名拒绝；无 Provider 时返回 `unavailable` 而非假定在线
+
+### SFR-055 功能需求：硬件能力的 Agent 与 Workflow 投影
+- **来源**：SYS-053
+- **描述**：`OPERATIONS` 中 `bounded=true` 且非流式的操作投影为 `builtin.*` 平台工具；
+  Agent 仅看到定义声明且 grants 允许的工具；Workflow 用声明式 DAG `tool` 节点引用
+  同一工具 ID；流式/长连接操作仅 SDK 可见
+- **接口**：`aios/agent/tools/registry.py`、`aios/agent/runs/executors/workflow.py`、
+  `aios/infra/hardware/capabilities.py`
+- **验收要点**：见 SYS-053
+- **异常处理**：`validate_operations` 拒绝流式操作暴露给 Agent/Workflow；写工具不自动
+  重试；不新增 `eval` 或任意代码执行路径
+
+### SFR-056 功能需求：四语言统一 SDK
+- **来源**：SYS-054
+- **描述**：Python 增加 Vehicle/Camera/Audio/Gnss/Map/Motion/Network 门面与流客户端；
+  C/Rust/Java 由 catalog + `OPERATIONS` 生成或强校验；保留通用 `call/rpc`
+- **接口**：`aios/sdk/facades.py`、`sdk/c|rust|java`、`tests/test_sdk_surface.py`
+- **验收要点**：见 SYS-054
+- **异常处理**：生成漂移使 CI 失败；流客户端断线不自动重放已确认帧
+
+### NFR-038 非功能需求：硬件控制面时延
+- **来源**：SYS-048
+- **类别**：性能
+- **量化指标**：本地缓存的 `vehicle.read` p95 ≤50 ms；安全检查 p99 ≤100 ms；
+  `camera.capture`/`motion.snapshot` ≤500 ms；Map 外呼不计入本地上限
+- **测量方式**：`tests/test_hardware_latency.py`（计划）
+
+### NFR-039 非功能需求：实时流时延与吞吐
+- **来源**：SYS-050
+- **类别**：性能
+- **量化指标**：摄像头首帧 ≤1 s、端到端 p95 ≤150 ms（不含曝光）；音频端到端 p95 ≤100 ms；
+  单 Camera 流默认 ≤30 fps/8 Mbps；单 Audio 流默认 ≤48 kHz/256 kbps
+- **测量方式**：`tests/test_hardware_stream.py`（帧序/首帧 stats/队列有界已实现；
+  端到端时延与吞吐待平台 Provider 实测）
+
+### NFR-040 非功能需求：背压与内存有界
+- **来源**：SYS-050
+- **类别**：可靠性
+- **量化指标**：单流队列不超过配置帧数；慢消费者内存增长有界；丢弃必须出现在
+  `gap`/`stats`；关闭流 2 s 内释放句柄与缓冲
+- **测量方式**：`tests/test_hardware_stream.py`（P4 已实现）
+
+### NFR-041 非功能需求：Provider 故障隔离
+- **来源**：SYS-048
+- **类别**：可用性
+- **量化指标**：Provider 故障检测 ≤2 s；外部崩溃/挂起不影响其他组件与 Core tick；
+  单次调用在声明超时 +1 s 内返回错误；重启退避有上界且不无限刷日志
+- **测量方式**：`tests/test_hal.py`（熔断/清洗）、`tests/test_external_provider.py`
+  （超时杀进程、崩溃检测、重启预算；P4 已实现）
+
+### NFR-042 非功能需求：硬件权限、隐私与秘密隔离
+- **来源**：SYS-052、SYS-053
+- **类别**：安全
+- **量化指标**：跨应用租约/流句柄接受率 0；Camera/Mic 后台未授权采集 0；Provider 环境
+  继承 `AIOS_*`/`OPENAI_*`/凭据/代理变量数 0；原始音视频默认落盘 0
+- **测量方式**：`tests/test_hardware_stream.py`（流所有权/鉴权）、
+  `tests/test_external_provider.py`（环境清洗）、`tests/test_hardware_contracts.py`
+
+### NFR-043 非功能需求：跨面能力一致
+- **来源**：SYS-053、SYS-054
+- **类别**：一致性
+- **量化指标**：RPC/Agent 工具/Workflow 节点/四语言 SDK 的方法与权限差异 0；
+  `validate_operations` 与 `tests/test_hardware_contracts.py` 在 CI 中始终执行
+- **测量方式**：`tests/test_hardware_contracts.py`；`tests/test_sdk_surface.py`（扩展）
+
+### NFR-044 非功能需求：兼容性与不静默模拟
+- **来源**：SYS-048、SYS-054
+- **类别**：兼容性/正确性
+- **量化指标**：现有车辆/摄像头/音频方法行为与返回字段零变化；生产未配置 Provider
+  时 simulated 结果数 0；模拟结果 100% 带 `simulated=true`
+- **测量方式**：`tests/test_hardware_contracts.py`、`tests/test_core.py`、
+  `tests/test_vehicle_optional.py`，P3 起增加硬件 Provider 回归

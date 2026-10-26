@@ -108,6 +108,12 @@ queued ──> running ──> waiting ──> running        （可反复，无
 | `run.waiting_event` | T | 等待事件（`wait` 节点） |
 | `reason.note` | O | 推理笔记写入运行轨迹（`builtin.reason.*`，见 `contracts/10`） |
 | `context.compacted` | P | 会话接近上限，按 provenance 自动压缩（见 `contracts/10`） |
+| `model.context_compacted` | P | 运行中的消息上下文被压缩（会话之外的独立预算，见 `contracts/10` §2.8） |
+| `agent.planned` | P | Plan-and-Execute 产出了计划；`{steps, revision, source}` |
+| `agent.plan_revised` | P | 计划被替换；`{revision, reason, added, dropped}`，仅在替代计划通过校验后发出 |
+| `agent.plan_step` | P | 计划步骤状态变化；`{node, index, state: running|completed|failed}` |
+| `agent.reflected` | P | 反思裁判返回；`{reflection, verdict, issues, unverified}` |
+| `agent.memory_captured` | P | 运行结束后的自动记忆沉淀结果；`{mode, kind?, memory_id?, run_id?, skipped?}` |
 
 `loop.terminated` 由执行器在**成功**路径主动发出；`run.<outcome>` 由调度器在落库终态时
 发出。两者都要出现：前者说明"执行器认为自己完成了"，后者说明"平台已持久化终态"。
@@ -135,6 +141,40 @@ queued ──> running ──> waiting ──> running        （可反复，无
 loop.headroom(row) 返回各预算维度的剩余比例；低于 DEGRADE_RATIO（默认 20%）时执行器应产出部分结果。
 Agent 在模型返回工具调用、但预算余量已不足时，直接以当前结果收尾并发出 loop.degraded，以代替继续花费。
 
+### 6.3 Plan-and-Execute 阶段机（`strategy=plan_execute`）
+
+Plan 是**同一个父 Agent run 内**的可恢复状态机，`checkpoint["plan"]` 保存
+`{phase, steps, index, revisions, reflections, turns, results, errors, active, ...}`。
+它不新增 run kind，也不把每个 step 变成子 Agent run；只有 step 内的工具调用走既有子 run。
+
+```
+plan ──> execute ──> synthesize ──> reflect ──> done
+  ^          │            ^            │
+  └── replan ┘            └── replan ──┘
+plan ──(planner 两次非法且无结果)──> fallback(ReAct)
+```
+
+- 每个 tick 只推进一个动作；发起模型调用前先落盘 `active`，label 含 phase/revision/step/attempt，
+  恢复时复用同一 label，因此不会重复提交同一次调用或同一个子 run。
+- Planner 输出经 `PLAN_SCHEMA` + 依赖存在/无环/唯一 id/步数上限校验；失败一次 repair，
+  仍失败则无结果时回退 ReAct，已有结果时以 partial 合成收尾。
+- Step 失败或反思 `revise` 时，在 `max_replan` 内用已完成结果重新规划；预算耗尽时
+  有结果则 `degraded=true` 合成 partial，无结果则 `PLAN_FAILED`。
+- `max_reflections` 是反思轮总数；裁判输出非法时一次 repair，仍非法记为 `unverified` 并放行，
+  不因裁判自身不合格而否决一个有效答案。
+- 结果额外携带 `strategy:"plan_execute"` 与
+  `plan:{steps:[{id,status}], replans, reflections}`。
+
+### 6.4 并行只读工具批次
+
+同一 assistant 回合中的工具调用默认逐个执行。仅当下一批（≤4 个）全部是
+`side_effect in ("read","none")` 的 **tool** 目标时，执行器先全部提交子 run，再按模型给出的
+顺序轮询与回填结果；因此并发不改变结果顺序。
+
+写工具、未知副作用、Skill 与 Workflow 一律退回单调用串行。`loop.progress` 的
+`phase=observe` 携带 `{count, parallel, tolerated}`；`tolerated=true` 仅用于 Plan step，
+把子 run 失败作为工具错误数据交还模型，而不是立即以 `CHILD_FAILED` 结束。
+
 ## 7. 与既有不变式的关系
 
 本规范不新增、也不放宽任何既有不变式。以下仍然优先且不可绕过：
@@ -154,4 +194,5 @@ Agent 在模型返回工具调用、但预算余量已不足时，直接以当�
 | `DEADLINE_EXCEEDED` | G | 运行期限已过 |
 | `SOURCE_REVOKED` | G | 来源或授权在迭代间被撤销 |
 | `INTERRUPTED` | T | 进程重启导致在途工作丢失 |
+| `PLAN_FAILED` | T | Plan-and-Execute 无任何 step 结果且 replan 预算耗尽 |
 | `PROTOCOL_ERROR` | 任意 | 发出词汇表外的事件名（M6） |

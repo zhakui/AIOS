@@ -33,16 +33,36 @@
     },
     "permissions": {
       "type": "array", "items": {"anyOf": [
-        {"enum": ["ai.generate", "ai.embed", "ai.session", "workflow.execute", "network.request", "vehicle.state.read", "vehicle.energy.read", "vehicle.location.read", "vehicle.climate.read", "vehicle.climate.write", "navigation.route.request", "audio.speech.input", "audio.speech.output", "camera.semantic.read", "storage.private", "knowledge.read", "knowledge.write", "media.read", "media.write", "memory.read", "memory.write", "memory.share", "knowledge.share", "rag.read", "tool.read", "tool.register", "tool.invoke", "tool.share", "skill.read", "skill.register", "skill.run", "skill.share", "agent.read", "agent.register", "agent.run", "agent.share", "team.run", "team.read", "team.register", "team.share", "mcp.call", "evaluation.run", "dataset.read", "dataset.register", "dataset.share", "workflow.read", "workflow.register", "workflow.share"]},
+        {"enum": ["ai.generate", "ai.embed", "ai.session", "workflow.execute", "network.request", "vehicle.state.read", "vehicle.energy.read", "vehicle.location.read", "vehicle.climate.read", "vehicle.climate.write", "navigation.route.request", "audio.speech.input", "audio.speech.output", "audio.play", "audio.record", "camera.semantic.read", "camera.frame.read", "gnss.read", "map.read", "map.route", "motion.read", "network.link.read", "storage.private", "knowledge.read", "knowledge.write", "media.read", "media.write", "memory.read", "memory.write", "memory.share", "knowledge.share", "rag.read", "tool.read", "tool.register", "tool.invoke", "tool.share", "skill.read", "skill.register", "skill.run", "skill.share", "agent.read", "agent.register", "agent.run", "agent.share", "team.run", "team.read", "team.register", "team.share", "mcp.call", "evaluation.run", "code.execute", "dataset.read", "dataset.register", "dataset.share", "workflow.read", "workflow.register", "workflow.share"]},
         {"type": "string", "pattern": "^capability\\.[a-z][a-z0-9_.-]{1,100}\\.invoke$"}
       ]}
     },
     "resources": {
       "type": "object", "additionalProperties": false,
       "properties": {
-        "max_leases": {"type": "integer", "minimum": 1, "maximum": 8, "default": 2},
-        "max_concurrent_tasks": {"type": "integer", "minimum": 1, "maximum": 2, "default": 1},
+        "max_leases": {"type": "integer", "minimum": 1, "maximum": 64, "default": 32},
+        "max_concurrent_tasks": {"type": "integer", "minimum": 1, "maximum": 64, "default": 32},
         "storage_quota_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824, "default": 1048576},
+        "ai": {
+          "type": "object", "additionalProperties": false,
+          "description": "Run-engine budgets, model allowlists and context/memory policy.",
+          "properties": {
+            "max_active_runs": {"type": "integer", "minimum": 1, "maximum": 32, "default": 32},
+            "queue_limit": {"type": "integer", "minimum": 1, "maximum": 256, "default": 256},
+            "model_calls": {"type": "integer", "minimum": 1, "maximum": 65536, "default": 1024},
+            "tool_calls": {"type": "integer", "minimum": 1, "maximum": 256, "default": 32},
+            "child_runs": {"type": "integer", "minimum": 1, "maximum": 128, "default": 32},
+            "max_tokens": {"type": "integer", "minimum": 128, "maximum": 8589934592, "default": 134217728},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000, "default": 120000},
+            "state_bytes": {"type": "integer", "minimum": 65536, "maximum": 1099511627776, "default": 1099511627776},
+            "model_profiles": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+            "auto_compact": {"type": "boolean", "default": true},
+            "compact_keep_last": {"type": "integer", "minimum": 1, "maximum": 32, "default": 8},
+            "max_schedules": {"type": "integer", "minimum": 0, "maximum": 128},
+            "memory_auto_capture": {"enum": ["off", "episode", "extract"], "default": "off",
+              "description": "off: no capture; episode: write one run summary; extract: also submit a memory_extract root run. Requires memory.write (and ai.generate for extract)."}
+          }
+        },
         "memory_limit_mb": {"type": "integer", "minimum": 32, "maximum": 32768},
         "cpu_quota_percent": {"type": "integer", "minimum": 1, "maximum": 800},
         "tasks_limit": {"type": "integer", "minimum": 1, "maximum": 256},

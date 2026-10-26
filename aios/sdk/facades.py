@@ -1,7 +1,11 @@
 """High-level SDK facades. Every platform service is usable without an Agent."""
+import json
 import time
+import urllib.error
+import urllib.request
 import uuid
 
+from ..infra.egress import open_request
 from ..infra.errors import AiosError
 from ..infra.states import TERMINAL
 
@@ -63,6 +67,45 @@ class Run:
                 cursor = tail["cursor"]
             time.sleep(0.03)
         raise TimeoutError("event watch expired")
+
+    def stream(self, cursor=0, timeout=125):
+        """Yield SSE frames as ``{"event": name, "data": payload}`` until ``done``.
+
+        This is the same retained trace `events()` reads, pushed instead of polled. A
+        `lagged` frame is surfaced verbatim: the caller decides whether to resume from
+        `first_available` or accept the gap.
+        """
+        url = self.client.endpoint.removesuffix("/v1/rpc") + "/v1/stream"
+        body = json.dumps({"run_id": self.id, "cursor": cursor}).encode()
+        request = urllib.request.Request(url, data=body, headers={
+            "Authorization": "Bearer " + self.client.token,
+            "Content-Type": "application/json"})
+        try:
+            response = open_request(request, timeout)
+        except urllib.error.HTTPError as error:
+            with error:
+                raw = error.read(1048576)
+            try:
+                detail = json.loads(raw).get("error") or {}
+            except ValueError:
+                detail = {}
+            raise AiosError(detail.get("code", "HTTP_ERROR"),
+                            detail.get("message", "stream request failed"), detail.get("details"))
+        with response:
+            event = None
+            for raw in response:
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                if line.startswith("event: "):
+                    event = line[7:]
+                elif line.startswith("data: "):
+                    try:
+                        data = json.loads(line[6:])
+                    except ValueError as error:
+                        raise AiosError("PROTOCOL_ERROR", "invalid SSE data frame") from error
+                    name = event or "message"
+                    yield {"event": name, "data": data}
+                    if name == "done":
+                        return
 
 
 class Service:
@@ -214,6 +257,8 @@ class RunService(Service):
     def list(self, **options): return self.call("list", **options)
     def tree(self, run_id): return self.call("tree", run_id=run_id)
     def trace(self, run_id, cursor=0): return self.call("trace", run_id=run_id, cursor=cursor)
+    def stream(self, run_id, cursor=0, timeout=125):
+        return Run(self.client, {"id": run_id}).stream(cursor=cursor, timeout=timeout)
     def artifacts(self, run_id): return self.call("artifacts", run_id=run_id)
     def forget(self, run_id): return self.call("forget", run_id=run_id)
     def replay(self, run_id): return self.call("replay", run_id=run_id)
@@ -299,10 +344,235 @@ class CapabilityCatalog(Service):
         return {namespace: sorted(names) for namespace, names in sorted(groups.items())}
 
 
+def _read_exact(response, size):
+    chunks = []
+    remaining = size
+    while remaining:
+        chunk = response.read(remaining)
+        if not chunk:
+            return None
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+class FrameStream:
+    """Iterate AIOS wire frames from `/v1/hardware/stream`.
+
+    The SDK exposes parsed frames and never the HTTP chunking. A ``gap`` frame is yielded
+    verbatim rather than hidden: dropping data is a fact the caller may need to see.
+    """
+
+    def __init__(self, client, stream_id, direction="downlink", timeout=125,
+                 stop_method=None, stop_callback=None):
+        self.client = client
+        self.stream_id = stream_id
+        self.direction = direction
+        self.timeout = timeout
+        self.stop_method = stop_method
+        self.stop_callback = stop_callback
+        self.response = None
+        self.ended = False
+        self._open()
+
+    def _open(self):
+        from ..control.streams import HEADER_BYTES, decode_frame
+        url = self.client.endpoint.removesuffix("/v1/rpc") + "/v1/hardware/stream"
+        body = json.dumps({"stream_id": self.stream_id,
+                           "direction": self.direction}).encode()
+        request = urllib.request.Request(url, data=body, headers={
+            "Authorization": "Bearer " + self.client.token,
+            "Content-Type": "application/json"})
+        try:
+            self.response = open_request(request, self.timeout)
+        except urllib.error.HTTPError as error:
+            with error:
+                raw = error.read(1048576)
+            try:
+                detail = json.loads(raw).get("error") or {}
+            except ValueError:
+                detail = {}
+            raise AiosError(detail.get("code", "HTTP_ERROR"),
+                            detail.get("message", "stream request failed"),
+                            detail.get("details"))
+        self._HEADER_BYTES = HEADER_BYTES
+        self._decode = decode_frame
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.ended:
+            raise StopIteration
+        raw = _read_exact(self.response, self._HEADER_BYTES)
+        if raw is None:
+            self.ended = True
+            raise StopIteration
+        import struct
+        magic, version, kind, flags, header_len, sequence, timestamp_ms, payload_len = \
+            struct.unpack("!4sBBBB I Q I", raw)
+        rest = _read_exact(self.response, header_len + payload_len)
+        if rest is None:
+            self.ended = True
+            raise AiosError("PROTOCOL_ERROR", "stream ended inside a frame")
+        frame = self._decode(raw + rest)
+        if frame.type in (4, 5):
+            self.ended = True
+        return frame
+
+    def close(self):
+        if self.response is not None:
+            try:
+                self.response.close()
+            except Exception:
+                pass
+            self.response = None
+        self.ended = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close()
+        if self.stop_callback is not None:
+            try:
+                self.stop_callback()
+            except AiosError:
+                pass
+        elif self.stop_method is not None:
+            try:
+                self.client.call(self.stop_method, {"stream_id": self.stream_id})
+            except AiosError:
+                pass
+        return False
+
+
+class Hardware(Service):
+    namespace = "hardware"
+    def capabilities(self): return self.call("capabilities")
+    def stats(self, stream_id): return self.client.call("stream.stats", {"stream_id": stream_id})
+
+
+class Streams(Service):
+    namespace = "stream"
+    def stats(self, stream_id): return self.call("stats", stream_id=stream_id)
+
+
+class Camera(Service):
+    namespace = "camera"
+    def analyze(self, lease_id, **options): return self.call("analyze", lease_id=lease_id, **options)
+    def capture(self, lease_id, **options): return self.call("capture", lease_id=lease_id, **options)
+    def stream_start(self, lease_id, **options):
+        return self.call("stream.start", lease_id=lease_id, **options)
+    def stream_stop(self, stream_id):
+        return self.call("stream.stop", stream_id=stream_id)
+    def frames(self, stream_id, direction="downlink", timeout=125):
+        return FrameStream(self.client, stream_id, direction, timeout)
+    def stream(self, lease_id, timeout=125, **options):
+        descriptor = self.stream_start(lease_id, **options)
+        try:
+            return FrameStream(self.client, descriptor["stream_id"], "downlink",
+                               timeout, stop_method="camera.stream.stop")
+        except Exception:
+            try:
+                self.stream_stop(descriptor["stream_id"])
+            except AiosError:
+                pass
+            raise
+
+
+class Audio(Service):
+    namespace = "audio"
+    def recognize(self, lease_id, **options): return self.call("recognize", lease_id=lease_id, **options)
+    def speak(self, lease_id, text): return self.call("speak", lease_id=lease_id, text=text)
+    def capture(self, lease_id, **options): return self.call("capture", lease_id=lease_id, **options)
+    def play_media(self, lease_id, media_id):
+        return self.call("play_media", lease_id=lease_id, media_id=media_id)
+    def recorder_start(self, lease_id, **options):
+        return self.call("recorder.start", lease_id=lease_id, **options)
+    def recorder_stop(self, stream_id, retain=False):
+        return self.call("recorder.stop", stream_id=stream_id, retain=retain)
+    def frames(self, stream_id, timeout=125):
+        return FrameStream(self.client, stream_id, "downlink", timeout)
+    def recorder(self, lease_id, timeout=125, retain=False, **options):
+        descriptor = self.recorder_start(lease_id, **options)
+        try:
+            return FrameStream(
+                self.client, descriptor["stream_id"], "downlink", timeout,
+                stop_callback=lambda: self.recorder_stop(descriptor["stream_id"],
+                                                         retain=retain))
+        except Exception:
+            try:
+                self.recorder_stop(descriptor["stream_id"])
+            except AiosError:
+                pass
+            raise
+    def player_open(self, lease_id, source, **options):
+        return self.call("player.open", lease_id=lease_id, source=source, **options)
+    def player_play(self, player_id): return self.call("player.play", player_id=player_id)
+    def player_pause(self, player_id): return self.call("player.pause", player_id=player_id)
+    def player_stop(self, player_id): return self.call("player.stop", player_id=player_id)
+    def player_seek(self, player_id, position_ms):
+        return self.call("player.seek", player_id=player_id, position_ms=position_ms)
+    def player_volume(self, player_id, volume):
+        return self.call("player.volume", player_id=player_id, volume=volume)
+    def player_close(self, player_id): return self.call("player.close", player_id=player_id)
+
+
+class Gnss(Service):
+    namespace = "gnss"
+    def get(self): return self.call("get")
+    def subscribe(self, **options): return self.call("subscribe", **options)
+    def unsubscribe(self, stream_id): return self.call("unsubscribe", stream_id=stream_id)
+    def frames(self, stream_id, timeout=125): return FrameStream(self.client, stream_id, "downlink", timeout)
+
+
+class Map(Service):
+    namespace = "map"
+    def route(self, destination, **options): return self.call("route", destination=destination, **options)
+    def search(self, query, **options): return self.call("search", query=query, **options)
+    def geocode(self, address, **options): return self.call("geocode", address=address, **options)
+    def reverse_geocode(self, latitude, longitude):
+        return self.call("reverse_geocode", latitude=latitude, longitude=longitude)
+
+
+class Motion(Service):
+    namespace = "motion"
+    def snapshot(self, **options): return self.call("snapshot", **options)
+    def subscribe(self, **options): return self.call("subscribe", **options)
+    def unsubscribe(self, stream_id): return self.call("unsubscribe", stream_id=stream_id)
+    def frames(self, stream_id, timeout=125): return FrameStream(self.client, stream_id, "downlink", timeout)
+
+
+class Networks(Service):
+    namespace = "network"
+    def status(self): return self.call("status")
+    def request(self, **options): return self.call("request", **options)
+    def link(self): return self.call("link")
+    def link_subscribe(self, **options): return self.call("link.subscribe", **options)
+    def link_unsubscribe(self, stream_id):
+        return self.call("link.unsubscribe", stream_id=stream_id)
+    def frames(self, stream_id, timeout=125): return FrameStream(self.client, stream_id, "downlink", timeout)
+
+
+class Vehicles(Service):
+    namespace = "vehicle"
+    def read(self, signal): return self.call("read", signal=signal)
+    def write(self, signal, value): return self.call("write", signal=signal, value=value)
+    def subscribe(self, signal): return self.call("subscribe", signal=signal)
+    def unsubscribe(self, signal): return self.call("unsubscribe", signal=signal)
+    def climate_submit(self, temperature): return self.call("climate.submit", temperature=temperature)
+    def command_get(self, command_id): return self.call("command.get", command_id=command_id)
+    def vss_map(self): return self.call("vss_map")
+
+
 def attach_services(client):
     for name, service in {"memory": Memory, "knowledge": Knowledge, "rag": RAG, "tools": Tools,
         "skills": Skills, "agents": Agents, "teams": Teams, "workflows": Workflows, "sessions": Sessions,
         "runs": RunService, "mcp": MCP, "context": Context, "datasets": Datasets,
         "media": Media, "evaluation": Evaluation, "admin": Admin,
-        "capabilities": CapabilityCatalog, "callables": Tools}.items():
+        "capabilities": CapabilityCatalog, "callables": Tools,
+        "hardware": Hardware, "streams": Streams, "camera": Camera, "audio": Audio,
+        "gnss": Gnss, "map": Map, "motion": Motion, "network": Networks,
+        "vehicle": Vehicles}.items():
         setattr(client, name, service(client))

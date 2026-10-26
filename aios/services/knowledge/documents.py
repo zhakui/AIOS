@@ -11,6 +11,7 @@ from collections import Counter
 from html.parser import HTMLParser
 
 from ...infra.errors import AiosError, require, text, integer
+from ...infra.vector import cosine, validate as validate_vector
 from ...policy import digest, permit, readable, sharing, uid
 from ...infra.database.store import encode
 
@@ -166,6 +167,10 @@ class Documents:
 
     def retrieve(self, app, params, vector=None, space=None):
         permit(app, "knowledge.read", "rag.read")
+        if vector is not None:
+            # An empty vector means "lexical only", which is a documented mode; a
+            # malformed vector is not, and comparing it would silently score nothing.
+            validate_vector(vector, "query vector", minimum=0)
         query = text(params.get("query"), "query", 4096)
         collection_ids = params.get("collection_ids", [])
         require(isinstance(collection_ids, list) and 1 <= len(collection_ids) <= 16, "INVALID_ARGUMENT", "collection_ids required")
@@ -195,7 +200,6 @@ class Documents:
         folded = [r["content"].casefold() for r in rows]
         query_folded = query.casefold()
         ranked = []
-        vector_norm = math.hypot(*vector) if vector else 0
         for index, (row, counts) in enumerate(zip(rows, documents)):
             length = sum(counts.values())
             score = 0.0
@@ -203,23 +207,21 @@ class Documents:
                 frequency = counts[term]
                 idf = math.log(1 + (len(rows) - df[term] + 0.5) / (df[term] + 0.5))
                 score += idf * frequency * 2.2 / (frequency + 1.2 * (0.25 + 0.75 * length / max(1, avg_length)))
-            cosine = None
-            if vector_norm and row["embedding_space"] == space and row["vector"]:
-                candidate = json.loads(row["vector"])
-                norm = math.hypot(*candidate)
-                if norm and len(candidate) == len(vector):
-                    cosine = sum((a / vector_norm) * (b / norm) for a, b in zip(vector, candidate))
-                    score += max(0, cosine) * 2
+            similarity = None
+            if vector and row["embedding_space"] == space and row["vector"]:
+                similarity = cosine(vector, json.loads(row["vector"]))
+                if similarity is not None:
+                    score += max(0, similarity) * 2
             # Lightweight exact-phrase reranking; explicitly reported, not a neural reranker.
             if query_folded in folded[index]:
                 score += 2
             if score > 0:
-                ranked.append((score, row, cosine))
+                ranked.append((score, row, similarity))
         ranked.sort(key=lambda item: (-item[0], item[1]["id"]))
         sources = []
-        for index, (score, row, cosine) in enumerate(ranked[:top_k]):
+        for index, (score, row, similarity) in enumerate(ranked[:top_k]):
             sources.append({"citation": "C" + str(index + 1), "document_id": row["document_id"], "chunk_id": row["id"],
                             "name": row["name"], "revision": row["revision"], "content": row["content"],
-                            "location": json.loads(row["location"]), "score": score, "cosine": cosine,
+                            "location": json.loads(row["location"]), "score": score, "cosine": similarity,
                             "ref": {"kind": "document", "id": row["document_id"], "revision": row["revision"]}})
         return {"sources": sources, "retrieval": "bm25+cosine" if vector else "bm25", "reranker": "exact-phrase", "embedding_space": space}

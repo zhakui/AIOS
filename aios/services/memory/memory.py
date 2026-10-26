@@ -1,10 +1,23 @@
 """Independent memory service: scoped records, revisions, sharing and provenance."""
+import hashlib
 import json
+import re
 import time
 
 from ...infra.errors import AiosError, require, text, integer
 from ...policy import permit, readable, sharing, uid, state_budget, state_bytes
 from ...infra.database.store import encode
+
+# Automatic capture is deliberately bounded: extraction is advisory and a run must never
+# be able to turn the memory store into an unbounded write log.
+MAX_CANDIDATES = 16
+MAX_AUTO_MEMORIES = 512
+CAPTURE_CHARS = 16384
+TOKEN = re.compile(r"[a-z0-9]+|[㐀-鿿]")
+
+
+def _tokens(value):
+    return set(TOKEN.findall(value.casefold()))
 
 
 class Memory:
@@ -75,7 +88,9 @@ class Memory:
         query = params.get("query", "")
         require(isinstance(query, str) and len(query) <= 1024, "INVALID_ARGUMENT", "invalid query")
         limit = integer(params.get("limit", 20), "limit", 1, 100)
-        result = []
+        phrase = query.casefold()
+        wanted = _tokens(query)
+        candidates = []
         for row in self.store.db.execute("SELECT * FROM memories WHERE user_id=? ORDER BY updated DESC", (app["user_id"],)):
             if not readable(row, app) or (row["expires"] is not None and row["expires"] <= time.time()):
                 continue
@@ -83,15 +98,148 @@ class Memory:
                 continue
             if params.get("kind") and row["kind"] != params["kind"]:
                 continue
-            if query.casefold() not in row["content"].casefold():
+            content = row["content"].casefold()
+            exact = bool(phrase) and phrase in content
+            # A record that shares half of a multi-word query is more useful than a record
+            # that merely happens to be recent. The 0.5 floor keeps one incidental token
+            # from turning every memory into a match.
+            coverage = len(wanted & _tokens(content)) / len(wanted) if wanted else 0.0
+            if phrase and not exact and coverage < 0.5:
                 continue
+            candidates.append((exact, coverage, row["updated"], row))
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+        result = []
+        for _exact, _coverage, _updated, row in candidates:
             try:
                 result.append(self.get(app, row["id"]))
             except AiosError:
                 continue
             if len(result) == limit:
                 break
-        return {"items": result, "retrieval": "filtered-text-recency"}
+        return {"items": result, "retrieval": "phrase+coverage+recency"}
+
+    # ---- automatic capture -------------------------------------------------------
+    #
+    # Capture is a platform action on the application's behalf, not a second permission
+    # model: the manifest opts in and the grants still decide whether it may happen. A
+    # capture failure is advisory and must never roll back the run that already succeeded.
+
+    @staticmethod
+    def _capture_text(row, result):
+        request = json.loads(row["request"] or "{}")
+        request_input = request.get("input", request.get("prompt", request.get("question", "")))
+        payload = {"run_id": row["id"], "kind": row["kind"], "input": request_input,
+                   "result": result, "outcome": "succeeded"}
+        value = encode(payload)
+        if len(value) > CAPTURE_CHARS:
+            payload = {"run_id": row["id"], "kind": row["kind"],
+                       "input": request_input if isinstance(request_input, str) else encode(request_input),
+                       "result": result if isinstance(result, str) else encode(result),
+                       "outcome": "succeeded"}
+            # Bound each half before serialising, then re-serialise: the outer JSON cannot
+            # be sliced without producing invalid JSON for the extractor.
+            payload["input"] = str(payload["input"])[:CAPTURE_CHARS // 3]
+            payload["result"] = str(payload["result"])[:CAPTURE_CHARS // 3]
+            value = encode(payload)
+        return value[:CAPTURE_CHARS] if len(value) > CAPTURE_CHARS else value
+
+    def capture_run(self, app, row, state, result):
+        """Persist what a completed root run learned, when the manifest asked for it.
+
+        Called after the run row is terminal. `episode` writes one summary synchronously;
+        `extract` submits an independent `memory_extract` root run. It is a root rather
+        than a child because `Runs.charge` refuses to charge a terminal root, and the
+        parent is terminal by the time this runs.
+        """
+        if state != "succeeded" or row["parent_id"] is not None:
+            return None
+        if row["kind"] in ("memory_extract", "evaluation"):
+            return None
+        policy = app.get("manifest", {}).get("resources", {}).get("ai", {})
+        mode = policy.get("memory_auto_capture", "off")
+        if mode not in ("episode", "extract") or "memory.write" not in app.get("grants", []):
+            return None
+        if mode == "extract" and "ai.generate" not in app.get("grants", []):
+            return None
+        root_id = row["root_id"] or row["id"]
+        content = self._capture_text(row, result)
+        if mode == "episode":
+            key = "episode:" + str(root_id)
+            exists = self.store.db.execute(
+                "SELECT id FROM memories WHERE owner=? AND user_id=? AND key=?",
+                (app["id"], app["user_id"], key)).fetchone()
+            if exists:
+                return {"mode": "episode", "skipped": "already captured", "memory_id": exists[0]}
+            try:
+                memory = self.remember(app, {"key": key, "kind": "episode", "content": content,
+                                             "provenance": []})
+                self.platform.runs.event(row["id"], "agent.memory_captured",
+                                         {"mode": "episode", "kind": "episode",
+                                          "memory_id": memory["id"], "run_id": row["id"]})
+                return {"mode": "episode", "memory_id": memory["id"]}
+            except AiosError as error:
+                self.platform.runs.event(row["id"], "agent.memory_captured",
+                                         {"mode": "episode", "skipped": error.code,
+                                          "run_id": row["id"]})
+                return {"mode": "episode", "skipped": error.code}
+        request = {"content": content, "commit": True, "source_key": "run:" + str(root_id),
+                   "idempotency_key": "memory-extract:" + str(root_id),
+                   "budget": {"model_calls": 2, "tool_calls": 1, "child_runs": 1,
+                              "max_tokens": 8192, "timeout_ms": 30000}}
+        try:
+            submitted = self.platform.runs.submit(app, "memory_extract", request)
+            self.platform.runs.event(row["id"], "agent.memory_captured",
+                                     {"mode": "extract", "run_id": submitted["id"]})
+            return {"mode": "extract", "run_id": submitted["id"]}
+        except (AiosError, KeyError, ValueError) as error:
+            # A full queue or a revoked grant is not a reason to fail the answer the user
+            # already received; the trace records that capture did not happen.
+            self.platform.runs.event(row["id"], "agent.memory_captured",
+                                     {"mode": "extract", "skipped": getattr(error, "code", "INVALID_ARGUMENT"),
+                                      "run_id": row["id"]})
+            return {"mode": "extract", "skipped": getattr(error, "code", "INVALID_ARGUMENT")}
+
+    def commit_candidates(self, app, request, candidates):
+        """Commit extracted candidates under deterministic keys.
+
+        Extraction can run twice (resume, retry, or a second capture attempt); the key is
+        derived from the source and the candidate text, so a duplicate is reported rather
+        than written again. Candidates are advisory: one rejected candidate does not stop
+        the others.
+        """
+        permit(app, "memory.write")
+        require(isinstance(candidates, list) and 0 < len(candidates) <= MAX_CANDIDATES,
+                "INVALID_ARGUMENT", "invalid memory candidates")
+        source_key = text(request.get("source_key", "manual"), "source_key", 80)
+        existing_auto = self.store.db.execute(
+            "SELECT COUNT(*) FROM memories WHERE owner=? AND user_id=? AND key LIKE 'auto:%'",
+            (app["id"], app["user_id"])).fetchone()[0]
+        committed, duplicates, rejected = 0, 0, []
+        for index, candidate in enumerate(candidates):
+            require(isinstance(candidate, dict) and set(candidate) == {"kind", "content"},
+                    "INVALID_ARGUMENT", "invalid memory candidate")
+            kind = candidate["kind"]
+            content = text(candidate["content"], "content", CAPTURE_CHARS)
+            digest = hashlib.sha256((kind + "\0" + content).encode()).hexdigest()[:24]
+            key = "auto:%s:%s" % (source_key, digest)
+            old = self.store.db.execute(
+                "SELECT id FROM memories WHERE owner=? AND user_id=? AND key=?",
+                (app["id"], app["user_id"], key)).fetchone()
+            if old:
+                duplicates += 1
+                continue
+            if existing_auto >= MAX_AUTO_MEMORIES:
+                rejected.append({"index": index, "code": "QUOTA_EXCEEDED",
+                                 "message": "automatic memory cap reached"})
+                continue
+            try:
+                self.remember(app, {"key": key, "kind": kind, "content": content,
+                                    "provenance": []})
+                committed += 1
+                existing_auto += 1
+            except AiosError as error:
+                rejected.append({"index": index, "code": error.code, "message": str(error)})
+        return {"committed": committed, "duplicates": duplicates, "rejected": rejected}
 
     def share(self, app, params):
         permit(app, "memory.share")

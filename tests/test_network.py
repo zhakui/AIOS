@@ -87,6 +87,15 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(status["remaining_bytes"], 0)
         self.assertTrue(status["resets_at"].endswith("T00:00:00+00:00"))
 
+    def test_accounting_is_reconciled_before_success_is_visible(self):
+        result = self.wait(self.call("network.request", service="charging", path="stations")["id"])
+        self.assertEqual(result["state"], "succeeded")
+        status = self.call("network.status")
+        # The reservation is `max_response_bytes`; only the actual response may be
+        # visible once the transfer is terminal. Otherwise a caller that polls until
+        # success and then reads status sees phantom usage.
+        self.assertEqual(status["remaining_bytes"], 100 - len(self.payload))
+
     def test_response_larger_than_remaining_budget_explains_the_fix(self):
         while self.call("network.status")["remaining_bytes"] > len(self.payload):
             self.wait(self.call("network.request", service="charging", path="stations")["id"])

@@ -10,6 +10,7 @@ from pathlib import Path
 from ..sdk.client import Client
 from ..control.core import Core
 from ..infra.errors import AiosError, require
+from ..hal.config import config_from_environment, load_config
 from ..models.config import backend_from_config, load_model_config, select_profile
 from ..models.backends import CLOUD_PROVIDERS, create_backend
 from ..infra.package.bundle import inspect_package, pack
@@ -53,6 +54,10 @@ def parser():
     serve.add_argument("--simulate-vehicle", action="store_true",
                        help="answer vehicle.* from a fixed simulator (development only); "
                             "without it, no vehicle is attached and reads fail")
+    serve.add_argument("--simulate-hardware", action="store_true",
+                       help="attach every hardware component's simulator (development only)")
+    serve.add_argument("--hardware-config", type=Path, default=None,
+                       help="hardware provider profile JSON; env AIOS_HARDWARE_CONFIG")
     install = commands.add_parser("install", help="register manifest or verified development package")
     install.add_argument("manifest", type=Path)
     install.add_argument("--grant", action="append", default=[])
@@ -156,6 +161,8 @@ def run(args):
                 api_key=os.environ.get("AIOS_MODEL_API_KEY", ""),
                 credential_env="AIOS_MODEL_API_KEY",
             )
+        hardware_config = (load_config(args.hardware_config) if args.hardware_config
+                           else config_from_environment())
         # Outside the branch above, deliberately. It used to sit inside the `else`, which
         # meant the documented `serve --models-config` path - the one the config precedence
         # above exists to support - never built a Core and died on `UnboundLocalError` at
@@ -164,6 +171,8 @@ def run(args):
                     endpoint=f"http://127.0.0.1:{args.port}", model_config=model_config,
                     extension_root=args.home / "extensions",
                     simulate_vehicle=args.simulate_vehicle,
+                    simulate_hardware=args.simulate_hardware,
+                    hardware=hardware_config,
                     debug=args.debug,
                     android_host=AndroidHost(args.android_serial, args.android_user, args.adb) if args.android_serial else None)
         try:

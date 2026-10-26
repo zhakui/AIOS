@@ -115,6 +115,16 @@ class MultimodalTests(MultimodalCase):
         self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;"))
         self.assertTrue(content[2]["image_url"]["url"].startswith("data:image/jpeg;"))
 
+    def test_an_audio_blob_is_not_sent_as_a_vision_content_part(self):
+        clip = self.call("media.put", {
+            "name": "tone", "mime": "audio/mpeg",
+            "content_base64": base64.b64encode(b"mp3-bytes" * 4).decode()})
+        with self.assertRaises(AiosError) as caught:
+            self.call("ai.generate", {"prompt": "play this", "idempotency_key": "mm-audio",
+                                      "media": [clip["media_id"]]})
+        self.assertEqual(caught.exception.code, "INVALID_ARGUMENT")
+        self.assertIn("only image media", caught.exception.message)
+
     def test_a_text_only_endpoint_is_refused_with_the_reason(self):
         self.core.runtime.backend = TextOnlyBackend()
         with self.assertRaises(AiosError) as caught:

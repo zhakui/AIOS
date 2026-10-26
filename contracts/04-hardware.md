@@ -63,3 +63,52 @@
   `vehicle.vss_map` 方法报告该表；OEM 适配器可声明自己的映射覆盖。
 - 音频设备与 `VehicleAdapter` 同构：`AudioAdapter`（transcribe/synthesize）由 Core 注入，
   未注入时读值 `quality=="simulated"` 自报；适配器异常 `AUDIO_BACKEND_FAILED`。
+
+## 0.5 增补：硬件数据面（P4 已实现）
+
+控制方法（`POST /v1/rpc`，应用凭据）：
+
+| 方法 | 说明 |
+|---|---|
+| `camera.stream.start {lease_id, format, max_fps, max_bitrate, width, height, max_duration_ms}` | `format` 为 `jpeg`/`png`/`nv12`；返回 `stream_id` |
+| `camera.stream.stop {stream_id}` | 结束并释放 Provider handle |
+| `audio.recorder.start {lease_id, format, sample_rate, channels, max_duration_ms, retain}` | `format` 为 `pcm16`/`opus`；返回 `stream_id` |
+| `audio.recorder.stop {stream_id, retain}` | 显式 `retain=true` 时只对 Opus 生成 `blob_id` |
+| `audio.player.open {lease_id, source, volume}` | `source.kind` 为 `media`/`upload`/`network`；`network` 当前返回 `NOT_SUPPORTED` |
+| `audio.player.{play,pause,stop,seek,volume,close} {player_id, ...}` | 每次调用复查租约 |
+| `gnss.subscribe`、`motion.subscribe`、`network.link.subscribe {interval_ms, max_duration_ms}` | 返回 `stream_id`；对应 `unsubscribe` |
+| `stream.stats {stream_id}` | `delivered/dropped/bytes/queued/last_latency_ms/reason` |
+
+数据面（`POST /v1/hardware/stream`，`Content-Type: application/json`，
+`Authorization: Bearer`）：
+
+- 请求 `{stream_id, direction}`；`direction` 必须与该流一致。
+- 下行响应：`200`、`Content-Type: application/x-aios-frames`、
+  `Transfer-Encoding: chunked`。服务端在 200 前完成权限、租约、前台与车辆准入检查。
+- 上行（仅 `upload` player）：请求体同为 chunked；第一个 chunk 是上述 JSON 元数据，
+  后续 chunk 为一个 `frame` 或 `end` 帧（允许跨 chunk 分片）。服务端以
+  `stats` + `end` 应答；播放器在 `player.close` 前保持打开。
+- 单帧上限 8 MiB；帧头 JSON ≤255 字节；上行音频块 ≤256 KiB。
+
+帧格式（24 字节头，大端）：
+
+```text
+0  4  magic "AIOS"
+4  1  version = 1
+5  1  type: 1=frame 2=gap 3=stats 4=end 5=error
+6  1  flags: bit0=simulated
+7  1  header_len (JSON)
+8  4  sequence
+12 8  timestamp_ms
+20 4  payload_len
+24 ..  header then payload
+```
+
+- 第一帧必为 `stats`，含 `stream_id/kind/direction/format/mime/simulated`；
+  之后每秒一次 stats。
+- `gap` 头为 `{dropped, from_sequence, to_sequence}`；`end` 头含
+  `{reason, blob_id?, stats}`；`error` 头含 `{code, message, reason, stats}`。
+- 达到 `max_duration_ms` 是正常 `end`（`reason=duration`）；租约失效、应用后台、
+  策略拒绝、消费者断开、溢出为 `error` 或对应原因。
+- 流 ID 不可猜测且绑定 app/user；跨应用访问一律 `NOT_FOUND`。同一流只允许一个
+  消费者；重复连接返回 `RESOURCE_BUSY`。

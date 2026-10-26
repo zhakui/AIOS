@@ -64,6 +64,13 @@ EVENTS = frozenset({
     "run.waiting_event",
     # contracts/10: auditable reasoning notes and provenance-preserving compaction.
     "reason.note", "context.compacted",
+    # contracts/10 §2.8: the live run context (not the session) was compacted to keep the
+    # next model call inside its working budget.
+    "model.context_compacted",
+    # Plan-and-Execute phases: plan creation/revision, per-step state, reflection verdict.
+    "agent.planned", "agent.plan_revised", "agent.plan_step", "agent.reflected",
+    # contracts/10 §4: automatic long-term memory capture, after a root run succeeds.
+    "agent.memory_captured",
 })
 
 # M3: consecutive no-progress iterations tolerated before a run is declared defective.

@@ -147,6 +147,7 @@ AIOS_SERVICE(aios_network_status, "network.status")
 
 /* vehicle, resources, events */
 AIOS_SERVICE(aios_vehicle_read, "vehicle.read")
+AIOS_SERVICE(aios_vehicle_write, "vehicle.write")
 AIOS_SERVICE(aios_vehicle_subscribe, "vehicle.subscribe")
 AIOS_SERVICE(aios_vehicle_unsubscribe, "vehicle.unsubscribe")
 AIOS_SERVICE(aios_vehicle_climate_submit, "vehicle.climate.submit")
@@ -157,10 +158,43 @@ AIOS_SERVICE(aios_resource_renew, "resource.renew")
 AIOS_SERVICE(aios_resource_release, "resource.release")
 AIOS_SERVICE(aios_events_poll, "events.poll")
 
-/* simulated audio / camera; the simulation is the platform's, the lease is real */
+/* hardware capability discovery and bounded component operations */
+AIOS_SERVICE(aios_hardware_capabilities, "hardware.capabilities")
+AIOS_SERVICE(aios_gnss_get, "gnss.get")
+AIOS_SERVICE(aios_map_route, "map.route")
+AIOS_SERVICE(aios_map_search, "map.search")
+AIOS_SERVICE(aios_map_geocode, "map.geocode")
+AIOS_SERVICE(aios_map_reverse_geocode, "map.reverse_geocode")
+AIOS_SERVICE(aios_motion_snapshot, "motion.snapshot")
+AIOS_SERVICE(aios_network_link, "network.link")
+
+/* audio / camera; the simulation is the platform's, the lease is real */
 AIOS_SERVICE(aios_audio_recognize, "audio.recognize")
 AIOS_SERVICE(aios_audio_speak, "audio.speak")
+AIOS_SERVICE(aios_audio_capture, "audio.capture")
+AIOS_SERVICE(aios_audio_play_media, "audio.play_media")
 AIOS_SERVICE(aios_camera_analyze, "camera.analyze")
+AIOS_SERVICE(aios_camera_capture, "camera.capture")
+
+/* P4 control handles; frame data uses POST /v1/hardware/stream */
+AIOS_SERVICE(aios_camera_stream_start, "camera.stream.start")
+AIOS_SERVICE(aios_camera_stream_stop, "camera.stream.stop")
+AIOS_SERVICE(aios_audio_recorder_start, "audio.recorder.start")
+AIOS_SERVICE(aios_audio_recorder_stop, "audio.recorder.stop")
+AIOS_SERVICE(aios_audio_player_open, "audio.player.open")
+AIOS_SERVICE(aios_audio_player_play, "audio.player.play")
+AIOS_SERVICE(aios_audio_player_pause, "audio.player.pause")
+AIOS_SERVICE(aios_audio_player_stop, "audio.player.stop")
+AIOS_SERVICE(aios_audio_player_seek, "audio.player.seek")
+AIOS_SERVICE(aios_audio_player_volume, "audio.player.volume")
+AIOS_SERVICE(aios_audio_player_close, "audio.player.close")
+AIOS_SERVICE(aios_gnss_subscribe, "gnss.subscribe")
+AIOS_SERVICE(aios_gnss_unsubscribe, "gnss.unsubscribe")
+AIOS_SERVICE(aios_motion_subscribe, "motion.subscribe")
+AIOS_SERVICE(aios_motion_unsubscribe, "motion.unsubscribe")
+AIOS_SERVICE(aios_network_link_subscribe, "network.link.subscribe")
+AIOS_SERVICE(aios_network_link_unsubscribe, "network.link.unsubscribe")
+AIOS_SERVICE(aios_stream_stats, "stream.stats")
 
 /* media blobs */
 AIOS_SERVICE(aios_media_put, "media.put")

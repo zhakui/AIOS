@@ -187,10 +187,14 @@ public final class PlatformServices {
         public String cancel(String requestId) throws IOException { return call("cancel", id("request_id", requestId)); }
         public String forget(String requestId) throws IOException { return call("forget", id("request_id", requestId)); }
         public String status() throws IOException { return call("status", "{}"); }
+        public String link() throws IOException { return call("link", "{}"); }
+        public String linkSubscribe(String paramsJson) throws IOException { return call("link.subscribe", paramsJson); }
+        public String linkUnsubscribe(String streamId) throws IOException { return call("link.unsubscribe", id("stream_id", streamId)); }
     }
     public static final class Vehicles extends Service {
         Vehicles(AiosClient client) { super(client, "vehicle"); }
         public String read(String signal) throws IOException { return call("read", id("signal", signal)); }
+        public String write(String paramsJson) throws IOException { return call("write", paramsJson); }
         public String subscribe(String signal) throws IOException { return call("subscribe", id("signal", signal)); }
         public String unsubscribe(String signal) throws IOException { return call("unsubscribe", id("signal", signal)); }
         public String climateSubmit(String paramsJson) throws IOException { return call("climate.submit", paramsJson); }
@@ -233,10 +237,52 @@ public final class PlatformServices {
         public String speak(String leaseId, String text) throws IOException {
             return call("speak", "{\"lease_id\":" + q(leaseId) + ",\"text\":" + q(text) + "}");
         }
+        public String capture(String paramsJson) throws IOException { return call("capture", paramsJson); }
+        public String playMedia(String paramsJson) throws IOException { return call("play_media", paramsJson); }
+        public String recorderStart(String paramsJson) throws IOException { return call("recorder.start", paramsJson); }
+        public String recorderStop(String paramsJson) throws IOException { return call("recorder.stop", paramsJson); }
+        public String playerOpen(String paramsJson) throws IOException { return call("player.open", paramsJson); }
+        public String playerPlay(String playerId) throws IOException { return call("player.play", id("player_id", playerId)); }
+        public String playerPause(String playerId) throws IOException { return call("player.pause", id("player_id", playerId)); }
+        public String playerStop(String playerId) throws IOException { return call("player.stop", id("player_id", playerId)); }
+        public String playerSeek(String paramsJson) throws IOException { return call("player.seek", paramsJson); }
+        public String playerVolume(String paramsJson) throws IOException { return call("player.volume", paramsJson); }
+        public String playerClose(String playerId) throws IOException { return call("player.close", id("player_id", playerId)); }
     }
     public static final class Camera extends Service {
         Camera(AiosClient client) { super(client, "camera"); }
         public String analyze(String leaseId) throws IOException { return call("analyze", id("lease_id", leaseId)); }
+        public String capture(String paramsJson) throws IOException { return call("capture", paramsJson); }
+        public String streamStart(String paramsJson) throws IOException { return call("stream.start", paramsJson); }
+        public String streamStop(String streamId) throws IOException { return call("stream.stop", id("stream_id", streamId)); }
+    }
+    public static final class Hardware extends Service {
+        Hardware(AiosClient client) { super(client, "hardware"); }
+        public String capabilities() throws IOException { return call("capabilities", "{}"); }
+    }
+    public static final class Gnss extends Service {
+        Gnss(AiosClient client) { super(client, "gnss"); }
+        public String get() throws IOException { return call("get", "{}"); }
+        public String subscribe(String paramsJson) throws IOException { return call("subscribe", paramsJson); }
+        public String unsubscribe(String streamId) throws IOException { return call("unsubscribe", id("stream_id", streamId)); }
+    }
+    public static final class Map extends Service {
+        Map(AiosClient client) { super(client, "map"); }
+        public String route(String paramsJson) throws IOException { return call("route", paramsJson); }
+        public String search(String paramsJson) throws IOException { return call("search", paramsJson); }
+        public String geocode(String paramsJson) throws IOException { return call("geocode", paramsJson); }
+        public String reverseGeocode(String paramsJson) throws IOException { return call("reverse_geocode", paramsJson); }
+    }
+    public static final class Motion extends Service {
+        Motion(AiosClient client) { super(client, "motion"); }
+        public String snapshot(String paramsJson) throws IOException { return call("snapshot", paramsJson); }
+        public String subscribe(String paramsJson) throws IOException { return call("subscribe", paramsJson); }
+        public String unsubscribe(String streamId) throws IOException { return call("unsubscribe", id("stream_id", streamId)); }
+    }
+    /** Bounded transport statistics for an owned stream. Frame data uses the binary endpoint. */
+    public static final class Streams extends Service {
+        Streams(AiosClient client) { super(client, "stream"); }
+        public String stats(String streamId) throws IOException { return call("stats", id("stream_id", streamId)); }
     }
     public static final class Events extends Service {
         Events(AiosClient client) { super(client, "events"); }

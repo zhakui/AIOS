@@ -11,6 +11,7 @@ from .ai import AIRouter
 from .artifacts import ArtifactsRouter
 from .capabilities import CapabilitiesRouter
 from .events import EventsRouter
+from .hardware import HardwareRouter
 from .network import NetworkRouter
 from .objects import ObjectsRouter
 from .resource import ResourceRouter
@@ -19,5 +20,5 @@ from .session import SessionRouter
 from .vehicle import VehicleRouter
 
 __all__ = ["AIRouter", "ArtifactsRouter", "CapabilitiesRouter", "EventsRouter",
-           "NetworkRouter", "ObjectsRouter", "ResourceRouter", "SensingRouter",
-           "SessionRouter", "VehicleRouter"]
+           "HardwareRouter", "NetworkRouter", "ObjectsRouter", "ResourceRouter",
+           "SensingRouter", "SessionRouter", "VehicleRouter"]

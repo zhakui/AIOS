@@ -142,6 +142,24 @@ class StreamTests(unittest.TestCase):
         stream_deltas = [data["text"] for name, data in frames if name == "delta"]
         self.assertEqual(stream_deltas, poll_deltas)
 
+    def test_late_stream_of_a_settled_task_replays_deltas_then_done(self):
+        # The defect this pins (DDS-055): a stream opened after the task settled used to
+        # answer with the terminal frame alone - a streaming caller that arrives late saw
+        # less than a polling caller did. The replay makes "one frame sequence, two
+        # transports" hold regardless of when the stream opened.
+        task = self.core.dispatch(self.token, "ai.generate",
+                                  {"prompt": "hello", "idempotency_key": "s4", "stream": True})
+        self.backend.gate.set()
+        for _ in wait_settled(self.core, lambda: self.core.dispatch(
+                self.token, "task.get", {"task_id": task["id"]}), what="streamed task"):
+            pass
+        frames = self.frames(self.open_stream({"task_id": task["id"]}))
+        deltas = [data["text"] for name, data in frames if name == "delta"]
+        self.assertEqual(deltas, ["[AIOS held] ", "hello"])
+        done = [data for name, data in frames if name == "done"][0]
+        self.assertEqual(done["state"], "succeeded")
+        self.assertEqual("".join(deltas), done["result"]["text"])
+
     def test_stream_of_another_users_task_is_refused(self):
         other = self.core.dispatch(ADMIN, "admin.apps.install",
                                    {"manifest": manifest("com.example.other"),

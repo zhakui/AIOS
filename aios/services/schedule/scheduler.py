@@ -19,7 +19,7 @@ release.
 import json
 import time
 
-from ...agent.runs.engine import PERMISSIONS
+from ...infra.catalog import RUN_KIND_PERMISSIONS
 from ...infra.errors import AiosError, integer, require, text
 from ...policy import permit
 from ...infra.database.store import encode
@@ -59,10 +59,10 @@ class Scheduler:
     def create(self, app, params):
         """Create a periodic schedule. The permission is the target run's own permission."""
         kind = text(params.get("kind"), "kind", 32)
-        require(kind in PERMISSIONS and PERMISSIONS[kind],
+        require(kind in RUN_KIND_PERMISSIONS and RUN_KIND_PERMISSIONS[kind],
                 "NOT_SUPPORTED", "a schedule needs a run kind with its own permission")
         # Authorisation happens here, with the caller's credential, at create time...
-        permit(app, PERMISSIONS[kind])
+        permit(app, RUN_KIND_PERMISSIONS[kind])
         request = params.get("request", {})
         require(isinstance(request, dict) and len(encode(request).encode()) <= 65536,
                 "INVALID_ARGUMENT", "invalid schedule request")
@@ -111,7 +111,7 @@ class Scheduler:
         if not changes:
             require(False, "INVALID_ARGUMENT", "nothing to update")
         # Narrowing the request must not escape the permission the schedule was created under.
-        permit(app, PERMISSIONS[row["kind"]])
+        permit(app, RUN_KIND_PERMISSIONS[row["kind"]])
         changes["revision"] = row["revision"] + 1
         self.store.db.execute(
             "UPDATE schedules SET " + ",".join(k + "=?" for k in changes) + " WHERE id=?",
@@ -120,7 +120,7 @@ class Scheduler:
 
     def delete(self, app, params):
         row = self.row(app, params.get("schedule_id"))
-        permit(app, PERMISSIONS[row["kind"]])
+        permit(app, RUN_KIND_PERMISSIONS[row["kind"]])
         self.store.db.execute("DELETE FROM schedules WHERE id=?", (row["id"],))
         return {"deleted": True, "schedule_id": row["id"]}
 

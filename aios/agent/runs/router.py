@@ -119,6 +119,12 @@ class Router:
                 return WAIT
             candidates = json.loads(result["text"])
             schema_validate(candidates, {"type": "object", "required": ["candidates"], "properties": {"candidates": {"type": "array", "maxItems": 16, "items": {"type": "object", "required": ["kind", "content"], "properties": {"kind": {"enum": ["fact", "preference", "episode", "summary"]}, "content": {"type": "string", "maxLength": 16384}}, "additionalProperties": False}}}, "additionalProperties": False})
+            # Extraction is useful only if it can become durable memory. `commit` is
+            # explicit so an evaluation or a dry run can inspect candidates without
+            # writing them; the platform's own capture submits with it set.
+            if request.get("commit") is True:
+                commit = self.memory.commit_candidates(app, request, candidates["candidates"])
+                return {**candidates, "committed": True, "commit": commit}
             return {**candidates, "committed": False}
         if kind == "skill":
             skill, definition, payload = self.skills.prepare(app, request.get("skill_id"), request.get("input", {}))
@@ -640,19 +646,55 @@ class Router:
         self.runs.save(row, checkpoint, "queued")
         return True
 
-    def _child(self, app, row, checkpoint, label, kind, params):
+    def _children(self, app, row, checkpoint, items, tolerate=False):
+        """Submit/poll a batch of child runs and return ``(ok|error, value)`` in order.
+
+        All labels are submitted before any is polled, which is what makes a read-only
+        tool batch concurrent. A child that is still running parks the whole batch: the
+        parent cannot answer until every call it planned has a result. ``tolerate`` turns
+        a failed child into data instead of `CHILD_FAILED`, which Plan steps use so a
+        failed tool can be replanned rather than ending the run.
+        """
         children = checkpoint.setdefault("children", {})
-        if label not in children:
-            child = self.runs.submit(app, kind, params, parent=row, label=label)
-            children[label] = child["id"]
+        created = False
+        for item in items:
+            label = item["label"]
+            if label not in children:
+                child = self.runs.submit(app, item["kind"], item["params"],
+                                         parent=row, label=label)
+                children[label] = child["id"]
+                created = True
+        if created:
             self.runs.save(row, checkpoint, "waiting")
-        child = self.runs.row(app, children[label])
-        if child["state"] not in TERMINAL:
+        values, refs = [], []
+        for item in items:
+            child = self.runs.row(app, children[item["label"]])
+            if child["state"] not in TERMINAL:
+                return WAIT
+            child_refs = json.loads(child["refs"])
+            refs += child_refs
+            if child["state"] == "succeeded":
+                require(self.refs_valid(app, child_refs), "SOURCE_REVOKED",
+                        "child result invalidated")
+                values.append(("ok", json.loads(child["result"]) if child["result"] else None))
+                continue
+            error = json.loads(child["error"]) if child["error"] else {"state": child["state"]}
+            if tolerate:
+                values.append(("error", {"error": error,
+                                         "state": child["state"]}))
+            else:
+                raise AiosError("CHILD_FAILED",
+                                encode(error)[:1024])
+        self.runs.save(row, checkpoint, "running", refs)
+        return values
+
+    def _child(self, app, row, checkpoint, label, kind, params):
+        values = self._children(app, row, checkpoint,
+                                [{"label": label, "kind": kind, "params": params}])
+        if values is WAIT:
             return WAIT
-        require(child["state"] == "succeeded", "CHILD_FAILED", encode(json.loads(child["error"]) if child["error"] else {"state": child["state"]})[:1024])
-        self.runs.save(row, checkpoint, "running", json.loads(child["refs"]))
-        require(self.refs_valid(app, json.loads(child["refs"])), "SOURCE_REVOKED", "child result invalidated")
-        return json.loads(child["result"]) if child["result"] else None
+        _status, value = values[0]
+        return value
 
 
     def step_index(self, app, row, request, checkpoint):

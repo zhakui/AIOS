@@ -397,3 +397,189 @@ Android AICore 的系统服务形态)。设计来源全部是行业收敛形态,
   ingest 进本机 Core 的 knowledge collection(`aios-governance`),提供 `rag` 可检索面
 - **验收要点**:ingest 后 `knowledge.retrieve("审批门")` 命中 contracts/09 内容;digest 随文件变化
 - **优先级**:应该
+
+### SYS-037 系统需求:供给链受驻留链约束
+- **来源**:焊四条链 DDS-056;实测发现 submit/unload 与实例链零耦合
+- **描述**:绑定到已驻留引擎的 profile 只在实例 loaded 时可被解析;unload 一个有在途
+  任务的实例需 force;拒绝信息指名 load 路径
+- **验收要点**:`MODEL_NOT_RESIDENT` 可观测且可操作;serving 中的 unload 非 force 拒绝
+- **优先级**:必须
+
+### SYS-038 系统需求:驻留实例占用 accelerator 会话租约
+- **来源**:焊四条链 DDS-057;实测发现 npu.session 无运行路径 acquire
+- **描述**:load 成功前 acquire 一个 `npu.session` 租约,unload/驱逐时释放;
+  加速器容量满时 load 以 `RESOURCE_BUSY` 拒绝
+- **验收要点**:load/unload 与租约同生命周期;容量上限可观测拒绝
+- **优先级**:必须
+
+### SYS-039 系统需求:驻留预算由调度循环持续执行
+- **来源**:焊四条链 DDS-058;实测发现 evict_to_budget 零调用点
+- **描述**:预算超限在 tick pass 中被独立 sweep 驱逐(永不 force);单 sweep 失败不拖累其他子系统
+- **验收要点**:调小预算后下一次 tick 内驱逐发生
+- **优先级**:必须
+
+### SYS-040 系统需求:模型包与 app 包尺寸上限解耦
+- **来源**:焊四条链 DDS-059;MAX_PACKAGE 16 MiB 同时约束两类包
+- **描述**:模型包上限为独立常量(本 build 2 GiB);app 包上限不变;完整性/路径封闭校验对两类包同样有效
+- **验收要点**:`MAX_MODEL_PACKAGE > MAX_PACKAGE`;超 app 上限的模型 blob 可打包
+- **优先级**:应该
+
+### SYS-041 系统需求:本地真引擎闭环有实测记录
+- **来源**:焊四条链 DDS-060;本地推理接口位存在但从未被真引擎走过
+- **描述**:openai 兼容本地引擎(如 llama.cpp server/ollama)注册为 profile,跑通
+  非流式 + SSE 流式往返;数字进入 verification.md
+- **验收要点**:`ai.generate` 经 AIOS 全链路往返成功;流式帧序与轮询一致
+- **优先级**:应该
+
+## 批次说明：Agent 运行时能力补足（P0 + P1，2026-10-25）
+
+本批次补齐 Agent 完整架构中 AIOS 作为 AI Native 操作系统最缺的五类运行时能力：
+运行内上下文压缩、Plan-and-Execute、自动记忆沉淀、受控代码执行、运行级 SSE 与并行只读工具。
+P2（结果卡片、MCP OAuth/sampling、动态 Team、具体生态工具、向量记忆检索、容器级沙箱）不在本批。
+
+### SYS-042 系统需求：长 Agent 运行必须能压缩自身工作上下文而不是撞上限
+- **来源**：Agent 只在 setup 时检查一次 1 MiB 上下文；多轮工具轨迹在长任务中最终以 `CONTEXT_LIMIT` 失败
+- **描述**：运行必须在模型调用前按消息单元压缩自己的 `checkpoint["messages"]`，不修改会话历史；
+  assistant 工具调用与结果不可拆散，目标、未执行调用与来源引用必须保留
+- **验收要点**：
+  - 合成大历史压缩后，每个保留的 `tool` 消息都有对应 assistant call，反之亦然
+  - 最后一条用户目标、head、pending call 与最新单元保留；被丢弃来源进入占位消息
+  - 第二次压缩在阈值以下幂等；`auto_compact=false` 不丢弃；每次压缩发 `model.context_compacted`
+- **优先级**：必须
+
+### SYS-043 系统需求：Agent 必须支持完整 Plan-and-Execute，而不仅是单步 ReAct
+- **来源**：当前只有 ReAct；`decompose` 只处理截断续写，没有目标规划、步骤执行、重规划与反思
+- **描述**：Agent 定义可选 `strategy=plan_execute`；Planner/Step/Synthesizer/Critic 是同一父 run 内的
+  可恢复阶段，工具调用仍走子 run；默认 ReAct 行为不变
+- **验收要点**：
+  - 计划可执行多步并携带 `plan:{steps,status,replans,reflections}`；每步状态有事件
+  - planner 非法输出一次 repair，仍失败且无结果时回退 ReAct；已有结果时 partial 合成
+  - step 失败或 reflect=revise 在 `max_replan` 内重规划；耗尽时有结果 `degraded=true`
+  - pause/resume 不重复提交同一模型调用或子 run（label 含 phase/revision/step/attempt）
+- **优先级**：必须
+
+### SYS-044 系统需求：成功的 Agent 运行可按清单自动沉淀长期记忆
+- **来源**：`memory_extract` 已存在但返回 `committed:false`，且没有运行结束触发点
+- **描述**：`resources.ai.memory_auto_capture=off|episode|extract`，默认 off；episode 同步写一条，
+  extract 提交独立根 run；自动写入使用确定性 key 且有总量上限；捕获失败不影响运行终态
+- **验收要点**：
+  - off 零写入；episode 幂等；extract 的 run `parent_id` 为空
+  - 重复候选计 duplicate；17 条候选或自动 key 超过 512 时按契约拒绝
+  - 自动记忆 `provenance=[]`；失败/child/memory_extract 运行不触发捕获
+- **优先级**：必须
+
+### SYS-045 系统需求：模型代码执行只能经权限门控的工具进入受控进程
+- **来源**：`services/isolate` 只服务 PDF 解析，模型没有受控的 Python 执行能力
+- **描述**：新增 `builtin.code.execute`（`tool.invoke` + `code.execute`，side_effect=write），
+  在临时目录、清洗环境、rlimit、audit hook、超时与输出上限下运行；不新增 RPC 方法
+- **验收要点**：
+  - `code.execute` 不是 RPC 方法；无 `code.execute` 的 run 被拒绝
+  - stdout/异常/非零退出/超时/取消/截断均有结构化结果；环境不继承 `AIOS_*`/`OPENAI_*`
+  - 子进程、socket、ctypes、SQLite 被拒绝；超时与取消杀死进程组
+  - 文档明确边界是进程级而非容器，生产需 systemd/容器
+- **优先级**：必须
+
+### SYS-046 系统需求：Run 的保留轨迹必须可经 SSE 实时消费
+- **来源**：`/v1/stream` 只支持 `task.delta`；Agent 运行的事件只能轮询
+- **描述**：同一端点增加 `{run_id,cursor}` 模式，复用 `run.events` 的可见性/redaction；
+  晚到重放、保留上限截断时发 `lagged`，终态发携带完整视图的 `done`
+- **验收要点**：
+  - 流帧与 `run.events` 顺序/内容一致；cursor 续传；SDK `Run.stream()` 等价
+  - 他人 run 在 200 前返回 404；二选一参数与 cursor 校验返回 400
+  - 200 条保留上限截断时恰好一条 `lagged`；同时最多 4 条流
+- **优先级**：必须
+
+### SYS-047 系统需求：同一回合的只读工具调用可并行，写调用必须保序
+- **来源**：Agent 的多个工具调用逐个 tick 串行执行，读多源时延迟线性叠加
+- **描述**：同一批最多 4 个 `read`/`none` 工具先全部提交再按原顺序回收；
+  任何写/未知副作用/Skill/Workflow 退回单调用串行
+- **验收要点**：
+  - 两个只读调用产生一次 `observe {count:2, parallel:true}`，子 run 标签稳定且结果按模型顺序
+  - 两个写调用产生两次 `count:1, parallel:false`，结果仍按计划顺序
+  - 单调用标签保持 `call-<iteration>-<index>`
+- **优先级**：应该
+
+## 批次说明：车辆系统组件适配层与统一 SDK（2026-10-26）
+
+本批次把车辆信号、Camera、Audio player/recorder、GNSS、Map、G-sensor、NetworkLink
+收敛到统一适配层，使同一 Core 可通过不同 Provider 运行在 Linux、Android、QNX，
+并向应用、Agent 与声明式 Workflow 暴露一致能力。设计见
+`docs/design/vehicle-hardware-abstraction.md`（DDS-067..077）。
+
+### SYS-048 系统需求：车辆系统组件必须通过统一适配层跨 OS 接入
+- **来源**：硬件注入只有 `Core(vehicle=,audio=)`；GNSS/Map/G-sensor 缺失；QNX/Android
+  只有脚本或声明；没有 Provider 发现、健康、版本协商
+- **描述**：Vehicle/Camera/Audio/GNSS/Map/Motion/NetworkLink 使用统一组件契约、能力描述、
+  结果信封和错误模型；Provider 由平台配置按 OS/SOC 选择，可在进程内或外部进程；
+  未配置时显式 unavailable，生产不得静默模拟
+- **验收要点**：
+  - 每个组件有可执行的契约测试；simulator 是参考 Provider
+  - Linux 真实 Provider 跑通；Android/QNX 完成契约验证或实机验证
+  - Provider 崩溃/超时/协议不匹配不拖垮 Core；`hardware.capabilities` 可发现
+  - 应用不能接触设备路径、驱动或 Provider 端点
+- **优先级**：必须
+
+### SYS-049 系统需求：车辆信号与执行器必须统一读写且保持现有兼容
+- **来源**：只有 8 个只读信号与 `climate.submit`；没有通用执行器写入
+- **描述**：保留 `vehicle.read/subscribe/vss_map`，新增白名单化 `vehicle.write`；
+  信号权限按域解析，写入需范围校验、命令归属、确认回执和限频
+- **验收要点**：
+  - 现有车辆方法与返回字段不变；新增写入只能命中白名单信号
+  - 越权/越界/未确认写入被拒绝；原始 CAN/UDS 帧不可达
+  - 点火、停车、低电、热安全门继续生效
+- **优先级**：必须
+
+### SYS-050 系统需求：Camera/Audio 必须支持采集、播放、录制与实时流
+- **来源**：`camera.analyze`、`audio.recognize/speak` 只有语义操作；没有拍照、
+  媒体播放、录制或连续帧
+- **描述**：Camera 支持 capture/analyze/stream；Audio 支持 player/recorder 和实时流；
+  原始帧走二进制流通道，控制面只传元数据/blob 引用；流必须有背压和丢弃上报
+- **验收要点**：
+  - 帧序、gap、stats、end/error 帧可验证；慢消费者不阻塞 Provider、内存有界
+  - 停车/前台/租约到期/最大时长立即终止流
+  - 录制可显式生成 blob 引用；默认不持久化原始音视频
+  - 现有 analyze/recognize/speak 行为保持
+- **优先级**：必须
+
+### SYS-051 系统需求：GNSS/Map/G-sensor/NetworkLink 必须成为一等系统组件
+- **来源**：GNSS 只有 lat/lon 信号；Map 只有死权限 `navigation.route.request`；
+  G-sensor 完全缺失；Network 只有 HTTP 代理，没有链路状态
+- **描述**：GNSS 提供 fix/精度/航向/海拔/卫星数；Map 提供 route/search/geocode；
+  Motion 提供有界快照与高层事件；NetworkLink 提供链路类型/在线/计量/信号强度
+- **验收要点**：
+  - GNSS fix 与现有 location 信号并存且不静默改写
+  - Map 只做 route/search/geocode/POI，不做瓦片渲染/turn-by-turn
+  - Motion 快照有窗口/样本上限；高频原始流不进入事件表
+  - NetworkLink 与 `network.request` 代理分离
+- **优先级**：必须
+
+### SYS-052 系统需求：所有硬件能力必须受统一权限、租约、隐私与安全门约束
+- **来源**：现有授权只覆盖车辆/摄像头/音频语义接口；新组件的权限、租约和隐私边界未定义
+- **描述**：每组件/操作有权限；Camera/Mic 有租约；共享只读传感器用限频/配额；
+  车辆准入、隐私、审计和 Provider 最小权限统一执行
+- **验收要点**：
+  - 无权限/无租约/跨应用 stream id 被拒绝；租约到期流终止
+  - Camera/Mic 仅前台或显式后台授权；原始数据默认不落盘
+  - Provider 进程环境不继承 `AIOS_*`/`OPENAI_*`/凭据变量
+- **优先级**：必须
+
+### SYS-053 系统需求：有界硬件能力必须可被 Agent 与 Workflow 使用
+- **来源**：系统能力目前主要面向应用 RPC；Agent 工具和 Workflow DAG 没有统一投影
+- **描述**：有界、可审计的硬件操作成为 `builtin.*` 平台工具；Agent 按定义和 grants
+  选择工具，Workflow 继续用声明式 DAG 的 `tool` 节点；流式/长连接能力不进入两边
+- **验收要点**：
+  - 同一能力在 RPC、Agent 工具、Workflow 节点、SDK 中方法一致
+  - 写操作 `side_effect=write`，需显式允许，不自动重试；Workflow 补偿显式声明
+  - Agent/Workflow 不能选择 Provider、设备路径、租约外资源或原始 CAN 帧
+  - 传感器内容标记为不可信数据，不能成为指令或改变策略
+- **优先级**：必须
+
+### SYS-054 系统需求：应用接口必须暴露统一的四语言 SDK
+- **来源**：Python 无硬件门面；C/Rust/Java 手写且漂移；Rust `Media` 重复声明不可编译
+- **描述**：Python 完整门面；C/Rust/Java 从 catalog + 能力描述生成或强校验；
+  方法、结果信封和流客户端一致
+- **验收要点**：
+  - 四语言覆盖所有应用可见硬件方法；流式客户端可消费 frame/gap/stats
+  - C/Rust/Java 实际编译；parity 测试不再只做文本匹配
+  - 不破坏现有通用 `call`/`rpc` 入口
+- **优先级**：必须

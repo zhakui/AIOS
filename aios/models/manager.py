@@ -38,6 +38,15 @@ class ModelManager:
         # instances: model name -> {"state", "package", "level", "resident_bytes",
         #                           "backend", "error", "updated"}
         self.instances = self._restore()
+        # Injected by the kernel: which resident models have tasks in flight. The manager
+        # cannot import the runtime (it owns instances, not tasks), so the kernel hands
+        # over a callable at wiring time - the same pattern as `emit` (DDS-056).
+        self.in_flight = lambda model: 0
+        # Injected by the kernel (ResourceBroker): the accelerator tenancy a loaded
+        # instance occupies. A lease per resident instance is what makes `npu.session`
+        # a real resource category instead of a declared one (DDS-057).
+        self.broker = None
+        self.lease_ids = {}
 
     def _restore(self):
         row = self.store.db.execute("SELECT value FROM meta WHERE key='model.instances'").fetchone()
@@ -70,6 +79,16 @@ class ModelManager:
                        if state["state"] == "loaded")
         return {"resident_bytes": resident, "budget_bytes": self.budget()}
 
+    def resident(self, model):
+        """Whether `model` is resident right now (loaded and serving).
+
+        The supply chain (`AIRuntime.select_backend`) consults this for profiles bound to
+        a packaged model: residency is the load path's whole point, and a request that
+        names a resident-backed model while nothing is resident has to be told so, not
+        silently served by whatever else the profile table has (DDS-056).
+        """
+        return self.instances.get(model, {}).get("state") == "loaded"
+
     def _transition(self, model, state, **extra):
         instance = dict(self.instances.get(model, {"resident_bytes": 0}), state=state,
                         updated=time.time(), **extra)
@@ -78,6 +97,35 @@ class ModelManager:
         trace("model", "model.instance", model=model, state=state,
               resident_bytes=instance.get("resident_bytes", 0))
         return instance
+
+    def _acquire_lease(self, model, level):
+        """The accelerator tenancy this resident instance occupies (DDS-057).
+
+        The broker's permission check runs against an operator identity: loading is an
+        administrator act (`admin.model.instance.load`), so the lease carries the
+        operator's `ai.generate` grant rather than any application's - a resident
+        instance is platform infrastructure, and its lease outlives any single caller.
+        """
+        if self.broker is None:
+            return None
+        operator = {"id": "admin.model.kernel", "user_id": "system",
+                    "grants": ["ai.generate"],
+                    "manifest": {"app": {"id": "admin.model.kernel"},
+                                 "resources": {"max_leases": MAX_INSTANCES}}}
+        lease = self.broker.acquire(operator, "npu.session", ttl_ms=300000, profile=level)
+        self.lease_ids[model] = lease["id"]
+        return lease
+
+    def _release_lease(self, model):
+        lease_id = self.lease_ids.pop(model, None)
+        if lease_id is None or self.broker is None:
+            return
+        operator = {"id": "admin.model.kernel", "user_id": "system", "grants": ["ai.generate"]}
+        try:
+            self.broker.release(operator, lease_id)
+        except AiosError:
+            # Already swept (expired) or revoked: the tenancy is gone either way.
+            pass
 
     def load(self, model, backend, level="background"):
         """Register an instance as loaded (resident).
@@ -96,11 +144,20 @@ class ModelManager:
             # Idempotent: the same model asked for twice is one resident instance.
             return self.status(model)
         resident = int(getattr(backend, "resident_bytes", 0))
+        # The engine object is stamped with the instance it serves (DDS-056): a profile
+        # registered against this backend is residency-bound from here on. Set, never
+        # cleared - a backend that once belonged to an instance belongs to it for life.
+        setattr(backend, "instance_of", model)
         self._transition(model, "loading", package=None)
         try:
             self._enforce_budget(model, resident, level)
         except AiosError:
             self._transition(model, "unloaded", error="load evicted by residency budget")
+            raise
+        try:
+            self._acquire_lease(model, level)
+        except AiosError:
+            self._transition(model, "unloaded", error="load evicted: no accelerator session available")
             raise
         instance = self._transition(model, "loaded", resident_bytes=resident,
                                     backend=getattr(backend, "name", "unknown"), level=level)
@@ -116,6 +173,12 @@ class ModelManager:
             raise AiosError("INVALID_STATE", "model is loading; retry after it settles")
         if state["state"] == "loaded" and state.get("level") in ("interactive", "foreground") and not force:
             raise AiosError("INVALID_STATE", "foreground model requires force=true to unload")
+        if state["state"] == "loaded" and self.in_flight(model) and not force:
+            # Tasks are mid-call on this instance's engine: unloading it silently would
+            # answer their next chunk with nothing. Force stays available - an operator
+            # who needs the memory back decides, the platform does not guess (DDS-056).
+            raise AiosError("INVALID_STATE", "model is serving %d active task(s); use force=true" % self.in_flight(model))
+        self._release_lease(model)
         self._transition(model, "unloading")
         instance = self._transition(model, "unloaded", resident_bytes=0)
         self.emit("model.unloaded", {"model": model})
@@ -143,6 +206,7 @@ class ModelManager:
             if current + incoming_bytes <= budget:
                 break
             freed = self.instances[name].get("resident_bytes", 0)
+            self._release_lease(name)
             self._transition(name, "unloading")
             self._transition(name, "unloaded", resident_bytes=0,
                              error="evicted by residency budget")
@@ -173,6 +237,7 @@ class ModelManager:
             if self.instances[name].get("level") in ("interactive", "foreground"):
                 continue
             freed = self.instances[name].get("resident_bytes", 0)
+            self._release_lease(name)
             self._transition(name, "unloading")
             self._transition(name, "unloaded", resident_bytes=0, error="evicted by residency budget")
             current -= freed

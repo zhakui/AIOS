@@ -1,6 +1,431 @@
 # 验证记录
 
-## 本轮验证（2026-10-23，梯队补齐批次）
+## 车辆硬件适配层 P4 流式通道与外部 Provider 验证（2026-10-26，ARC-030）
+
+按 `docs/design/vehicle-hardware-abstraction.md`（DDS-070/071/068）实现 P4：
+`aios/control/streams.py` 承载流注册、有界队列、背压、gap/stats 与租约生命周期；
+`POST /v1/hardware/stream` 用 `application/x-aios-frames` 的 chunked 帧承载 camera
+下行、recorder 下行和 player 上行；`aios/hal/protocol.py` 提供 stdio 长度前缀 JSON
+的外部 Provider 客户端，超时即杀进程。P4 方法进入 catalog/IDL/四语言 surface，
+但不进入 `PLATFORM_TOOLS`，Agent/Workflow 仍只使用有界操作。
+
+### 新增验证（28 项）
+
+| 范围 | 测试 | 项数 |
+| --- | --- | --- |
+| 帧序/首帧 stats、gap/有界队列、租约到期、后台终止、超限帧、跨应用 ID、重复消费者、HTTP 鉴权、SDK 消费 | `tests/test_hardware_stream.py` | 10 |
+| Opus retention、PCM 拒绝、player 控制/上传、media 源、租约到期、HTTP uplink | 同上 | 6 |
+| GNSS/Motion/NetworkLink 订阅与所有权 | 同上 | 3 |
+| 外部 Provider 握手/能力/错误映射/二进制解码/环境清洗/超时/崩溃/重启预算/版本 | `tests/test_external_provider.py` | 9 |
+
+### 目标测试
+
+```sh
+python3.11 -m unittest tests.test_hardware_stream tests.test_external_provider \
+  tests.test_catalog tests.test_hardware_contracts tests.test_hal \
+  tests.test_hardware_routes tests.test_stream tests.test_sdk_surface \
+  tests.test_layering tests.test_import_hygiene
+```
+
+**130 项通过**（P4 新增 28 项 + 既有契约/HAL/目录/路由/流/SDK/分层检查）。
+
+### 全量验证
+
+```sh
+python3.11 -m unittest discover -s tests
+```
+
+**结果见本批次提交前的最终记录**；P4 完成后全量回归必须保持全绿。
+
+全量回归暴露了两个与本批相邻的既有并发缺陷：
+
+1. `Network._execute` 在退还响应预留之前就把 transfer 置为 `succeeded`，因此
+   `network.get` 看到成功后再读 `network.status`，可能仍把预留算作已用。已把预留
+   退款与终态写入放入同一个 `store.lock` 临界区，并新增
+   `tests/test_network.py::test_accounting_is_reconciled_before_success_is_visible`。
+2. `Network.tick` 会同时被 Core 调度器和 `submit` 的立即启动调用；两个 tick 可能
+   读到同一 queued 行、各预留一次响应预算并各提交一次传输，而 `active` 只保留一个
+   预留记录，另一份永不退款。已加 `Network._tick_lock` 串行化 tick。该竞态正是
+   高负载下预算排空测试偶发越过“剩余不足”分支的原因。
+
+两处都不改变 RPC 协议或配额值。另将
+`tests/test_stress_findings.py::test_metrics_reports_paused_runs_after_a_restart`
+改为在提交前停止调度器：原测试在高负载下会被后台调度器提前跑完全部 run，
+再对空的重启集合断言 `paused`，属于测试自身的时序依赖。
+
+**最终全量结果：893 项，全绿**：
+`Ran 893 tests in 1210.149s — OK (skipped=1)`。`skipped=1` 仍是 macOS 拒设
+`RLIMIT_AS` 的既有按平台跳过。文档修改后再跑
+`tests.test_import_hygiene tests.test_hardware_stream tests.test_external_provider`
+（34 项）确认引用与 P4 行为仍一致。
+
+### 边界
+
+- 流状态只在内存：Core 退出或进程被杀后所有 `stream_id` 失效，应用需重新获取租约。
+  这是有意的边界，避免为长连接新增数据库表/列。
+- 外部 Provider 目前只实现 stdio 传输；Unix domain socket/vsock/named pipe 与 fd
+  传递留给平台部署（P6）。P4 的协议帧格式已固定。
+- 模拟 Camera/Audio 生成的是明确标记 `simulated=true` 的合成 JPEG/PNG/NV12 与
+  Opus/PCM16 数据；生产配置仍不会自动选择模拟 Provider。
+- `audio.player.open` 的 `network` 源返回 `NOT_SUPPORTED`；服务白名单与 URL 约束
+  属后续阶段，不在 P4 伪造一种可用路径。
+- Python SDK 已可消费 frame/gap/stats/end/error；C/Rust/Java 只有方法声明与统一调用，
+  原生流客户端与实际编译属 P5。
+- NFR-039 的端到端时延/吞吐仍需平台 Provider 实测；P4 只验证帧序、首帧 stats 与
+  队列有界，不把模拟 Provider 的时序当作性能证据。
+
+---
+
+## 车辆硬件适配层 P3 控制面与能力投影验证（2026-10-26，ARC-030）
+
+按 `docs/design/vehicle-hardware-abstraction.md`（DDS-069..076）实现 P3 的有界控制面：
+新增 `hardware.capabilities`、`vehicle.write`、`camera.capture`、`audio.capture`、
+`audio.play_media`、`gnss.get`、`map.*`、`motion.snapshot`、`network.link`；Provider
+回答统一校验为 reading，并强制模拟标记与 Provider 一致；有界操作投影为 Agent
+`builtin.*` 工具，Workflow 注册时静态校验 `builtin.*` 引用。流式接口、player/recorder
+句柄与外部 Provider 进程协议仍属 P4。
+
+### 新增验证（21 项）
+
+| 范围 | 测试 | 项数 |
+| --- | --- | --- |
+| catalog/能力表一致；P4 流式/player 方法无路由 | `tests/test_hardware_routes.py` | 2 |
+| grant 过滤、`hardware.health` operator-only、`system.support` 不含健康计数 | 同上 | 4 |
+| GNSS/Map/Motion/NetworkLink reading 与输入边界 | 同上 | 2 |
+| 相机/音频采集的租约、前台门与媒体引用；共享麦克风/扬声器权限别名；播放/识别归属 | 同上 | 5 |
+| `vehicle.write` 白名单/权限/范围/限速/前台门/Provider 回值确认 | 同上 | 3 |
+| Provider 信封组件、模拟标记与结构校验 | 同上 | 2 |
+| Agent 工具可见性、写工具动态权限、Workflow 静态引用 | 同上 | 3 |
+
+媒体存储的压缩音频白名单与“音频不得作为视觉内容块”另由
+`tests/test_media_blobs.py::test_only_bounded_image_and_compressed_audio_types_are_accepted`
+和 `tests/test_multimodal.py::test_an_audio_blob_is_not_sent_as_a_vision_content_part` 验证。
+
+### 目标测试
+
+```sh
+python3.11 -m unittest tests.test_hardware_contracts tests.test_hal \
+  tests.test_hardware_routes tests.test_layering tests.test_catalog \
+  tests.test_sdk_surface tests.test_import_hygiene tests.test_service_exposure -v
+```
+
+**105 项通过**（P3 新增 21 项 + 既有契约/HAL/目录/分层/文档/SDK surface 检查）。
+
+### 全量验证
+
+```sh
+python3.11 -m unittest discover -s tests
+```
+
+**结果：864 项，全绿**
+`Ran 864 tests in 1146.407s — OK (skipped=1)`。
+skipped=1 仍为 macOS 拒设 RLIMIT_AS 的既有按平台跳过。
+日志中的 scheduler pass/watchdog 与 KeyboardInterrupt 文本来自既有的故障注入/线程
+恢复测试，不是本批新增失败。
+
+```sh
+python3.11 -m tools.smoke
+```
+
+通过：Core HTTP、三个示例应用、fixture 模型、模拟车辆/音频链路；
+`AIOS end-to-end smoke passed`。
+
+### 边界
+
+- P3 只开放有界的一次性操作。`camera.stream.*`、`audio.player.*`、
+  `audio.recorder.*`、`gnss.subscribe`、`motion.subscribe`、
+  `network.link.subscribe` 已在能力表声明但没有 catalog 路由，因此不会出现在
+  `hardware.capabilities`；它们与 `/v1/hardware/stream`、背压和外部 Provider
+  进程协议一起留给 P4。
+- `hardware.health` 保持 `hardware.*` 名称，但由 `OPERATOR_ONLY` 声明为仅管理员可调；
+  应用调用返回 `PERMISSION_DENIED`，应用 SDK 不绑定该方法。
+- Camera/Audio 参考 Provider 仍不生成真实帧或 PCM：`camera.capture` 返回媒体引用与
+  元数据，`audio.capture` 返回 0 字节的 PCM/Opus 引用。`audio.play_media` 只解析调用方
+  自己拥有的 blob，并由 Provider 接收 `{media_id,mime,bytes}`，不接收路径或 URL。
+- `media.put` 增加压缩音频 MIME，使播放与 ASR 的 `media_id` 路径可达；仍拒绝原始
+  PCM/WAV。`ai.generate` 对音频 blob 返回 `INVALID_ARGUMENT`，不会把它伪装成图片
+  内容块（`tests/test_multimodal.py::test_an_audio_blob_is_not_sent_as_a_vision_content_part`）。
+- 进程内 Provider 的 deadline 仍只能保证调用方按时返回；真正的取消留给 P4 外部进程。
+- C/Rust/Java 已声明 P3 方法，`tests/test_sdk_surface.py` 通过；Python 门面、
+  流客户端与四语言实际编译属 P5。
+
+---
+
+## 车辆硬件适配层 P2 Provider 核心验证（2026-10-26，ARC-030）
+
+按 `docs/design/vehicle-hardware-abstraction.md`（DDS-068）实现 P2：严格 profile、
+Provider 注册与 OS/arch 选择、熔断/健康、带 deadline 的调用、七个参考 Provider，
+并接入 `Core` 与 CLI。未新增 catalog 方法；`hardware.capabilities/health` RPC 仍属 P3。
+
+### 新增验证（30 项）
+
+| 范围 | 测试 | 项数 |
+| --- | --- | --- |
+| profile 必填/未知字段/超限/模拟双重开关/文件与环境加载 | `tests/test_hal.py` | 6 |
+| Provider 注册、OS/arch 选择、真实优先、模拟默认拒绝 | `tests/test_hal.py` | 5 |
+| 熔断状态机、单探测、冷却恢复 | `tests/test_hal.py` | 1 |
+| manager deadline、错误清洗、调用方错误不计故障、关闭 | `tests/test_hal.py` | 8 |
+| 七个参考 Provider 的模拟标记与有界行为 | `tests/test_hal.py` | 5 |
+| Core 注入、默认 unavailable、配置 Provider 缺失 | `tests/test_hal.py` | 4 |
+| HAL 只依赖 infra、top-level 包分层登记 | `tests/test_layering.py` | 1 |
+
+### 目标测试
+
+```sh
+python3.11 -m unittest tests.test_hal tests.test_layering tests.test_import_hygiene -v
+```
+
+**51 项通过**（新增 30 项 + 既有分层/文档检查）。
+
+### 全量验证
+
+```sh
+python3.11 -m unittest discover -s tests
+```
+
+**结果：842 项，全绿**
+`Ran 842 tests in 1143.268s — OK (skipped=1)`。
+skipped=1 仍为 macOS 拒设 RLIMIT_AS 的既有按平台跳过。
+
+```sh
+python3.11 -m tools.smoke
+```
+
+通过：Core HTTP、三个示例应用、fixture 模型、模拟车辆/音频链路。
+
+### 边界
+
+- deadline 对进程内 Provider 只能保证调用方按时返回；worker 是 daemon 线程，无法强杀。
+  真正取消留给 P4 的外部 Provider 进程。
+- Camera/Audio 参考 Provider 只返回元数据/空 PCM，不伪造帧；流式数据面在 P4。
+- `hardware.capabilities/health` RPC、权限/租约执行、Agent/Workflow 投影仍在 P3。
+
+---
+
+## 车辆硬件适配层 P1 契约验证（2026-10-26，ARC-030）
+
+按 `docs/design/vehicle-hardware-abstraction.md`（DDS-067..077）只落地 P1：
+组件 Protocol、reading/媒体引用信封、能力表、错误码，以及 manifest 的惰性权限与
+`camera.frame` 资源声明。未新增 catalog 方法、路由、`hal` 包或流端点，因此现有 RPC
+行为不变。
+
+### 新增验证（13 项）
+
+| 范围 | 测试 | 项数 |
+| --- | --- | --- |
+| 能力表完整性、权限/租约可授予、流式操作不得进入 Agent/Workflow | `tests/test_hardware_contracts.py` | 7 |
+| reading 信封形状、JSON/UTF-8 可表示性、内联字节上限、质量词表 | `tests/test_hardware_contracts.py` | 4 |
+| 媒体引用只含元数据、尺寸/摘要/未知字段校验 | `tests/test_hardware_contracts.py` | 2 |
+
+### 目标测试
+
+```sh
+python3.11 -m unittest tests.test_hardware_contracts tests.test_import_hygiene \
+  tests.test_contracts_v2 tests.test_catalog tests.test_layering -v
+```
+
+**49 项通过**（新增 13 项 + 既有契约/目录/分层/文档引用检查）。
+
+### 全量验证
+
+```sh
+python3.11 -m unittest discover -s tests
+```
+
+**结果：812 项，全绿**
+`Ran 812 tests in 1101.236s — OK (skipped=1)`。
+skipped=1 仍为 macOS 拒设 RLIMIT_AS 的既有按平台跳过。
+
+```sh
+python3.11 -m tools.smoke
+```
+
+通过：Core HTTP、三个示例应用、fixture 模型、模拟车辆/音频链路。
+
+### 边界
+
+- P1 只证明契约可被投影；Provider 注册、权限/租约执行、流式背压与四语言 SDK
+  尚未实现，对应测试在需求文档中标记为“计划”。
+- `aios/hal` 是 P2 的新顶层包；P1 不创建它，避免在无 Provider 时放行空分层。
+- 文档中计划路径由 `tests/test_import_hygiene.py` 的待建标记隔离，不计为已验证。
+
+---
+
+## 结构收敛补充验证（2026-10-26，ARC-029）
+
+针对三项结构问题补齐统一接口与依赖边界：感知模态注册、共用向量判定、
+Plan/ReAct 执行器单向依赖；并将 `services` 对 `agent` 的引用收敛到两个命名缝。
+
+### 新增验证（23 项）
+
+| 范围 | 测试 | 项数 |
+| --- | --- | --- |
+| 感知注册表、回退与 `audio.recognize`/`audio.speak`/`camera.analyze` 路由 | `tests/test_perception.py` | 10 |
+| 向量校验、范数与余弦相似度 | `tests/test_vector.py` | 11 |
+| 分层约束（Plan 执行器不倒引 ReAct；服务只经两个命名缝引用 agent） | `tests/test_layering.py` | 2 |
+
+### 全量验证
+
+```sh
+python3.11 -m unittest discover -s tests
+```
+
+**结果：799 项（上一轮 776 + 本批 23），全绿**
+`Ran 799 tests in 1093.836s — OK (skipped=1)`。
+skipped=1 仍为 macOS 拒设 RLIMIT_AS 的既有按平台跳过。
+
+```sh
+python3.11 -m tools.smoke
+```
+
+通过：Core HTTP、示例应用、fixture 模型、模拟车辆/音频链路。
+
+### 边界
+
+- `Perception` 只决定“谁应答”，权限、租约与 untrusted-data 门仍在
+  `control/router/sensing.py`；未接入真实 ASR/TTS/视觉引擎。
+- 向量接口只统一校验与余弦计算，不改变两处现有的排序规则与存储格式。
+
+---
+
+## 本轮验证（2026-10-25，Agent 运行时能力补足批次）
+
+按 `docs/design/agent-runtime-capabilities.md`（DDS-061..066）补齐 P0 + P1：
+运行内上下文压缩、Plan-and-Execute、自动记忆沉淀、受控代码执行、Run 级 SSE、
+并行只读工具。P2（结果卡片、MCP OAuth/sampling/elicitation、动态 Team、具体生态工具、
+向量记忆检索、容器级沙箱）明确未实施。
+
+### 新增验证（55 项）
+
+| 范围 | 测试 | 项数 |
+| --- | --- | --- |
+| 运行内压缩与工具结果溢出 | `tests/test_agent_context.py` | 10 |
+| 自动记忆捕获/候选/检索 | `tests/test_memory_consolidation.py` | 14 |
+| Plan-and-Execute（修复/回退/重规划/反思/schema） | `tests/test_agent_plan_execute.py` | 7 |
+| 代码沙箱（进程边界 + 工具门） | `tests/test_code_sandbox.py` | 14 |
+| Run SSE（重放/游标/lagged/所有权/SDK） | `tests/test_stream_run.py` | 7 |
+| 只读工具批次与写串行 | `tests/test_agent_parallel_tools.py` | 3 |
+
+结构门禁（分层、服务暴露、目录、契约、SDK surface、执行循环、迁移、文书卫生）与
+上述新增测试合计 **121 项通过**。
+
+### 全量验证
+
+```sh
+python3.11 -m unittest discover -s tests
+```
+
+**结果：776 项（基线 721 + 本批 55），全绿**
+`Ran 776 tests in 1114.925s — OK (skipped=1)`。
+skipped=1 为 macOS 拒设 RLIMIT_AS 的既有按平台跳过。
+
+```sh
+python3.11 -m tools.smoke
+```
+
+通过：Core HTTP、三个示例应用、fixture 模型、模拟车辆/音频链路。
+
+本环境此前缺少 `pyproject.toml` 声明的 `pypdf`，导致 `test_platform` 两项 PDF 用例
+在导入阶段报错；本批安装该声明依赖后全量通过。这不是产品代码修复。
+
+### 全量回归暴露并修复的缺陷
+
+- **推理工具被 code.execute 分支误伤**：`step_tool` 在判断
+  `implementation["method"] == "code.execute"` 时假定所有实现都有 `method` 字段；
+  `note` 绑定只有 `kind`，于是所有 `builtin.reason.*` 调用以 `KeyError('method')`
+  失败。改为 `implementation.get("method")`，回归 `tests/test_reasoning_tools.py` 8 项通过。
+- **plan revision 事件重复**：`_replan` 调用点与 `_plan_phase` 各发一次
+  `agent.plan_revised`，且第一次没有 `added/dropped`。改为只在替代计划通过校验后
+  发一条完整事件，契约同步为“仅当计划被替换时发出”。
+
+### 边界与未验证
+
+- 代码沙箱是**进程级隔离**，不是容器；macOS 无特权网络命名空间，audit hook 是唯一网络控制。
+  生产部署需 systemd 或容器运行时（无网络）。
+- 自动记忆只做 phrase + token coverage + recency 的词法检索，未引入向量检索。
+- P2 能力未实施，也不在本轮声明范围内。
+- 未在真实车载 SoC、Android Guest、真实模型权重或 QNX 网关上复验本批运行时；
+  这些验证仍以既有 `docs/verification.md` 的边界为准。
+
+---
+
+## 上一轮验证（2026-10-24，四链焊接批次）
+
+按 `docs/design/weld-the-four-chains.md`（DDS-055..060）焊接三梯队遗留的四条断链,
+验证方式为逐项测试 + 压测 + 本地真引擎闭环 + 全量回归。
+
+### 实测发现并修复的缺陷(开工时基线:714 项 1 失败)
+
+- **SSE 晚开流丢 delta(DDS-055,真实产品缺陷,非测试 flake)**:
+  `test_stream_frames_match_the_polled_stream` 复现率 ~30%。先修掉早退路径
+  (终态任务只发 done 不补 delta)后,同一测试仍以 ~30% 失败——用仪器化
+  (向 stream loop 写 pass 日志)定位**真正根因**:worker 在 handler 同一轮的
+  `SELECT`(读到 0 行)与终态读(读到 succeeded)之间写完两个 delta 并完成,
+  终态分支与 delta 扫描互相错过。修复:终态命中时、发 done 之前对该 task 再做一次
+  `seq>cursor` 补扫。**压测 60 次零失败**(修复前 10 次 3 败)。
+  新增回归测试 `test_late_stream_of_a_settled_task_replays_deltas_then_done`。
+
+### 四链焊接(DDS-056..059)
+
+- **供给链 × 驻留链(DDS-056)**:`admin.model.instance.load` 现在以模型名注册
+  generation profile(焊链时发现:此前实例链与供给链无 join,**加载的包实际不可被
+  任何调用路径使用**);`select_backend` 对 `instance_of` 印章的引擎做驻留检查,
+  未驻留 → `MODEL_NOT_RESIDENT`(指名 load 路径);serving 中的实例 unload 非 force
+  → `INVALID_STATE`(在途任务数可见);再 load 同一 profile 恢复服务。
+  端到端手工验证:install → load(foreground) → 安装 model_profiles 白名单含
+  `qwen3b` 的应用 → `ai.generate(model_profile="qwen3b")` 经 inline-local 返回
+  → force unload → 同 profile 再请求 → `MODEL_NOT_RESIDENT`。
+- **load × NPU 租约(DDS-057)**:load 成功前向 broker acquire 一个 `npu.session`
+  租约(操作员身份,`ai.generate` 权限检查沿用 broker 规则),unload/驱逐时释放;
+  8 个并发上下文占满后第 9 个 load → `RESOURCE_BUSY`,实例状态留 unloaded 且
+  error 指名加速器会话不可用。acquire 失败路径释放已得租约,不留孤儿。
+- **预算 × tick(DDS-058)**:`Core.tick` 的 sweep 元组增 `evict_to_budget`
+  (独立 try/except,失败不拖累其余 sweep);预算调小后下一次 tick 驱逐低级实例
+  (永不 force,foreground 不动)。`test_runtime_budget_shrink_drives_tick_eviction` 固定。
+- **包尺寸 × 包类(DDS-059)**:`MAX_MODEL_PACKAGE = 2 GiB` 与 app 包 16 MiB 解耦;
+  `read_package` 参数化;admin 安装路径上限随之放宽;路径封闭/完整性校验对两类包
+  同样有效。`test_model_package_limit_is_not_the_app_limit` 用 16 MiB+1 字节 blob
+  打包成功固定(app 包同尺寸拒绝)。
+
+### 真引擎闭环(DDS-060,环境验证)
+
+本机 ollama(0.13.5,OpenAI 兼容端点 `http://127.0.0.1:11434/v1`)注册为
+`admin.model.configure` profile(`kind=openai`,default),经 SDK 全链路:
+
+| 项 | 结果 |
+|---|---|
+| 非流式往返 | submit 0.00s;task `succeeded`;text=`'pong'`(usage 18/2/20) |
+| 流式往返(SSE) | 9 个 delta 帧,首帧 1.23s,`state=succeeded`,文本逐词正确 |
+| 压力流式(TTFT×3) | ttft=1.02s / 1.02s / 1.22s;total=1.46s / 2.86s / 2.05s;133/127/122 个 delta 事件,~550-630 字符 |
+
+引擎本身是 ollama 云路由(gemma4:31b-cloud)——**这验证的是 AIOS 的接入路径**
+(profile 注册 → 后端调用 → 流式直通 → 预算计量),不是端侧推理性能;
+端侧数字(QNN/llama.cpp on SA8255)仍待 OEM 环境。
+
+### 顺带修复:流式结果不携带 usage
+
+真引擎闭环暴露:`OpenAICompatibleBackend.stream_generate` 收到 provider 的 usage
+但生成器返回值只有 finish_reason → 流式任务 `result.usage` 为空 →
+`Runs.settle` 的 token 结算落空,预算 reservation 永不结算。修复:
+三个流式实现(fixture/openai/inline-local)统一返回
+`{"finish_reason": ..., "usage": {...}}`,`AIRuntime._execute` 兼容旧形状
+(纯字符串)。`simulated: false` 路径现在能按真实 completion_tokens 结算。
+
+### 全量验证
+
+全量命令 `PYTHONPATH=/Users/xavier/workspace/AIOS .venv/bin/python -u -m unittest
+discover -s tests -t /Users/xavier/workspace/AIOS`。
+
+**结果:721 项(基线 714 + 本轮 7 项新增,修复过程中一度合并丢失的
+`test_system_support_reports_the_resource_kernel` 已恢复),全绿**
+`Ran 721 tests in 1064.946s — OK (skipped=1)`。
+(skipped=1——macOS 拒设 RLIMIT_AS 的按平台跳过;文书合规检查
+`tests/test_import_hygiene.py` 拦下并修正了 3 处文书错误:
+1 处引用不存在的测试名、3 处溯源行测试文件标错、NFR-031 缺 ARC 覆盖)
+
+---
+
+## 上一轮验证（2026-10-23，梯队补齐批次）
 
 ### 三梯队功能补齐（第一梯队 AI 资源内核 / 第二梯队 OS 下半层 / 第三梯队生态与治理）
 

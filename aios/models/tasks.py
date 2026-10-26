@@ -34,6 +34,10 @@ class AIRuntime:
         self.backends = {}
         self.profile_configs = {}
         self.on_delta = None
+        # Injected by the kernel (ModelManager, wired beside this runtime). A profile
+        # bound to a packaged model must consult residency before serving (DDS-056);
+        # None means the host runs without the instance chain and nothing is gated.
+        self.model_manager = None
         # Called when a task reaches a terminal state. The kernel sets this so the
         # scheduler can pick the dependent run up at once, instead of on its next
         # scheduled pass. A run waiting on a model call is not finished when the call
@@ -47,7 +51,20 @@ class AIRuntime:
     def select_backend(self, profile):
         require(profile in ("default", "generation", "embedding") or profile in self.backends,
                 "NOT_FOUND", "model profile not registered")
-        return self.backends.get(profile, self.backend)
+        backend = self.backends.get(profile, self.backend)
+        # Residency gate (DDS-056): a profile whose backend is an instance of a packaged
+        # model serves only while that instance is resident. The binding is by identity,
+        # not by name-matching: `load` stamps the instance's model name on the backend
+        # object it hands the manager, so a profile re-registered against the same engine
+        # is bound to that instance and a request for it while nothing is resident is
+        # refused with the load path named - not silently answered by another profile.
+        instance = getattr(backend, "instance_of", None)
+        if instance is not None and self.model_manager is not None \
+                and not self.model_manager.resident(instance):
+            raise AiosError("MODEL_NOT_RESIDENT",
+                            "model '%s' is not resident; load it with admin.model.instance.load"
+                            % instance)
+        return backend
 
     def model_identity(self, profile):
         backend = self.select_backend(profile)
@@ -156,6 +173,11 @@ class AIRuntime:
         for media_id in media_ids:
             require(isinstance(media_id, str) and media_id, "INVALID_ARGUMENT", "media_id must be a string")
             mime, encoded = self.media_resolve(app, media_id)
+            # The store also carries compressed audio for playback/ASR. Only image blobs
+            # can be sent as vision content; labelling audio as image_url would hand the
+            # endpoint bytes it cannot interpret.
+            require(mime.startswith("image/"), "INVALID_ARGUMENT",
+                    "only image media can be sent to a model; %s is not image/*" % mime)
             parts.append({"type": "image_url",
                           "image_url": {"url": "data:%s;base64,%s" % (mime, encoded)}})
         return parts
@@ -484,14 +506,24 @@ class AIRuntime:
                 generator = self._invoke(info["backend"], info["backend"].stream_generate, effort,
                                          model_messages(), max_tokens, timeout)
                 finish_reason = None
+                stream_usage = {}
                 try:
                     while True:
                         # `for` would discard the generator's return value, and that value is
-                        # how the stream reports why it ended.
+                        # how the stream reports why it ended - and now what it cost
+                        # (DDS-060: a stream that reports no usage bills nothing and its
+                        # budget reservation would never settle).
                         try:
                             chunk = next(generator)
                         except StopIteration as stop:
-                            finish_reason = getattr(stop, "value", None)
+                            value = stop.value
+                            if isinstance(value, dict):
+                                finish_reason = value.get("finish_reason")
+                                stream_usage = value.get("usage") or {}
+                            elif value is not None:
+                                # A backend that returns the plain finish_reason string is
+                                # the old shape, kept working.
+                                finish_reason = value
                             break
                         require(isinstance(chunk, str), "BACKEND_ERROR", "model delta must be text")
                         size += len(chunk.encode())
@@ -512,6 +544,8 @@ class AIRuntime:
                 result = {"text": "".join(chunks), "model": getattr(info["backend"], "model", info["backend"].name),
                           "backend": info["backend"].name, "simulated": info["backend"].name == "fixture",
                           "finish_reason": finish_reason}
+                if stream_usage:
+                    result["usage"] = stream_usage
             else:
                 # A multimodal turn carries content parts, so it must go through
                 # generate_messages even with no session: `generate(prompt)` would take the

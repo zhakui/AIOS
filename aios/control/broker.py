@@ -3,7 +3,7 @@ import uuid
 from dataclasses import asdict, dataclass
 
 from ..infra.errors import require, integer
-from ..infra.manifest import RESOURCES
+from ..infra.manifest import RESOURCES, resource_grants
 
 
 @dataclass
@@ -60,7 +60,9 @@ class ResourceBroker:
         self.sweep()
         require(isinstance(resource, str) and resource in RESOURCES,
                 "INVALID_ARGUMENT", "unknown resource")
-        require((permission or RESOURCES[resource][0]) in app["grants"], "PERMISSION_DENIED", "resource permission denied")
+        allowed = {permission} if permission else resource_grants(resource)
+        require(bool(allowed & set(app["grants"])), "PERMISSION_DENIED",
+                "resource permission denied")
         # A lease must outlive the work it authorises, so it accepts the same ceiling as a
         # model call (300s); a long reasoning call is not bounded by 60s.
         integer(ttl_ms, "ttl_ms", 100, 300000)

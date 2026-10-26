@@ -51,7 +51,12 @@ queued → running ↔ waiting (模型/网络/子运行/MCP)
 
 remember(key, content, kind=fact|preference|episode|summary, metadata, provenance, ttl_ms, session_id, expected_revision)。
 替换须带当前 revision；共享通过 readers=[installation_id]；provenance 中的每个引用（memory/document/asset/permission）在读取时递归校验，源删除/修订/撤权后 SOURCE_REVOKED。
-session_id 记忆随会话关闭删除；TTL 到期自动清理。memory.extract 仅返回候选 JSON（committed=false），不自动写入。
+session_id 记忆随会话关闭删除；TTL 到期自动清理。memory.extract 默认只返回候选 JSON（committed=false）；
+请求携带 `commit=true` 时，服务端用确定性 key `auto:<source_key>:<sha256(kind\0content)[:24]>`
+提交候选，重复候选计为 duplicate 而不是重写。自动 key 总数上限 512；单次候选 ≤16 条。
+应用可在清单 `resources.ai.memory_auto_capture=off|episode|extract` 选择运行结束后的自动沉淀，
+默认关闭；`episode` 需 `memory.write`，`extract` 另需 `ai.generate`。捕获失败只记 trace，
+不回滚已成功运行，也不写入 run provenance。
 
 ## 5. Knowledge（knowledge.read/write/share）与 RAG（rag.read）
 
@@ -76,7 +81,7 @@ side_effect, timeout_ms}，同 (name, version) 不可变。`implementation` 也�
 
 | kind | 含义 | 方法表 |
 | --- | --- | --- |
-| `platform_tool` | **平台工具**：平台自带的离散动作，无自有状态子系统 | `vehicle.read`、`network.status`、`network.request`、`audio.recognize`、`audio.speak`、`camera.analyze` |
+| `platform_tool` | **平台工具**：平台自带的离散动作，无自有状态子系统 | `vehicle.read`、`network.status`、`network.request`、`audio.recognize`、`audio.speak`、`camera.analyze`、`code.execute` |
 | `platform_service` | **平台服务**方法：有自有状态/生命周期/授权模型的子系统 | `storage.get/put/delete`、`object.search`、`memory.get/query/remember/forget`、`team.send/messages` |
 | `mcp` | 外部工具，来自 MCP 服务器（stdio 本地 / http 远程） | `server_id` + `tool_name` + 可选 `server_revision` |
 | `note` | 内建推理便笺 | **仅内建保留**，注册时拒绝 |
@@ -92,6 +97,26 @@ builtin.* 为内建：builtin.vehicle.read、builtin.storage.*、builtin.memory.
 tool.invoke 参数走 input_schema（JSON Schema 2020-12，禁远程 $ref），输出走 output_schema；写工具先标记 write_intent 再执行。
 tool.import_mcp 将发现的 MCP 工具转为绑定当前 server revision 的注册工具；配置 revision 变化后调用失败。
 外部 SDK 注册：扩展目录（默认 `<home>/extensions`，Core 构造参数 `extension_root` 可覆盖）内的 `*.py` 模块可声明 `AIOS_SKILLS` / `AIOS_TOOLS`，启动时自动加载。加载只 import 模块读取声明式定义，逐条经 skill/tool 校验器验证后注册为系统资产（skill.<name> / sdk.<name>），绑定仍走既有 rpc/mcp 白名单，不授予任何环境权限。rpc 绑定未声明 permissions 时自动取该方法的最小权限。仅管理员可 `admin.extensions.load {name}` 重载，`admin.extensions.status` 查看已加载模块。模块必须位于扩展目录内（拒绝路径上跳）。
+
+### 6.1 受控代码执行 `builtin.code.execute`
+
+代码执行**不是 RPC 方法、不进方法目录、不新增服务命名空间**。应用只能经
+`callable.invoke` / Agent 工具调用到达它；入口同时要求 `tool.invoke` 与 `code.execute`，
+`side_effect=write`（先写 `write_intent` 再执行）。
+
+| 项 | 契约 |
+| --- | --- |
+| 输入 | `{code (≤64 KiB, 必填), timeout_ms (100..10000, 默认 5000), stdin (≤64 KiB), files ({相对路径: 文本}，≤16 个、单文件 ≤256 KiB)}` |
+| 输出 | `{stdout, stderr, exit_code, truncated}`；未捕获异常追加 `result:"Type: message"`；沙箱失败返回 `{error, message}` |
+| 错误即数据 | `TIMEOUT`、`CANCELLED`、`CPU_LIMIT`、`WORKER_FAILED`、`SANDBOX_FAILED`、`INVALID_ARGUMENT` **不**转成 `TOOL_FAILED`，模型可据此改代码 |
+| 执行 | 子进程 `python -I -S`，临时工作目录，环境白名单（不继承 `AIOS_*`/`OPENAI_*`/凭据/proxy 变量） |
+| 资源上限 | `RLIMIT_CPU=ceil(timeout)+1s`、`RLIMIT_AS=512 MiB`、`RLIMIT_FSIZE=8 MiB`、`RLIMIT_NOFILE=64`；stdout/stderr 各 ≤1 MiB 并标记 `truncated` |
+| 能力拒绝 | audit hook 拒绝进程创建、socket、ctypes、SQLite、`os.exec*/spawn*/fork/kill/putenv` |
+| 取消/超时 | 取消谓词或 deadline 触发 `killpg(SIGKILL)`（Windows `taskkill /T /F`），进程组整体消失 |
+| 调度 | 经 external 线程池执行，不占用 scheduler tick；临时目录在 `finally` 清理 |
+
+**隔离边界是进程级，不是容器。** macOS 无特权网络命名空间，audit hook 是那里的唯一网络控制；
+需要更强保证的生产部署必须把该执行器置于 systemd 或容器运行时（无网络）。
 
 ## 7. Skill / Workflow / Agent（skill.* / workflow.* / agent.*）
 
@@ -114,7 +139,9 @@ Workflow 是**编排层**（DAG，按什么顺序做什么）。
 - Skill 与 Workflow 可同时被一个 Agent 引用，各自占用独立函数位。
 - Agent = {instructions, tools, skills, workflows, knowledge, memory=none|read,
   model_profile, max_steps(≤32), input/output_schema, permissions(收窄),
-  reasoning_effort(low|medium|high), budget_directives([conclusion_first|no_restate|no_thinking_meta])}。
+  reasoning_effort(low|medium|high), budget_directives([conclusion_first|no_restate|no_thinking_meta]),
+  strategy(react|plan_execute), max_plan_steps(1..16), max_replan(0..4), max_reflections(0..8),
+  context:{keep_last(2..32)}}。plan 字段仅在 `strategy=plan_execute` 时可声明。
 - Skill 资产三类来源：内建目录（`skill.builtin.*`，由扩展模块或工作流根提供）、
   扩展模块（`skill.<name>`）、应用注册（uid）。内建 Skill 不可 share/revoke。
 - 执行：组装 system instructions + 受信上下文（记忆/知识为 untrusted 数据）→ agent_step（OpenAI tools 协议或 fixture）→ 声明工具/技能的顺序调用（子 Run）→ 终答。工具调用名由平台映射，模型输出越界即失败。
@@ -220,9 +247,16 @@ Run 结果与 artifact 随来源失效整体置 redacted，不返回内容。
 
 ## 0.4 增补：流式数据平面与 MCP server 端
 
-- `POST /v1/stream`（SSE）：请求体 `{task_id}`，凭据与 /v1/rpc 同规则；帧为
-  `event: delta|done|error`，内容与 `events.poll` 的 `task.delta` 完全一致（同一可见性规则）。
-  终态后发 `done` 帧并关闭；鉴权失败 401，不建立流。
+- `POST /v1/stream`（SSE）：请求体**恰好二选一** `{task_id}` 或 `{run_id, cursor}`，
+  凭据与 /v1/rpc 同规则。
+  - task 模式：帧为 `event: delta|beat|done`，内容与 `events.poll` 的 `task.delta` 完全一致。
+  - run 模式：在发 200 前用 `run.get` 校验所有权；帧为 `event: run|lagged|beat|done`。
+    `run` 数据复用 `run.events`（同一可见性、redaction 与 cursor）；保留的 200 条树事件
+    不含请求 cursor 时先发一次 `lagged {first_available, resume_hint:"run.events"}`；
+    终态前补扫事件，最后发携带完整 `run.get` 视图的 `done`。流中运行被 forget 发
+    `{state:"forgotten"}`，凭据撤权发 `{state:"unavailable", error}`。
+  - 每 15s 无事件发 `beat`；同时最多 4 条流（超出 429 `RESOURCE_BUSY`）；
+    鉴权或所有权失败时返回 4xx，不建立流。
 - 内置 stdio MCP server（`python -m aios.mcp_server`）：协议 2025-06-18 与客户端闸门一致，
   工具集固定四个（memory_query/knowledge_retrieve/vehicle_read/ai_generate），
   调用凭据由 `AIOS_TOKEN_FILE` 指定，权限取该凭据 grants；admin/simulator 方法永不暴露。

@@ -17,7 +17,7 @@ import zipfile
 
 from ..infra.database.store import encode
 from ..infra.errors import AiosError, require, text
-from ..infra.package.bundle import MAX_PACKAGE, read_package
+from ..infra.package.bundle import MAX_MODEL_PACKAGE, read_package
 from ..infra.signing import sign, verify
 
 MANIFEST_NAME = "model-package.json"
@@ -52,7 +52,7 @@ def model_package_manifest(data):
         path = text(blob.get("path"), "blob path", 256)
         require(path == "blobs/" + path.split("/")[-1] and not path.startswith("/"),
                 "INVALID_ARGUMENT", "blob path must be blobs/<name>")
-        require(isinstance(blob.get("bytes"), int) and 0 < blob["bytes"] <= MAX_PACKAGE,
+        require(isinstance(blob.get("bytes"), int) and 0 < blob["bytes"] <= MAX_MODEL_PACKAGE,
                 "INVALID_ARGUMENT", "blob bytes out of range")
         require(isinstance(blob.get("sha256"), str) and len(blob["sha256"]) == 64
                 and all(c in "0123456789abcdef" for c in blob["sha256"]),
@@ -102,7 +102,7 @@ def read_model_package(data):
     against the *manifest's* declared sha256 (the inventory hash proves transport
     integrity; the manifest hash proves the manifest describes these blobs).
     """
-    package = read_package(data, manifest_name=MANIFEST_NAME)
+    package = read_package(data, manifest_name=MANIFEST_NAME, max_package=MAX_MODEL_PACKAGE)
     require(MANIFEST_NAME in package["files"], "INVALID_PACKAGE", "model-package.json missing")
     try:
         manifest = model_package_manifest(json.loads(package["files"][MANIFEST_NAME]))

@@ -196,11 +196,14 @@ class PausedVisibilityTests(unittest.TestCase):
         token = core.dispatch(ADMIN, "admin.apps.install",
                               {"manifest": m, "grants": m["permissions"]})["token"]
         core.dispatch(token, "app.transition", {"state": "foreground"})
+        # Stop the scheduler before submitting. Otherwise, under load, the background
+        # scheduler can finish every run between `submit` and `close`, and the test then
+        # asserts recovery on a database that has nothing left in flight.
+        core.stop()
         for i in range(40):
             core.dispatch(token, "run.submit", {
                 "kind": "model", "idempotency_key": "r%d" % i,
                 "request": {"prompt": "r%d" % i, "idempotency_key": "r%d" % i}})
-        core.tick()
         core.close()                     # unclean stop, mid-flight
 
         core2 = Core(path, ADMIN, simulate_vehicle=True, backend=FixtureBackend())

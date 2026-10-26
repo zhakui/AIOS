@@ -11,6 +11,11 @@ from ..signing import sign
 from ..database.store import encode
 
 MAX_PACKAGE = 16777216
+# Model packages and app packages share the packaging format, not the size class: a
+# small model's Q4 weights do not fit 16 MiB, and the app ceiling bounds a code payload
+# an operator reviews, not an inference asset. The model ceiling is its own decision,
+# and tightening one must not silently tighten the other (DDS-059).
+MAX_MODEL_PACKAGE = 2 * 1024 * 1024 * 1024
 
 
 def pack(source, destination, private_key=None):
@@ -48,21 +53,21 @@ def inspect_package(path):
     return read_package(Path(path).read_bytes())["manifest"]
 
 
-def read_package(data, manifest_name="manifest.json"):
-    require(len(data) <= MAX_PACKAGE + 1048576, "INVALID_ARGUMENT", "archive too large")
+def read_package(data, manifest_name="manifest.json", max_package=MAX_PACKAGE):
+    require(len(data) <= max_package + 1048576, "INVALID_ARGUMENT", "archive too large")
     try:
-        return _read_package(data, manifest_name)
+        return _read_package(data, manifest_name, max_package)
     except (zipfile.BadZipFile, ValueError, KeyError, UnicodeError) as error:
         from ..errors import AiosError
         raise AiosError("INVALID_PACKAGE", "invalid package contents") from error
 
 
-def _read_package(data, manifest_name="manifest.json"):
+def _read_package(data, manifest_name="manifest.json", max_package=MAX_PACKAGE):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         infos = archive.infolist()
         names = [info.filename for info in infos]
         require(len(names) <= 258 and len({n.casefold() for n in names}) == len(names), "INVALID_ARGUMENT", "duplicate/excess entries")
-        require(sum(info.file_size for info in infos) <= MAX_PACKAGE + 65536, "INVALID_ARGUMENT", "expanded package too large")
+        require(sum(info.file_size for info in infos) <= max_package + 65536, "INVALID_ARGUMENT", "expanded package too large")
         for name in names:
             relative_path(name, "package path")
             p = PurePosixPath(name)

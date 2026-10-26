@@ -26,10 +26,15 @@ import time
 import os
 from pathlib import Path
 from ..simulator.media import SimulatedMedia
+from ..simulator.providers import SimulatedVehicleBus, simulated_providers
+from ..hal import HardwareManager
+from ..infra.perception import Perception
 from ..infra.trace import enable as trace_enable, environment_sink, trace
 from ..simulator.vehicle import SimulatedVehicle, UnavailableVehicle
-from .router import (AIRouter, ArtifactsRouter, CapabilitiesRouter, EventsRouter, NetworkRouter,
-                     ObjectsRouter, ResourceRouter, SensingRouter, SessionRouter, VehicleRouter)
+from .router import (AIRouter, ArtifactsRouter, CapabilitiesRouter, EventsRouter,
+                     HardwareRouter, NetworkRouter, ObjectsRouter, ResourceRouter,
+                     SensingRouter, SessionRouter, VehicleRouter)
+from .streams import StreamRegistry
 from .lifecycle import Lifecycle
 from .admin import Admin
 from .broker import ResourceBroker
@@ -45,7 +50,8 @@ from ..services.network.network import Network
 from ..policy import Approvals, Hooks
 from ..agent.prompts import PromptDocuments
 from ..services.objects.index import VectorIndex
-from ..infra.catalog import METHOD_INDEX, OPERATOR_PREFIXES, contract_info
+from ..infra.catalog import (METHOD_INDEX, OPERATOR_ONLY, OPERATOR_PREFIXES,
+                             contract_info)
 from ..infra.idl import build_idl
 from ..services.bus import Bus
 from ..services.media.media import Media
@@ -61,7 +67,8 @@ class Core:
     def __init__(self, db_path, admin_token, backend=None, vehicle=None,
                  app_root=None, process_mode="disabled", endpoint="http://127.0.0.1:8765", android_host=None,
                  extension_root=None, model_config=None, prompt_root=None, workflow_root=None,
-                 simulate_vehicle=False, debug=False, audio=None, soc=None):
+                 simulate_vehicle=False, debug=False, audio=None, soc=None,
+                 simulate_hardware=False, hardware=None):
         require(isinstance(admin_token, str) and len(admin_token) >= 32,
                 "INVALID_ARGUMENT", "admin token must contain at least 32 characters")
         # When the platform started.
@@ -112,6 +119,16 @@ class Core:
         # and the manager tracks *resident instances* - the two would otherwise share
         # a state dictionary and neither would own its own invariants.
         self.model_manager = ModelManager(self.store, emit=self.store.event)
+        # The chains hand each other exactly one hook each (DDS-056): the manager
+        # learns how many tasks are in flight per model (unload protection), and the
+        # runtime learns the manager's residency verdict (supply gate). The manager
+        # also gets the broker: an `npu.session` lease per resident instance is what
+        # makes the accelerator tenancy real (DDS-057).
+        self.model_manager.in_flight = lambda model: sum(
+            1 for task in self.runtime.active.values()
+            if getattr(task.get("backend"), "instance_of", None) == model)
+        self.model_manager.broker = self.broker
+        self.runtime.model_manager = self.model_manager
         for category, entry in ((model_config or {}).get("categories") or {}).items():
             for profile_name, config in entry.get("profiles", {}).items():
                 self.runtime.profiles.register(
@@ -119,7 +136,40 @@ class Core:
                     category, default=(entry.get("default") == profile_name), config=config)
         profiles = self.store.db.execute("SELECT value FROM meta WHERE key='model.profiles'").fetchone()
         self.runtime.profiles.restore(json.loads(profiles[0]) if profiles else {})
-        self.vehicle = vehicle or (SimulatedVehicle() if simulate_vehicle else UnavailableVehicle())
+        # The HAL owns provider selection and health; the legacy `vehicle` attribute keeps
+        # pointing at the same adapter the routers already use, so this wiring changes no
+        # RPC behavior. A supplied manager is fully caller-owned; otherwise Core registers
+        # the injected/simulated providers it was asked to construct.
+        if isinstance(hardware, HardwareManager):
+            require(vehicle is None and not simulate_vehicle and not simulate_hardware,
+                    "INVALID_ARGUMENT",
+                    "a supplied hardware manager cannot be combined with vehicle providers")
+            self.hal = hardware
+            self.vehicle = self.hal.provider("vehicle") or UnavailableVehicle()
+        else:
+            config = None
+            if hardware is not None:
+                require(isinstance(hardware, dict), "INVALID_ARGUMENT",
+                        "hardware must be a manager or a config object")
+                config = hardware
+            self.hal = HardwareManager(config=config,
+                                       allow_simulator=bool(simulate_vehicle or
+                                                            simulate_hardware))
+            simulated = simulated_providers() if simulate_hardware else []
+            vehicle_provider = vehicle
+            if vehicle_provider is None and (simulate_vehicle or simulate_hardware):
+                vehicle_provider = next((provider for provider in simulated
+                                         if getattr(provider, "component", None) == "vehicle"),
+                                        None)
+            if vehicle_provider is None and (simulate_vehicle or simulate_hardware):
+                vehicle_provider = SimulatedVehicleBus()
+            if vehicle_provider is not None:
+                self.hal.register("vehicle", vehicle_provider)
+            if simulate_hardware:
+                for provider in simulated:
+                    if getattr(provider, "component", None) != "vehicle":
+                        self.hal.register(provider.component, provider)
+            self.vehicle = vehicle_provider or UnavailableVehicle()
         self.media = Media(self)
         # Media resolution crosses layers, so the runtime receives it as a callback rather
         # than importing the blob store itself.
@@ -137,6 +187,9 @@ class Core:
         # reading does, and a Core without an engine says so on every answer instead
         # of pretending one is present.
         self.audio_device = audio
+        # One seam for "who answers this modality". The gate stays in SensingRouter; the
+        # injected engine is the default and a vendor may register a narrower adapter.
+        self.perception = Perception(audio=self.audio_device, media=self.media_device)
         self.supervisor = Supervisor(app_root, process_mode, endpoint, android_host)
         self.app_root = app_root
         # The SoC this platform serves inference on. None until an operator (or an OEM
@@ -185,10 +238,14 @@ class Core:
         self.router = {
             "ai": AIRouter(self), "artifacts": ArtifactsRouter(self),
             "capabilities": CapabilitiesRouter(self), "events": EventsRouter(self),
-            "network": NetworkRouter(self), "objects": ObjectsRouter(self),
-            "resource": ResourceRouter(self), "sensing": SensingRouter(self),
-            "session": SessionRouter(self), "vehicle": VehicleRouter(self),
+            "hardware": HardwareRouter(self), "network": NetworkRouter(self),
+            "objects": ObjectsRouter(self), "resource": ResourceRouter(self),
+            "sensing": SensingRouter(self), "session": SessionRouter(self),
+            "vehicle": VehicleRouter(self),
         }
+        # Long-lived streams are control-plane state, not database rows. The registry
+        # owns provider handles and bounded queues; the routers own the gates.
+        self.streams = StreamRegistry(self)
         self.lifecycle = Lifecycle(self)
         # The scheduler starts with the Core. Everything the platform has promised to do
         # on a caller's behalf - a run advancing, a session expiring, a schedule firing -
@@ -248,10 +305,14 @@ class Core:
         if self._scheduler is not None:
             self._scheduler.join(timeout=2.0)
             self._scheduler = None
+        # Streams close before the providers and the store they depend on. A producer
+        # still reading a camera would otherwise touch a closed HAL or database.
+        self.streams.close()
         self.platform.close()
         self.supervisor.close()
         self.network.close()
         self.runtime.close()
+        self.hal.close()
         self.store.close()
 
     def _local_soc(self):
@@ -282,6 +343,22 @@ class Core:
     def _permit(app, permission):
         require(permission in app["grants"], "PERMISSION_DENIED", f"missing grant: {permission}")
 
+    def open_hardware_stream(self, token, body):
+        """Authenticate and bind one ``/v1/hardware/stream`` consumer.
+
+        This is not an RPC method: it is the upgrade half of the data plane. It runs the
+        same identity and lease checks as dispatch, then hands back a session whose
+        frames are read outside the store lock. A failure here is still reported as a
+        normal JSON error, before the 200 and before the first chunk.
+        """
+        with self.store.lock:
+            app = self._authenticate(token)
+            require(app is not None, "PERMISSION_DENIED",
+                    "an application credential is required")
+            require(app["state"] in ("foreground", "background"), "INVALID_STATE",
+                    "application is not running")
+            return self.streams.attach(app, body)
+
     def dispatch(self, token, method, params):
         trace("dispatch", "dispatch.enter", method=method,
               param_names=sorted(params)[:12])
@@ -302,8 +379,9 @@ class Core:
         """
         if self.platform.handles(method):
             return "services.bus"
-        for name in ("capabilities", "session", "network", "vehicle", "resource", "ai",
-                     "objects", "sensing", "artifacts", "events", "media"):
+        for name in ("capabilities", "session", "network", "vehicle", "hardware",
+                     "resource", "ai", "objects", "sensing", "artifacts", "events",
+                     "media"):
             prefix = name + "." if name != "ai" else "ai."
             if method.startswith(prefix) and name in self.router:
                 return "control.router." + name
@@ -337,9 +415,11 @@ class Core:
         # calls `tick()` directly - which is why `tick()` takes the lock itself.
         with self.store.lock:
             app = self._authenticate(token)
-            if method.startswith(OPERATOR_PREFIXES):
+            if method.startswith(OPERATOR_PREFIXES) or method in OPERATOR_ONLY:
                 require(app is None, "PERMISSION_DENIED", "administrator credential required")
                 trace("dispatch", "dispatch.operator", method=method)
+                if method in OPERATOR_ONLY:
+                    return self.router["hardware"].health()
                 return self.admin.handle(method, params)
             trace("dispatch", "dispatch.app", method=method,
                   app=(app or {}).get("id"), user=(app or {}).get("user_id"),
@@ -358,7 +438,8 @@ class Core:
                         "embeddings": hasattr(self.runtime.backend, "embed"), "vector_search": "cosine-private",
                         "workflows": "checkpointed-declarative", "network": "service-scoped-GET-proxy",
                         "media": "simulator", "hardware_adapter": self.vehicle.name,
-                        "audio_engine": getattr(self.audio_device, "name", None) or "simulator",
+                        "hardware": self._hardware_support(),
+                        "audio_engine": self.perception.describe().get("audio.input") or "unavailable",
                         "model_packages": "install-load-unload-remove",
                         "npu_sessions": "lease-based",
                         "scheduling": "bounded-best-effort", "system_ota": False,
@@ -393,6 +474,15 @@ class Core:
                                             "backend": getattr(backend, "name", "unknown"),
                                             "model": getattr(backend, "model", "")}
         return view
+
+    def _hardware_support(self):
+        """Component availability for `system.support`; health counters stay admin-only."""
+        health = self.hal.health()
+        return {"protocol": health["protocol"], "profile": health["profile"],
+                "os": health["os"],
+                "components": {name: {key: value[key]
+                                      for key in ("provider", "status", "simulated")}
+                               for name, value in health["components"].items()}}
 
     def _app_call(self, app, method, params):
         """Route one application RPC. Invoked only with a server-resolved identity
@@ -430,13 +520,16 @@ class Core:
                 return self.router["network"].handle(app, method, params)
             if method.startswith("vehicle."):
                 return self.router["vehicle"].handle(app, method, params)
+            if method.startswith("hardware.") or method.startswith(
+                    ("gnss.", "map.", "motion.", "stream.")):
+                return self.router["hardware"].handle(app, method, params)
             if method.startswith("resource."):
                 return self.router["resource"].handle(app, method, params)
             if method.startswith(("ai.", "task.")):
                 return self.router["ai"].handle(app, method, params)
             if method.startswith("storage.") or method.startswith("object."):
                 return self.router["objects"].handle(app, method, params)
-            if method in ("audio.recognize", "audio.speak", "camera.analyze"):
+            if method.startswith(("audio.", "camera.")):
                 return self.router["sensing"].handle(app, method, params)
             if method == "artifact.get":
                 # Paging a spilled tool result back into the model context. Scoped to runs
@@ -602,7 +695,8 @@ class Core:
             # sweeper to have run, and the platform bus does not need the network
             # service. So one of them failing must not cost the others their turn.
             for sweep in (self.runtime.tick, self.sessions.tick, self.vector_index.tick,
-                          self.network.tick, self.platform.tick):
+                          self.network.tick, self.platform.tick,
+                          self.model_manager.evict_to_budget):
                 try:
                     sweep()
                 except Exception as error:

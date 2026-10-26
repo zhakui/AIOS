@@ -1,13 +1,15 @@
 # 13 — 媒体 Blob 与多模态生成
 
 本文件是 P2 阶段「媒体 blob 存储」「持久租约 generation」「多模态生成输入」三项能力的对外契约。
-对应实现：`aios/control/media.py`、`aios/models/tasks.py::_media_parts`、
+对应实现：`aios/services/media/media.py`、`aios/models/tasks.py::_media_parts`、
 `aios/models/backends.py`、`aios/control/broker.py::_next_generation`。
 
 `contracts/04-hardware.md` 明确禁止把原始 PCM、视频帧、张量通过本 JSON RPC 传输。
-**本契约不违反该约束**：一个 blob 是一张有界静态图，只上传一次，之后按 `media_id` 引用；
-没有帧流、没有连续缓冲、没有 DMA 传递。它要解决的是"模型调用能引用图片，而不必把字节
-在每次提示、检查点和事件日志里反复搬运"。
+**本契约不违反该约束**：一个 blob 是一张有界静态图或一段有界压缩音频，只上传一次，
+之后按 `media_id` 引用；没有帧流、没有连续缓冲、没有 DMA 传递。图片用于模型输入，
+压缩音频用于 `audio.play_media` 与硬件 ASR，两者都不把原始 PCM/视频帧放入 JSON。
+它要解决的是"模型调用能引用图片、播放器能引用音频，而不必把字节在每次提示、检查点和
+事件日志里反复搬运"。
 
 ---
 
@@ -29,15 +31,19 @@
 
 | 约束 | 值 | 错误码 |
 | --- | --- | --- |
-| mime 白名单 | `image/png` `image/jpeg` `image/webp` `image/gif` `image/bmp` | `INVALID_ARGUMENT` |
+| mime 白名单 | 图片：`image/png` `image/jpeg` `image/webp` `image/gif` `image/bmp`；压缩音频：`audio/mpeg` `audio/mp4` `audio/aac` `audio/ogg` `audio/opus` `audio/flac` | `INVALID_ARGUMENT` |
 | 单个 blob 体积 | ≤ `resources.media.max_blob_bytes`（默认 256 KiB，上限 4 MiB） | `QUOTA_EXCEEDED` |
 | 本 installation 总量 | ≤ `resources.media.quota_bytes`（默认 2 MiB） | `QUOTA_EXCEEDED` |
 | 空 blob | 拒绝 | `INVALID_ARGUMENT` |
 | base64 合法性 | `validate=True` 严格解码 | `INVALID_ARGUMENT` |
 | 未知字段 | 封闭参数集 | `UNSUPPORTED_FIELD` |
 
-mime 是白名单而非自由字符串：它正是告诉模型端点如何解释字节的信息，
+mime 是白名单而非自由字符串：它正是告诉消费方如何解释字节的信息，
 无法识别的类型会静默退化成"一段文本"。
+
+`ai.generate` 的 `media` 只接受 `image/*`；音频 blob 供 `audio.play_media` 与硬件 ASR
+使用，不会以 `image_url` 的形式发给模型。`audio/wav`、`audio/pcm` 等原始 PCM 容器
+不在白名单内——原始音频仍只能走 P4 的流式数据面，或经 `audio.recognize` 的既有入参。
 
 ### 2.2 RPC
 
@@ -121,7 +127,7 @@ double 计数 `state_bytes`。陈旧捕获的判定发生在解析时刻（§3�
 
 ## 5. 不变量
 
-1. **不是数据面**：无帧流、无共享内存、无 FD 传递；只有有界静态图 + 句柄。
+1. **不是数据面**：无帧流、无共享内存、无 FD 传递；只有有界静态图/压缩音频 + 句柄。
 2. **字节单向**：媒体字节不回传应用，只在模型请求中离开平台。
 3. **陈旧即拒**：租约撤销或被取代的采集，在进入模型前被拒绝。
 4. **能力必须声明**：`vision` 未声明即拒，不静默忽略图片。

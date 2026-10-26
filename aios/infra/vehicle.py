@@ -51,7 +51,18 @@ VSS_REGISTRY = {
                                     "unit": "Celsius", "min": 0, "max": 125},
 }
 
-__all__ = ["SIGNAL_PERMISSIONS", "VSS_REGISTRY", "VehicleAdapter"]
+# Writes are a separate, deliberately narrow contract. A readable signal is not writable
+# just because the adapter knows how; the platform names the exact signals an application
+# may actuate, the grant each one needs, and the range it accepts. Adding a row here is a
+# safety review, not a schema change. No raw CAN/UDS identifier ever crosses this boundary.
+WRITABLE_SIGNALS = {
+    "vehicle.climate.target_celsius": {
+        "permission": "vehicle.climate.write", "type": "number",
+        "minimum": 16, "maximum": 30, "unit": "Celsius",
+    },
+}
+
+__all__ = ["SIGNAL_PERMISSIONS", "VSS_REGISTRY", "WRITABLE_SIGNALS", "VehicleAdapter"]
 
 
 class VehicleAdapter(Protocol):

@@ -18,6 +18,10 @@ class Server(ThreadingHTTPServer):
     def __init__(self, address, core):
         self.core = core
         self.slots = threading.BoundedSemaphore(32)
+        # A stream holds an HTTP slot for its whole life. Four concurrent streams is
+        # enough for the console and leaves the other 28 slots for ordinary RPC, instead
+        # of letting four stalled clients turn into 32.
+        self.streams = threading.BoundedSemaphore(4)
         self.stopping = threading.Event()
         super().__init__(address, Handler)
         self.core.supervisor.endpoint = f"http://127.0.0.1:{self.server_port}"
@@ -50,6 +54,9 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "AIOS/0.1"
+    # The hardware data plane uses HTTP/1.1 chunked encoding. Every other response still
+    # carries a fixed Content-Length, so this does not change their framing.
+    protocol_version = "HTTP/1.1"
 
     def setup(self):
         super().setup()
@@ -82,6 +89,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._upload_package()
             if urllib.parse.urlsplit(self.path).path == "/v1/stream":
                 return self._stream()
+            if urllib.parse.urlsplit(self.path).path == "/v1/hardware/stream":
+                return self._hardware_stream()
             if self.path != "/v1/rpc":
                 raise AiosError("NOT_FOUND", "endpoint not found")
             if self.headers.get("Transfer-Encoding"):
@@ -150,10 +159,78 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             raise AiosError("INVALID_ARGUMENT", "invalid JSON body") from error
         from .stream import stream_response
-        # The stream writes frames for as long as the client stays connected - longer
-        # than the 10s read timeout in `setup()`, which is about reads, not writes.
-        self.connection.settimeout(None)
-        stream_response(self, self.server.core, auth[0][7:], body)
+        if not self.server.streams.acquire(blocking=False):
+            raise AiosError("RESOURCE_BUSY", "too many concurrent streams")
+        try:
+            # The stream writes frames for as long as the client stays connected - longer
+            # than the 10s read timeout in `setup()`, which is about reads, not writes.
+            self.connection.settimeout(None)
+            stream_response(self, self.server.core, auth[0][7:], body)
+        finally:
+            self.server.streams.release()
+
+    def _hardware_stream(self):
+        """POST /v1/hardware/stream: framed downlink, or chunked framed uplink.
+
+        Downlink sends a fixed JSON body and receives chunked AIOS frames. Uplink is
+        chunked in both directions: the first request chunk is that same JSON body, and
+        every later chunk is a frame (or a prefix of one). Authentication and the stream
+        bind happen before the 200, so a denied consumer gets ordinary JSON.
+        """
+        auth = self.headers.get_all("Authorization", [])
+        if len(auth) != 1 or not auth[0].startswith("Bearer "):
+            raise AiosError("UNAUTHENTICATED", "Bearer credential required")
+        if self.headers.get_content_type() != "application/json":
+            raise AiosError("INVALID_ARGUMENT", "Content-Type must be application/json")
+        from .stream import (hardware_stream_response, hardware_upload_response,
+                             read_http_chunk, MAX_UPLOAD_METADATA)
+        transfer = self.headers.get_all("Transfer-Encoding", [])
+        if transfer:
+            if len(transfer) != 1 or transfer[0].strip().lower() != "chunked":
+                raise AiosError("INVALID_ARGUMENT",
+                                "Transfer-Encoding must be chunked")
+            if not self.server.streams.acquire(blocking=False):
+                raise AiosError("RESOURCE_BUSY", "too many concurrent streams")
+            try:
+                self.connection.settimeout(None)
+                raw = read_http_chunk(self.rfile, MAX_UPLOAD_METADATA)
+                if raw is None:
+                    raise AiosError("INVALID_ARGUMENT", "stream metadata chunk is missing")
+                try:
+                    body = json.loads(raw)
+                except ValueError as error:
+                    raise AiosError("INVALID_ARGUMENT",
+                                    "stream metadata is not JSON") from error
+                if not isinstance(body, dict):
+                    raise AiosError("INVALID_ARGUMENT",
+                                    "stream metadata must be an object")
+                if body.get("direction") != "uplink":
+                    raise AiosError("INVALID_ARGUMENT",
+                                    "chunked streams are uplink only")
+                hardware_upload_response(self, self.server.core, auth[0][7:], body)
+            finally:
+                self.server.streams.release()
+            return
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not lengths[0].isdigit():
+            raise AiosError("INVALID_ARGUMENT", "one fixed Content-Length required")
+        length = int(lengths[0])
+        if not 0 <= length <= MAX_BODY:
+            raise AiosError("INVALID_ARGUMENT", "request body must be 0..1048576 bytes")
+        raw = self.rfile.read(length) if length else b""
+        try:
+            body = json.loads(raw) if raw else {}
+        except ValueError as error:
+            raise AiosError("INVALID_ARGUMENT", "invalid JSON body") from error
+        if not isinstance(body, dict):
+            raise AiosError("INVALID_ARGUMENT", "stream body must be an object")
+        if not self.server.streams.acquire(blocking=False):
+            raise AiosError("RESOURCE_BUSY", "too many concurrent streams")
+        try:
+            self.connection.settimeout(None)
+            hardware_stream_response(self, self.server.core, auth[0][7:], body)
+        finally:
+            self.server.streams.release()
 
     def _upload_package(self):
         auth = self.headers.get_all("Authorization", [])

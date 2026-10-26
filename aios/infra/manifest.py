@@ -9,12 +9,15 @@ PERMISSIONS = frozenset({
     "ai.generate", "ai.embed", "ai.session", "workflow.execute", "network.request",
     "vehicle.state.read", "vehicle.energy.read", "vehicle.location.read",
     "vehicle.climate.read", "vehicle.climate.write", "navigation.route.request",
-    "audio.speech.input", "audio.speech.output", "camera.semantic.read",
+    "audio.speech.input", "audio.speech.output", "audio.play", "audio.record",
+    "camera.semantic.read", "camera.frame.read",
+    "gnss.read", "map.read", "map.route", "motion.read", "network.link.read",
     "storage.private", "knowledge.read", "knowledge.write",
     "media.read", "media.write",
     "memory.read", "memory.write", "memory.share", "knowledge.share", "rag.read",
     "tool.read", "tool.register", "tool.invoke", "tool.share", "skill.read", "skill.register", "skill.run", "skill.share",
     "agent.read", "agent.register", "agent.run", "agent.share", "team.run", "mcp.call", "evaluation.run",
+    "code.execute",
     "dataset.read", "dataset.register", "dataset.share",
     "workflow.read", "workflow.register", "workflow.share", "team.read", "team.register", "team.share",
 })
@@ -49,6 +52,9 @@ RESOURCES = {
     "audio.input": ("audio.speech.input", 1),
     "audio.output": ("audio.speech.output", 1),
     "camera.semantic": ("camera.semantic.read", 2),
+    # A frame-capable camera is a separate, narrower tenancy from semantic analysis:
+    # capture/streaming must not become reachable merely because analysis was granted.
+    "camera.frame": ("camera.frame.read", 1),
     # The NPU session is the accelerator tenancy the AI resource kernel hands out
     # (ARC-023): a lease covers one resident model's serving context, the capacity
     # bounds how many contexts the accelerator juggles at once, and the deadline is
@@ -56,6 +62,22 @@ RESOURCES = {
     # manifest; the lease is what the broker knows about.
     "npu.session": ("ai.generate", 8),
 }
+# A hardware lease has one tenancy but more than one permission that can justify it.
+# Speech recognition and raw capture share the microphone; synthesis and media playback
+# share the speaker. Listing only the speech grant on the resource would make `audio.record`
+# a permission that cannot acquire the resource it is documented to authorize, and would
+# make `audio.play` unable to reach the speaker. The first entry stays the canonical
+# permission (published in `system.contracts`); the aliases are additional ways to pass
+# the same gate.
+RESOURCE_ALIASES = {
+    "audio.input": frozenset({"audio.record"}),
+    "audio.output": frozenset({"audio.play"}),
+}
+
+
+def resource_grants(resource):
+    """Every grant that may acquire a lease on `resource`."""
+    return frozenset({RESOURCES[resource][0]}) | RESOURCE_ALIASES.get(resource, frozenset())
 
 
 def fields(value, allowed, name):
@@ -115,11 +137,23 @@ def validate_manifest(manifest):
     fields(r, {"max_leases", "max_concurrent_tasks", "storage_quota_bytes", "inference",
                "storage", "network", "media", "memory_limit_mb", "cpu_quota_percent", "tasks_limit", "ai"}, "resources")
     ai = r.get("ai", {})
-    fields(ai, {"max_active_runs", "queue_limit", "model_calls", "tool_calls", "child_runs", "max_tokens", "timeout_ms", "state_bytes", "model_profiles", "auto_compact", "compact_keep_last", "max_schedules"}, "resources.ai")
+    fields(ai, {"max_active_runs", "queue_limit", "model_calls", "tool_calls", "child_runs", "max_tokens", "timeout_ms", "state_bytes", "model_profiles", "auto_compact", "compact_keep_last", "max_schedules", "memory_auto_capture"}, "resources.ai")
     if "auto_compact" in ai:
         require(isinstance(ai["auto_compact"], bool), "INVALID_ARGUMENT", "ai.auto_compact must be boolean")
     if "compact_keep_last" in ai:
         integer(ai["compact_keep_last"], "compact_keep_last", 1, 32)
+    capture = ai.get("memory_auto_capture", "off")
+    require(capture in ("off", "episode", "extract"), "INVALID_ARGUMENT",
+            "ai.memory_auto_capture must be off, episode or extract")
+    if capture != "off":
+        # Capture is a platform action taken on the application's behalf, so the app must
+        # have asked for the permissions it implies. Failing at install beats silently
+        # skipping capture on every run.
+        require("memory.write" in m["permissions"], "INVALID_ARGUMENT",
+                "ai.memory_auto_capture requires memory.write")
+    if capture == "extract":
+        require("ai.generate" in m["permissions"], "INVALID_ARGUMENT",
+                "ai.memory_auto_capture=extract requires ai.generate")
     require(isinstance(ai.get("model_profiles", []), list) and len(ai.get("model_profiles", [])) <= 16 and
             all(isinstance(p, str) and 0 < len(p) <= 128 for p in ai.get("model_profiles", [])), "INVALID_ARGUMENT", "invalid model profile allowlist")
     for key, default, low, high in (("max_active_runs", MAX_ACTIVE_RUNS, 1, MAX_ACTIVE_RUNS),

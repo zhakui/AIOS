@@ -40,7 +40,7 @@ DYNAMIC_REFERENCES = frozenset({
 LAYERS = {
     "infra": 0,
     "policy": 1,
-    "agent": 2, "models": 2, "services": 2,
+    "agent": 2, "models": 2, "services": 2, "hal": 2,
     "control": 3,
     # `simulator` is L3, not L4. It is not a protocol adapter the control plane must not
     # know about: it is the hardware side of the control plane's own boundary, and the
@@ -146,6 +146,26 @@ class LayeringTests(unittest.TestCase):
                 if target.split(".")[1:2] and target.split(".")[1] in domains:
                     sideways.append(relative.as_posix())
         self.assertEqual(sideways, [], "the simulator reaches into a domain package")
+
+    def test_the_hal_depends_only_on_infra(self):
+        """HAL is a device boundary, not a second control plane.
+
+        It may know the contracts and error model (`infra`), but not policy, the agent,
+        services, control, the simulator or the SDK. The simulator is injected from
+        `Core`, so a fake never becomes an import dependency of the real path.
+        """
+        allowed = {"infra"}
+        offenders = []
+        for path in sorted((ROOT / "hal").rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            relative = path.relative_to(ROOT)
+            for target in imports_of(path, relative):
+                parts = target.split(".")
+                if len(parts) >= 2 and parts[0] == "aios" and parts[1] in LAYERS \
+                        and parts[1] not in allowed and parts[1] != "hal":
+                    offenders.append("%s imports %s" % (relative.as_posix(), target))
+        self.assertEqual(offenders, [], "HAL reaches above infra")
 
     def _package_reach(self, layers):
         """For each package, the set of packages it imports that sit in `layers`."""
@@ -254,6 +274,41 @@ class LayeringTests(unittest.TestCase):
         step = (ROOT / "agent/runs/router.py").read_text(encoding="utf-8")
         self.assertIn("self.model_gateway.submit(", step)
         self.assertIn("self.model_gateway.get(", step)
+
+    def test_services_reaches_the_agent_only_at_named_seams(self):
+        """Two service modules may know the agent domain, and each has a reason.
+
+        `bus.py` is the composition root: it constructs the run engine, router, tools and
+        skills and hands them to every namespace. `extensions/extensions.py` compiles an
+        external asset into an agent definition, so it names the definition layer by
+        construction. Any *other* service importing `agent` would make the bus optional and
+        the dependency boundary a matter of habit rather than design. Shared constants
+        (`TERMINAL`, run-kind permissions) live in `infra` precisely so this list stays at
+        two.
+        """
+        allowed = {"services/bus.py", "services/extensions/extensions.py"}
+        offenders = []
+        for path in sorted((ROOT / "services").rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            relative = path.relative_to(ROOT)
+            for target in imports_of(path, relative):
+                if target == "aios.agent" or target.startswith("aios.agent."):
+                    if relative.as_posix() not in allowed:
+                        offenders.append(f"{relative.as_posix()} imports {target}")
+        self.assertEqual(offenders, [], "a service module reaches the agent domain directly")
+
+    def test_the_plan_executor_does_not_import_the_react_executor(self):
+        """Plan-and-Execute may be dispatched *from* ReAct; it may not call back into it.
+
+        The two executors used to import each other lazily so a planner fallback could jump
+        straight into `step_react`. The fallback is now a checkpoint flag read by
+        `agent.step_agent` on the next tick, which leaves `agent_plan.py` a leaf. An import
+        added here would quietly restore the cycle.
+        """
+        path = ROOT / "agent" / "runs" / "executors" / "agent_plan.py"
+        targets = imports_of(path, path.relative_to(ROOT))
+        self.assertNotIn("aios.agent.runs.executors.agent", targets)
 
     def test_every_layer_package_is_mapped(self):
         """A new top-level package is a new layer decision and must be classified."""

@@ -115,7 +115,8 @@ class FixtureBackend:
         for offset in range(0, len(text), 24):
             yield text[offset:offset + 24]
         # The consumer reads the reason off StopIteration; `for` would discard it.
-        return reason
+        # Same shape as the openai stream: the generator's value carries the usage too.
+        return {"finish_reason": reason, "usage": output.get("usage", {})}
 
     def agent_step(self, messages, tools, max_tokens, timeout, reasoning_effort=None):
         return {**self.generate_messages(messages, max_tokens, timeout), "tool_calls": []}
@@ -325,6 +326,7 @@ class OpenAICompatibleBackend:
                 # one backend instance serves every task, so a per-call answer has nowhere
                 # safe to live but the generator that produced it.
                 finish_reason = None
+                usage = {}
                 while True:
                     line = response.readline(65537)
                     require(line, "BACKEND_ERROR", "model stream ended without DONE")
@@ -341,10 +343,14 @@ class OpenAICompatibleBackend:
                         if not saw_content:
                             raise AiosError("MODEL_NO_CONTENT", self._no_content_message(
                                 max_tokens, reasoning=saw_reasoning, reasoning_tokens=reasoning_tokens))
-                        return finish_reason
+                        # The final chunk may carry the provider's token usage; a stream
+                        # that ends without one reports an empty dict, and the caller
+                        # meters by characters instead (see tasks.py).
+                        return {"finish_reason": finish_reason, "usage": usage}
                     item = json.loads(data)
-                    usage = item.get("usage")
-                    if isinstance(usage, dict):
+                    item_usage = item.get("usage")
+                    if isinstance(item_usage, dict):
+                        usage = item_usage
                         reasoning_tokens = max(reasoning_tokens, int(
                             (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0))
                     if not item.get("choices"):

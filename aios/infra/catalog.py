@@ -14,7 +14,8 @@ Dynamic constraints this catalog cannot express (per-signal vehicle permissions,
 leases, provider state, the original operation permission needed to read an old task)
 are still enforced on every call, exactly as contracts/05 "系统发现" requires.
 """
-from .manifest import PERMISSIONS, RESOURCES
+from .manifest import PERMISSIONS, RESOURCES, resource_grants
+from .vehicle import WRITABLE_SIGNALS
 
 NONE = "none"
 
@@ -91,6 +92,8 @@ METHODS = [
     method("vehicle.command.get", "vehicle.climate.write", ("command_id",), NONE),
     method("vehicle.vss_map", ("vehicle.state.read", "vehicle.energy.read"), (),
            "the COVESA VSS mapping of the platform signal vocabulary", "04"),
+    method("vehicle.write", "vehicle", ("signal", "value"),
+           "writes one whitelisted signal after range, policy and rate checks", "04"),
 
     # --- private storage and derived knowledge ---
     method("storage.put", "storage.private", ("key", "value"), "writes the caller's private JSON object"),
@@ -108,7 +111,7 @@ METHODS = [
 
     # --- media blobs ---
     method("media.put", "media.write", ("name", "mime", "content_base64"),
-           "stores a bounded still image; counts against the media quota", "13"),
+           "stores a bounded image or compressed audio clip; counts against the media quota", "13"),
     method("media.get", "media.read", ("media_id",), NONE, "13"),
     method("media.list", "media.read", (), "lists the installation's blobs", "13"),
     method("media.delete", "media.write", ("media_id",), "deletes an owned blob and frees quota", "13"),
@@ -129,6 +132,55 @@ METHODS = [
     method("network.cancel", "network.request", ("request_id",),
            "cancels an owned transfer; its worker keeps the slot until it exits", "05"),
     method("network.forget", "network.request", ("request_id",), "deletes an owned terminal transfer", "05"),
+    method("network.link", "network.link.read", (), NONE, "04"),
+
+    # --- hardware components (P3/P4) --------------------------------------
+    # Bounded operations and the control half of the data plane. Stream data itself is
+    # carried by POST /v1/hardware/stream; these methods only mint and release handles.
+    # All of them stay out of the Agent/Workflow tool table (see capabilities.py).
+    method("hardware.capabilities", None, (),
+           "the hardware operations this installation may call", "04"),
+    method("camera.capture", "camera.frame.read", ("lease_id",),
+           "captures one still and returns a media reference; needs a frame lease", "04"),
+    method("audio.capture", "audio.record", ("lease_id",),
+           "captures a bounded audio window; needs an input lease", "04"),
+    method("audio.play_media", ("audio.play", "media.read"), ("lease_id", "media_id"),
+           "plays one owned media blob; needs an output lease", "04"),
+    method("gnss.get", "gnss.read", (), NONE, "04"),
+    method("map.route", "map.route", ("destination",),
+           "requests a route; the provider's map data is not embedded", "04"),
+    method("map.search", "map.read", ("query",), NONE, "04"),
+    method("map.geocode", "map.read", ("address",), NONE, "04"),
+    method("map.reverse_geocode", "map.read", ("latitude", "longitude"), NONE, "04"),
+    method("motion.snapshot", "motion.read", (),
+           "returns one bounded window of motion samples", "04"),
+    method("camera.stream.start", "camera.frame.read", ("lease_id",),
+           "opens a bounded camera frame stream; needs a live frame lease", "04"),
+    method("camera.stream.stop", "camera.frame.read", ("stream_id",),
+           "ends a camera stream and releases its provider handle", "04"),
+    method("audio.recorder.start", "audio.record", ("lease_id",),
+           "opens a bounded recorder; needs a live input lease", "04"),
+    method("audio.recorder.stop", "audio.record", ("stream_id",),
+           "ends a recorder; retain=true stores an Opus blob", "04"),
+    method("audio.player.open", "audio.play", ("lease_id", "source"),
+           "opens a media or upload player; needs an output lease", "04"),
+    method("audio.player.play", "audio.play", ("player_id",), NONE, "04"),
+    method("audio.player.pause", "audio.play", ("player_id",), NONE, "04"),
+    method("audio.player.stop", "audio.play", ("player_id",), NONE, "04"),
+    method("audio.player.seek", "audio.play", ("player_id", "position_ms"), NONE, "04"),
+    method("audio.player.volume", "audio.play", ("player_id", "volume"), NONE, "04"),
+    method("audio.player.close", "audio.play", ("player_id",), NONE, "04"),
+    method("gnss.subscribe", "gnss.read", (),
+           "opens a downlink subscription; no lease, sampled at interval_ms", "04"),
+    method("gnss.unsubscribe", "gnss.read", ("stream_id",), NONE, "04"),
+    method("motion.subscribe", "motion.read", (),
+           "opens a downlink motion subscription; sampled at interval_ms", "04"),
+    method("motion.unsubscribe", "motion.read", ("stream_id",), NONE, "04"),
+    method("network.link.subscribe", "network.link.read", (),
+           "opens a downlink link-state subscription", "04"),
+    method("network.link.unsubscribe", "network.link.read", ("stream_id",), NONE, "04"),
+    method("stream.stats", None, ("stream_id",),
+           "delivered/dropped/bytes/latency for an owned stream", "04"),
 
     # --- events ---
     method("events.poll", None, (), "advances the caller's cursor"),
@@ -306,6 +358,10 @@ for _name in (
     "admin.model.package.install", "admin.model.package.list", "admin.model.package.remove",
     "admin.model.instance.load", "admin.model.instance.unload", "admin.model.instance.status",
     "simulator.vehicle.set", "simulator.command.confirm", "simulator.media.set",
+    # Hardware health is a diagnostic, not an application capability. It deliberately
+    # keeps the `hardware.*` family name so it sits beside capabilities in documentation,
+    # but the dispatcher requires the administrator credential, like the prefixes above.
+    "hardware.health",
 ):
     METHODS.append(method(_name, None, (),
                           "operator-only: requires the administrator credential", "02"))
@@ -315,11 +371,17 @@ METHOD_INDEX = {entry["name"]: entry for entry in METHODS}
 # caller that is not entitled to it: an installation token may not reach `admin.` or
 # `simulator.`, whatever the catalog says about its permission.
 OPERATOR_PREFIXES = ("admin.", "simulator.")
+# Operator-only names outside the two prefixes. `hardware.health` is documented beside
+# `hardware.capabilities`, so renaming it into the admin namespace would make the
+# hardware surface read as if applications could fetch it.
+OPERATOR_ONLY = frozenset({"hardware.health"})
 
 # Vehicle read methods are described against any vehicle read grant: one method can map to
 # several signal permissions (contracts/02), so the kernel narrows them to `signals`.
 VEHICLE_READ_GRANTS = frozenset({p for p in PERMISSIONS if p.startswith("vehicle.") and p.endswith(".read")})
 VEHICLE_READ_METHODS = frozenset({"vehicle.read", "vehicle.subscribe", "vehicle.unsubscribe"})
+VEHICLE_WRITE_METHODS = frozenset({"vehicle.write"})
+VEHICLE_WRITE_GRANTS = frozenset(spec["permission"] for spec in WRITABLE_SIGNALS.values())
 
 CONTRACTS = (
     "01-application.md", "02-capability.md", "03-resource.md", "04-hardware.md",
@@ -349,11 +411,13 @@ def _permits(entry, grants):
         return True
     if entry["name"] in VEHICLE_READ_METHODS:
         return bool(grants & VEHICLE_READ_GRANTS)
+    if entry["name"] in VEHICLE_WRITE_METHODS:
+        return bool(grants & VEHICLE_WRITE_GRANTS)
     if "vehicle" in required:
         # per-signal permission: shown when any vehicle read grant is held
         return bool(grants & VEHICLE_READ_GRANTS)
     if "resource" in required:
-        return bool(grants & {value[0] for value in RESOURCES.values()})
+        return bool(grants & {grant for name in RESOURCES for grant in resource_grants(name)})
     if "schedule.kind" in required or "run.kind" in required:
         return bool(grants & set(RUN_KIND_PERMISSIONS.values()))
     if any(permission.startswith("capability.") for permission in required):
@@ -371,7 +435,13 @@ def describe(grants):
     read methods and then appends the exported capabilities the caller may invoke.
     """
     grants = set(grants or ())
-    return [dict(entry) for entry in METHODS if _permits(entry, grants)]
+    # `METHODS` also names the operator plane so `system.contracts` can describe the whole
+    # surface. Discovery must not hand those names to an installation: an operator method
+    # with no permission would otherwise pass `_permits` and appear app-callable.
+    return [dict(entry) for entry in METHODS
+            if not entry["name"].startswith(OPERATOR_PREFIXES)
+            and entry["name"] not in OPERATOR_ONLY
+            and _permits(entry, grants)]
 
 
 def contract_info():

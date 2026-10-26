@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -28,6 +29,11 @@ class Network:
         self.resolve_app = resolve_app
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="aios-network")
         self.active = {}
+        # Two tickers can exist: the Core scheduler and `submit`'s immediate start.
+        # Without this lock both read the same queued row, both reserve its response
+        # budget, and both submit the same transfer. The second reservation is never
+        # refunded because `active` holds only one entry per id.
+        self._tick_lock = threading.Lock()
         self.online = True
         row = store.db.execute("SELECT value FROM meta WHERE key='network.services'").fetchone()
         self.services = json.loads(row[0]) if row else {}
@@ -178,6 +184,10 @@ class Network:
         self.store.db.execute("DELETE FROM network_usage WHERE period<?", (cutoff,))
 
     def tick(self):
+        with self._tick_lock:
+            self._tick_locked()
+
+    def _tick_locked(self):
         self._expire_queue()
         self._collect_usage()
         for request_id, info in list(self.active.items()):
@@ -244,10 +254,14 @@ class Network:
 
     def _execute(self, request_id, params, config, limit):
         used = 0
+        result = None
+        failure = None
+        outcome = "succeeded"
         try:
             with self.store.lock:
                 row = self.store.db.execute("SELECT state FROM transfers WHERE id=?", (request_id,)).fetchone()
                 if row is None or row[0] != "running":
+                    outcome = "cancelled"
                     return
                 deadline = self.active[request_id]["deadline"]
             # Percent-encode non-ASCII in the path: real services (geocoding, search)
@@ -289,15 +303,9 @@ class Network:
                         f"'{params['path'][:120]}'")
                 result = {"status": response.status, "body": raw.decode("utf-8"),
                           "content_type": response.headers.get("Content-Type", ""), "bytes": len(raw)}
-            with self.store.lock:
-                self.store.db.execute("UPDATE transfers SET state='succeeded',response=? WHERE id=? AND state='running'", (encode(result), request_id))
         except Exception as error:
             failure = error.as_dict() if isinstance(error, AiosError) else {"code": "NETWORK_ERROR", "message": "service request failed"}
-            with self.store.lock:
-                self.store.db.execute("UPDATE transfers SET state='failed',error=? WHERE id=? AND state='running'", (encode(failure), request_id))
-                outcome = "failed"
-        else:
-            outcome = "succeeded"
+            outcome = "failed"
         finally:
             with self.store.lock:
                 # `pop` with a default.
@@ -316,9 +324,20 @@ class Network:
                         self.store.db.execute(
                             "UPDATE network_usage SET failed=failed+1 WHERE app_id=? AND user_id=? AND period=?",
                             (info["app_id"], info["user_id"], info["period"]))
-                    if self.store.db.execute("SELECT 1 FROM transfers WHERE id=?", (request_id,)).fetchone():
-                        self.store.event("network.finished", {"request_id": request_id, "outcome": outcome},
-                                         info["app_id"], info["user_id"])
+                # The terminal transfer state is written *after* the reservation is
+                # reconciled, in the same critical section. Setting it before the
+                # refund let a caller observe "succeeded" while `network.status` still
+                # included the reservation, so a drain loop could overdraw the budget.
+                if outcome == "succeeded":
+                    self.store.db.execute("UPDATE transfers SET state='succeeded',response=? WHERE id=? AND state='running'",
+                                          (encode(result), request_id))
+                elif outcome == "failed":
+                    self.store.db.execute("UPDATE transfers SET state='failed',error=? WHERE id=? AND state='running'",
+                                          (encode(failure), request_id))
+                if info is not None and self.store.db.execute(
+                        "SELECT 1 FROM transfers WHERE id=?", (request_id,)).fetchone():
+                    self.store.event("network.finished", {"request_id": request_id, "outcome": outcome},
+                                     info["app_id"], info["user_id"])
                 # A missing entry means the request was cancelled and accounted for
                 # elsewhere: there is nothing left to refund and nothing left to
                 # report against. It is not an error - and it is deliberately not a

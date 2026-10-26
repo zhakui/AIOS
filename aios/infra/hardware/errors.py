@@ -1,0 +1,24 @@
+"""Error codes at the hardware boundary.
+
+The gate already owns permission, lease and admission errors. These are the failures a
+provider can add on top of them, and they are separate so a caller can tell "you may not"
+from "the device did not answer".
+"""
+
+COMPONENT_UNAVAILABLE = "COMPONENT_UNAVAILABLE"
+PROVIDER_FAILED = "PROVIDER_FAILED"
+PROVIDER_TIMEOUT = "PROVIDER_TIMEOUT"
+PROTOCOL_MISMATCH = "PROTOCOL_MISMATCH"
+STALE_DATA = "STALE_DATA"
+RATE_LIMITED = "RATE_LIMITED"
+STREAM_CLOSED = "STREAM_CLOSED"
+STREAM_OVERFLOW = "STREAM_OVERFLOW"
+
+ERROR_CODES = frozenset({
+    COMPONENT_UNAVAILABLE, PROVIDER_FAILED, PROVIDER_TIMEOUT, PROTOCOL_MISMATCH,
+    STALE_DATA, RATE_LIMITED, STREAM_CLOSED, STREAM_OVERFLOW,
+})
+
+__all__ = ["COMPONENT_UNAVAILABLE", "ERROR_CODES", "PROVIDER_FAILED", "PROVIDER_TIMEOUT",
+           "PROTOCOL_MISMATCH", "RATE_LIMITED", "STALE_DATA", "STREAM_CLOSED",
+           "STREAM_OVERFLOW"]

@@ -132,11 +132,107 @@ class ModelPackageTests(unittest.TestCase):
         result = self.core.dispatch(ADMIN, "admin.model.instance.unload", {"model": "qwen3b", "force": True})
         self.assertEqual(result["state"], "unloaded")
 
+    def test_submit_refuses_an_unresident_bound_profile(self):
+        # A profile registered against a loaded instance's engine is residency-bound
+        # (DDS-056): unload the instance and the profile must refuse to serve, naming
+        # the load path, instead of silently falling through to whatever else resolves.
+        self.install(self.bundle())
+        self.core.dispatch(ADMIN, "admin.model.instance.load", {"model": "qwen3b", "level": "background"})
+        # The kernel stamps the instance's engine (`instance_of=qwen3b`); a profile bound
+        # to that engine is registered over the very backend object the load path built.
+        bound = [b for b in self.core.runtime.backends.values()
+                 if getattr(b, "instance_of", None) == "qwen3b"]
+        self.assertEqual(len(bound), 1)
+        self.core.runtime.profiles.register("resident-profile", bound[0], "generation")
+        self.core.model_manager.unload("qwen3b")
+        with self.assertRaises(AiosError) as caught:
+            self.core.runtime.select_backend("resident-profile")
+        self.assertEqual(caught.exception.code, "MODEL_NOT_RESIDENT")
+        # Resident again: the same profile serves again.
+        self.core.dispatch(ADMIN, "admin.model.instance.load", {"model": "qwen3b", "level": "background"})
+        self.assertIs(self.core.runtime.select_backend("resident-profile"), bound[0])
+
+    def test_unload_of_a_serving_model_requires_force(self):
+        # A task mid-call on this engine holds the residency: a plain unload is refused
+        # with the count named; force stays the operator's decision (DDS-056).
+        from tests.test_core import manifest
+        installed = self.core.dispatch(ADMIN, "admin.apps.install",
+                                       {"manifest": manifest(), "grants": manifest()["permissions"]})
+        token = installed["token"]
+        self.core.dispatch(token, "app.transition", {"state": "foreground"})
+        self.install(self.bundle())
+        self.core.dispatch(ADMIN, "admin.model.instance.load", {"model": "qwen3b", "level": "background"})
+        # Point the boot backend at the resident instance so the task's calls ride it.
+        task = self.core.dispatch(token, "ai.generate", {"prompt": "hi", "idempotency_key": "u1"})
+        self.core.model_manager.in_flight = lambda model: 1 if model == "qwen3b" else 0
+        with self.assertRaises(AiosError) as caught:
+            self.core.dispatch(ADMIN, "admin.model.instance.unload", {"model": "qwen3b"})
+        self.assertEqual(caught.exception.code, "INVALID_STATE")
+        self.assertIn("1 active task", caught.exception.message)
+        self.core.dispatch(ADMIN, "admin.model.instance.unload", {"model": "qwen3b", "force": True})
+        self.assertEqual(self.core.model_manager.status("qwen3b")["state"], "unloaded")
+        self.core.dispatch(token, "task.cancel", {"task_id": task["id"]})
+
+    def test_model_package_limit_is_not_the_app_limit(self):
+        # App packages and model packages share a format, not a size class (DDS-059):
+        # the app ceiling stays 16 MiB, the model ceiling is its own decision, and a
+        # model blob larger than an app payload is legal at pack time.
+        from aios.infra.package.bundle import MAX_PACKAGE, MAX_MODEL_PACKAGE
+        self.assertGreater(MAX_MODEL_PACKAGE, MAX_PACKAGE)
+        blob = b"x" * (MAX_PACKAGE + 1)
+        source = self.home / "src-big"
+        (source / "blobs").mkdir(parents=True, exist_ok=True)
+        (source / "blobs" / "weights.bin").write_bytes(blob)
+        (source / "model-package.json").write_text(json.dumps(tiny_manifest("bigmodel", blob=blob)),
+                                                   encoding="utf-8")
+        destination = self.home / "big.mpackage"
+        pack_model(source, destination, self.keys["private_key"])
+        self.assertTrue(destination.exists())
+
     def test_system_support_reports_the_resource_kernel(self):
         support = self.core.dispatch(ADMIN, "system.support", {})
         self.assertEqual(support["model_packages"], "install-load-unload-remove")
         self.assertEqual(support["npu_sessions"], "lease-based")
         self.assertEqual(support["audio_engine"], "simulator")
+
+    def test_load_acquires_a_npu_session_lease(self):
+        # `npu.session` was a declared category nobody acquired (DDS-057): a load is now
+        # one accelerator tenancy, held until unload or eviction.
+        from aios.models.local_backend import InlineLocalBackend
+        self.core.model_manager.load("m", InlineLocalBackend(revision="m"))
+        leases = [l for l in self.core.broker.leases.values() if l.resource == "npu.session"]
+        self.assertEqual(len(leases), 1)
+        self.core.model_manager.unload("m")
+        leases = [l for l in self.core.broker.leases.values() if l.resource == "npu.session"]
+        self.assertEqual(len(leases), 0)
+
+    def test_exhausted_npu_sessions_refuse_load(self):
+        # The ninth concurrent accelerator context is refused (capacity 8), and the
+        # refusal names the resource rather than pretending the budget is the reason.
+        from aios.models.local_backend import InlineLocalBackend
+        import aios.infra.manifest as manifest_module
+        capacity = manifest_module.RESOURCES["npu.session"][1]
+        for i in range(capacity):
+            self.core.model_manager.load("m%d" % i, InlineLocalBackend(revision="m%d" % i,
+                                                                       resident_bytes=1024))
+        with self.assertRaises(AiosError) as caught:
+            self.core.model_manager.load("overflow", InlineLocalBackend(revision="overflow",
+                                                                        resident_bytes=1024))
+        self.assertEqual(caught.exception.code, "RESOURCE_BUSY")
+        self.assertEqual(self.core.model_manager.status("overflow")["state"], "unloaded")
+        self.assertIn("no accelerator session", self.core.model_manager.status("overflow")["error"])
+
+    def test_runtime_budget_shrink_drives_tick_eviction(self):
+        # `evict_to_budget` had zero call sites (DDS-058): shrinking the budget under a
+        # resident instance must evict on the next tick pass, not only at load time.
+        from aios.models.local_backend import InlineLocalBackend
+        self.core.model_manager.load("m", InlineLocalBackend(revision="m", resident_bytes=256 * 1024 * 1024))
+        self.assertEqual(self.core.model_manager.status("m")["state"], "loaded")
+        self.core.model_manager.set_budget(64 * 1024 * 1024)
+        evicted = self.core.model_manager.evict_to_budget()
+        self.assertEqual(evicted, 1)
+        self.assertEqual(self.core.model_manager.status("m")["state"], "unloaded")
+        self.assertEqual(self.core.model_manager.status("m")["error"], "evicted by residency budget")
 
 
 class LocalBackendTests(unittest.TestCase):

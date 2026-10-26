@@ -4,20 +4,34 @@ Park BEFORE camera work; no background work below 20% charge. These are not rout
 concerns, but they are the admission rules that decide whether a request may reach
 the vehicle at all, so they live beside the dispatcher that applies them.
 """
+import math
+import time
+
 from ...infra.database.store import encode
 from ...infra.errors import AiosError, require, text
+from ...infra.hardware import reading
 from ...infra.trace import trace
-from ...infra.vehicle import VSS_REGISTRY
+from ...infra.vehicle import VSS_REGISTRY, WRITABLE_SIGNALS
+
+# A direct write is an actuation, not a request. One per signal per second keeps a
+# misbehaving loop from hammering a bus; a caller that needs a ramp belongs in the
+# vehicle's own controller, not in a stream of RPCs.
+WRITE_INTERVAL_S = 1.0
 
 
 class VehicleRouter:
     def __init__(self, core):
         self.core = core
+        self._last_write = {}
 
     def admit(self, resource, profile):
         require(self.vehicle_value("vehicle.state.ignition"), "STATE_RESTRICTED", "vehicle is sleeping")
-        require(not (resource == "camera.semantic" and self.vehicle_value("vehicle.state.speed_kph") > 0),
-                "STATE_RESTRICTED", "reference camera policy requires parked vehicle")
+        # Camera work - semantic or raw frames - is refused while moving. The policy
+        # predates the frame lease; applying it only to `camera.semantic` would let a
+        # capture route around the safety rule that made analysis require a parked car.
+        require(not (isinstance(resource, str) and resource.startswith("camera.") and
+                     self.vehicle_value("vehicle.state.speed_kph") > 0),
+                "STATE_RESTRICTED", "camera policy requires parked vehicle")
         require(not (profile in ("background", "idle") and self.vehicle_value("vehicle.energy.battery_percent") < 20),
                 "STATE_RESTRICTED", "background work disabled at low battery")
         # Thermal gate (DDS-049): above the configured SoC temperature no new admission
@@ -77,6 +91,8 @@ class VehicleRouter:
             for permission in ("vehicle.state.read", "vehicle.energy.read"):
                 self.core._permit(app, permission)
             return {"mapping": VSS_REGISTRY, "spec": "COVESA VSS", "adapter": self.core.vehicle.name}
+        if method == "vehicle.write":
+            return self._write(app, params)
         if method == "vehicle.climate.submit":
             self.core._permit(app, "vehicle.climate.write")
             require(self.vehicle_value("vehicle.state.ignition"), "STATE_RESTRICTED", "ignition is off")
@@ -90,6 +106,70 @@ class VehicleRouter:
         require(self.core.command_owners.get(command_id) == (app["id"], app["user_id"]),
                 "NOT_FOUND", "command not found")
         return self.core.vehicle.command(command_id)
+
+    def _write(self, app, params):
+        """Write one whitelisted signal and require the provider to confirm it."""
+        signal = text(params.get("signal"), "signal", 128)
+        spec = WRITABLE_SIGNALS.get(signal)
+        # The table, not the adapter, decides what an application may actuate. An adapter
+        # that happens to expose `update` or a CAN handle is not an authorization.
+        require(spec is not None, "NOT_FOUND", "signal is not writable")
+        self.core._permit(app, spec["permission"])
+        require(app["state"] == "foreground", "INVALID_STATE",
+                "vehicle writes require a foreground application")
+        value = params.get("value")
+        require(type(value) in (int, float) and math.isfinite(value) and
+                spec["minimum"] <= value <= spec["maximum"], "INVALID_ARGUMENT",
+                "value must be a number in [%s, %s] for %s"
+                % (spec["minimum"], spec["maximum"], signal))
+        self.admit("vehicle.write", "foreground")
+        key = (app["id"], signal)
+        now = time.monotonic()
+        last = self._last_write.get(key)
+        require(last is None or now - last >= WRITE_INTERVAL_S, "RATE_LIMITED",
+                "signal was written too recently")
+        provider = self.core.hal.provider("vehicle")
+        require(provider is not None, "COMPONENT_UNAVAILABLE",
+                "vehicle unavailable: no provider is registered")
+        try:
+            raw = self.core.hal.call("vehicle", "write", signal, value, timeout_ms=10000)
+        except AiosError:
+            raise
+        result = self._write_reading(provider, signal, value, raw)
+        self._last_write[key] = now
+        self.core.store.event("vehicle.write",
+                              {"signal": signal, "value": result["data"]["value"],
+                               "quality": result["quality"],
+                               "simulated": result["simulated"]},
+                              app["id"], app["user_id"])
+        return result
+
+    def _write_reading(self, provider, signal, value, raw):
+        """Normalize a provider write answer and require it to confirm the requested value.
+
+        A new provider implements the reading contract. Legacy adapters return their old
+        `{signal, value, timestamp, quality, adapter}` shape; that is wrapped here so the
+        new method has one shape for every caller without changing `vehicle.read`.
+        """
+        if isinstance(raw, dict) and "component" in raw:
+            result = self.core.router["hardware"].checked("vehicle", provider, raw)
+            reported = result["data"].get("value")
+        else:
+            require(isinstance(raw, dict) and "value" in raw, "PROVIDER_FAILED",
+                    "vehicle provider did not return a confirmed value")
+            reported = raw["value"]
+            simulated = bool(getattr(provider, "simulated", False))
+            result = reading("vehicle", getattr(provider, "name", "unknown"),
+                             {"signal": signal, "value": reported},
+                             int(time.time() * 1000),
+                             quality="simulated" if simulated else "valid",
+                             simulated=simulated)
+        confirmed = (isinstance(reported, (int, float)) and
+                     not isinstance(reported, bool) and math.isfinite(reported) and
+                     abs(reported - value) < 1e-9)
+        require(confirmed, "PROVIDER_FAILED",
+                "vehicle provider did not confirm the written value")
+        return result
 
     def poll(self):
         rows = self.core.store.db.execute("SELECT * FROM subscriptions").fetchall()

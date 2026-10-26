@@ -24,6 +24,7 @@ from ..models.gateway import InProcessModelGateway
 from ..policy import Assets, permit
 from .evaluation.evaluation import Evaluations
 from .extensions.extensions import Extensions
+from .isolate.code import CodeSandbox
 from .knowledge.documents import Documents
 from .learning import Learning
 from .mcp import MCP
@@ -49,6 +50,9 @@ class Bus:
         self.model_gateway = model_gateway or InProcessModelGateway(core.runtime)
         self.memory = Memory(self)
         self.documents = Documents(self)
+        # The controlled-code boundary is wired here so the Agent layer reaches it through
+        # `platform.code` at runtime, never by importing a service (tests/test_layering.py).
+        self.code = CodeSandbox()
         self.tools = Tools(self)
         self.skills = Skills(self)
         self.mcp = MCP(self)
@@ -104,6 +108,7 @@ class Bus:
     def workflow_validator(self, definition):
         from ..agent.definitions import dag
         dag(definition)
+        self.tools.validate_workflow(definition)
         return definition
 
     @staticmethod
@@ -236,7 +241,7 @@ class Bus:
                 self.assets.row(app, kind, params[kind + "_id"])
         else:
             require(kind == "workflow" and isinstance(params.get("definition"), dict), "INVALID_ARGUMENT", "registered asset ID required")
-            definitions.dag(params["definition"])
+            self.workflow_validator(params["definition"])
         return self.runs.submit(app, kind, params)
 
     def _mcp(self, app, method, params):
@@ -287,7 +292,7 @@ class Bus:
         # The alias maps onto the same table, permissions and validator as `tool`.
         kind = "tool" if kind == "callable" else kind
         validator = {"tool": self.tools.validate, "skill": self.skills.validate, "agent": definitions.agent,
-                     "workflow": definitions.dag, "team": definitions.team,
+                     "workflow": self.workflow_validator, "team": definitions.team,
                      "dataset": definitions.dataset}[kind]
         if action == "register":
             definition = self._compile_definition(app, kind, params)

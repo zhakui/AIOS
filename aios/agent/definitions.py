@@ -14,7 +14,8 @@ def agent(definition):
     allowed = {"description", "instructions", "system_md", "system_prompt", "prompt_provenance",
                "guardrails", "hooks", "approval_required", "tools", "skills", "workflows", "knowledge",
                "memory", "model_profile", "model_category", "max_steps", "input_schema",
-               "output_schema", "permissions", "reasoning_effort", "budget_directives"}
+               "output_schema", "permissions", "reasoning_effort", "budget_directives",
+               "strategy", "max_plan_steps", "max_replan", "max_reflections", "context"}
     require(set(definition) <= allowed, "INVALID_ARGUMENT", "unknown Agent field")
     validate_guardrails(definition.get("guardrails"))
     Hooks.validate(definition.get("hooks"))
@@ -38,6 +39,25 @@ def agent(definition):
     if "system_prompt" in definition:
         text(definition["system_prompt"], "system_prompt", 16384)
     integer(definition.get("max_steps", 8), "max_steps", 1, 32)
+    strategy = definition.get("strategy", "react")
+    require(strategy in ("react", "plan_execute"), "INVALID_ARGUMENT",
+            "strategy must be react or plan_execute")
+    plan_fields = {"max_plan_steps", "max_replan", "max_reflections"}
+    if strategy != "plan_execute":
+        require(not (plan_fields & set(definition)), "INVALID_ARGUMENT",
+                "plan fields require strategy=plan_execute")
+    if "max_plan_steps" in definition:
+        integer(definition["max_plan_steps"], "max_plan_steps", 1, 16)
+    if "max_replan" in definition:
+        integer(definition["max_replan"], "max_replan", 0, 4)
+    if "max_reflections" in definition:
+        integer(definition["max_reflections"], "max_reflections", 0, 8)
+    # In-loop context compaction applies to both strategies. It governs how much tool
+    # history the live run keeps; it never rewrites the session's durable transcript.
+    context = definition.get("context", {})
+    require(isinstance(context, dict) and set(context) <= {"keep_last"}, "INVALID_ARGUMENT",
+            "unsupported context fields")
+    integer(context.get("keep_last", 8), "context.keep_last", 2, 32)
     for field in ("tools", "skills", "workflows", "knowledge"):
         require(isinstance(definition.get(field, []), list) and len(definition.get(field, [])) <= 16 and all(isinstance(v, str) and 0 < len(v) <= 128 for v in definition.get(field, [])), "INVALID_ARGUMENT", "invalid Agent " + field)
     require(definition.get("memory", "none") in ("none", "read"), "INVALID_ARGUMENT", "memory policy must be none/read; writes require explicit tools")
