@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="AIOS SDK network 接口文档">
+<title>network.* 受管网络 · AIOS 0.3.0</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="mark">A</span> AIOS 文档</a>
+  <nav>
+    <a href="../index.html">目录</a>
+    <a href="../deployment.html">部署说明书</a>
+    <a href="../sdk/index.html">SDK 接口</a>
+  </nav>
+  <span class="version">v0.3.0</span>
+</header>
+<main>
+<div class="docs-layout">
+  <aside class="sidebar">
+    <p class="eyebrow">SDK 命名空间</p>
+    <nav class="ns-nav"><a class="" href="system.html"><code>system</code><span>系统与发现</span></a><a class="" href="app.html"><code>app</code><span>应用与生命周期</span></a><a class="" href="capabilities.html"><code>capabilities</code><span>能力发现与导出</span></a><a class="" href="resource.html"><code>resource</code><span>资源租约</span></a><a class="" href="ai.html"><code>ai</code><span>模型任务</span></a><a class="" href="task.html"><code>task</code><span>模型任务状态</span></a><a class="" href="vehicle.html"><code>vehicle</code><span>车辆信号</span></a><a class="" href="camera.html"><code>camera</code><span>摄像头</span></a><a class="" href="audio.html"><code>audio</code><span>音频</span></a><a class="" href="gnss.html"><code>gnss</code><span>定位</span></a><a class="" href="motion.html"><code>motion</code><span>运动传感器</span></a><a class="" href="map.html"><code>map</code><span>地图</span></a><a class="current" href="network.html"><code>network</code><span>受管网络</span></a><a class="" href="stream.html"><code>stream</code><span>流统计</span></a><a class="" href="memory.html"><code>memory</code><span>记忆</span></a><a class="" href="knowledge.html"><code>knowledge</code><span>知识库</span></a><a class="" href="rag.html"><code>rag</code><span>检索增强</span></a><a class="" href="tool.html"><code>tool</code><span>工具（过渡别名）</span></a><a class="" href="callable.html"><code>callable</code><span>可调用资产</span></a><a class="" href="skill.html"><code>skill</code><span>技能</span></a><a class="" href="agent.html"><code>agent</code><span>Agent</span></a><a class="" href="team.html"><code>team</code><span>多 Agent 团队</span></a><a class="" href="workflow.html"><code>workflow</code><span>工作流</span></a><a class="" href="run.html"><code>run</code><span>运行</span></a><a class="" href="session.html"><code>session</code><span>会话</span></a><a class="" href="mcp.html"><code>mcp</code><span>MCP</span></a><a class="" href="context.html"><code>context</code><span>上下文组装</span></a><a class="" href="evaluation.html"><code>evaluation</code><span>评测</span></a><a class="" href="dataset.html"><code>dataset</code><span>数据集</span></a><a class="" href="artifact.html"><code>artifact</code><span>工具结果产物</span></a><a class="" href="media.html"><code>media</code><span>媒体 Blob</span></a><a class="" href="schedule.html"><code>schedule</code><span>周期调度</span></a><a class="" href="storage.html"><code>storage</code><span>私有对象</span></a><a class="" href="object.html"><code>object</code><span>私有对象检索</span></a><a class="" href="learning.html"><code>learning</code><span>学习信号</span></a><a class="" href="hardware.html"><code>hardware</code><span>硬件发现</span></a><a class="" href="events.html"><code>events</code><span>事件游标</span></a><a class="" href="admin.html"><code>admin</code><span>运维接口（仅管理员）</span></a><a class="" href="simulator.html"><code>simulator</code><span>模拟器（仅管理员/仅开发）</span></a></nav>
+  </aside>
+  <div class="content">
+    <p class="breadcrumb"><a href="../index.html">目录</a> /
+      <a href="../sdk/index.html">SDK</a> / <code>network.*</code></p>
+    <div class="hero compact">
+      <p class="eyebrow">network.*</p>
+      <h1>受管网络</h1>
+      <p>只允许对管理员配置且安装已声明的服务发起 GET；请求数和响应字节都计入每日预算。</p>
+      <p class="muted">8 个方法。每个方法都提供 Python、Java、Rust 示例。</p>
+    </div>
+    
+    <details class="page-toc" open>
+      <summary>本页方法</summary>
+      <ol><li><a href="#method-network.cancel"><code>network.cancel</code></a></li><li><a href="#method-network.forget"><code>network.forget</code></a></li><li><a href="#method-network.get"><code>network.get</code></a></li><li><a href="#method-network.link"><code>network.link</code></a></li><li><a href="#method-network.link.subscribe"><code>network.link.subscribe</code></a></li><li><a href="#method-network.link.unsubscribe"><code>network.link.unsubscribe</code></a></li><li><a href="#method-network.request"><code>network.request</code></a></li><li><a href="#method-network.status"><code>network.status</code></a></li></ol>
+    </details>
+    
+<article class="method" id="method-network.cancel" data-method="network.cancel">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-network.cancel">#</a> <code>network.cancel</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>取消自己仍处于 queued/running 的传输。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>network.request</code></dd></div>
+    <div><dt>副作用</dt><dd>cancels an owned transfer; its worker keeps the slot until it exits</dd></div>
+    <div><dt>契约</dt><dd>05</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>request_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;transfer_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;request_id&quot;: &quot;transfer_01&quot;
+}
+result = client.call(&quot;network.cancel&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;network.cancel&quot;, &quot;{\&quot;request_id\&quot;: \&quot;transfer_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;network.cancel&quot;, json!({
+    &quot;request_id&quot;: &quot;transfer_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-network.forget" data-method="network.forget">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-network.forget">#</a> <code>network.forget</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>删除自己一个已终态传输，释放历史记录名额。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>network.request</code></dd></div>
+    <div><dt>副作用</dt><dd>deletes an owned terminal transfer</dd></div>
+    <div><dt>契约</dt><dd>05</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>request_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;transfer_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;request_id&quot;: &quot;transfer_01&quot;
+}
+result = client.call(&quot;network.forget&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;network.forget&quot;, &quot;{\&quot;request_id\&quot;: \&quot;transfer_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;network.forget&quot;, json!({
+    &quot;request_id&quot;: &quot;transfer_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-network.get" data-method="network.get">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-network.get">#</a> <code>network.get</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>读取自己一个网络传输的状态、响应或错误。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>network.request</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>05</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>request_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;transfer_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;request_id&quot;: &quot;transfer_01&quot;
+}
+result = client.call(&quot;network.get&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;network.get&quot;, &quot;{\&quot;request_id\&quot;: \&quot;transfer_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;network.get&quot;, json!({
+    &quot;request_id&quot;: &quot;transfer_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-network.link" data-method="network.link">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-network.link">#</a> <code>network.link</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>读取当前网络链路状态（在线、类型、信号质量）。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>network.link.read</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {}
+result = client.call(&quot;network.link&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;network.link&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;network.link&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-network.link.subscribe" data-method="network.link.subscribe">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-network.link.subscribe">#</a> <code>network.link.subscribe</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>打开链路状态下采样订阅。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>network.link.read</code></dd></div>
+    <div><dt>副作用</dt><dd>opens a downlink link-state subscription</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>interval_ms</code></td><td>可选</td><td>integer，≥ 0</td><td><code>1000</code></td></tr><tr><td><code>max_duration_ms</code></td><td>可选</td><td>integer，≥ 0</td><td><code>300000</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;interval_ms&quot;: 1000,
+    &quot;max_duration_ms&quot;: 300000
+}
+result = client.call(&quot;network.link.subscribe&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;network.link.subscribe&quot;, &quot;{\&quot;interval_ms\&quot;: 1000, \&quot;max_duration_ms\&quot;: 300000}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;network.link.subscribe&quot;, json!({
+    &quot;interval_ms&quot;: 1000,
+    &quot;max_duration_ms&quot;: 300000
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-network.link.unsubscribe" data-method="network.link.unsubscribe">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-network.link.unsubscribe">#</a> <code>network.link.unsubscribe</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>结束链路状态订阅。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>network.link.read</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>stream_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;stream_link_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;stream_id&quot;: &quot;stream_link_01&quot;
+}
+result = client.call(&quot;network.link.unsubscribe&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;network.link.unsubscribe&quot;, &quot;{\&quot;stream_id\&quot;: \&quot;stream_link_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;network.link.unsubscribe&quot;, json!({
+    &quot;stream_id&quot;: &quot;stream_link_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-network.request" data-method="network.request">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-network.request">#</a> <code>network.request</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>对管理员配置、安装已声明的服务发起异步 GET，并计入请求数与响应字节预算。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>network.request</code></dd></div>
+    <div><dt>副作用</dt><dd>spends request count and payload budget; GET only</dd></div>
+    <div><dt>契约</dt><dd>05</dd></div>
+  </dl>
+  <div class="callout note">路径必须留在配置的 base_url 内；只支持 GET，请求体字段会被拒绝。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>service</code></td><td>必填</td><td>string</td><td><code>&quot;weather&quot;</code></td></tr><tr><td><code>path</code></td><td>可选</td><td>string</td><td><code>&quot;/Shanghai?format=j1&quot;</code></td></tr><tr><td><code>timeout_ms</code></td><td>可选</td><td>integer，≥ 0</td><td><code>10000</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;service&quot;: &quot;weather&quot;,
+    &quot;path&quot;: &quot;/Shanghai?format=j1&quot;,
+    &quot;timeout_ms&quot;: 10000
+}
+result = client.call(&quot;network.request&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;network.request&quot;, &quot;{\&quot;service\&quot;: \&quot;weather\&quot;, \&quot;path\&quot;: \&quot;/Shanghai?format=j1\&quot;, \&quot;timeout_ms\&quot;: 10000}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;network.request&quot;, json!({
+    &quot;service&quot;: &quot;weather&quot;,
+    &quot;path&quot;: &quot;/Shanghai?format=j1&quot;,
+    &quot;timeout_ms&quot;: 10000
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-network.status" data-method="network.status">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-network.status">#</a> <code>network.status</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>查看在线状态、可用服务、路径提示和当日预算使用情况。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>network.request</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>05</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {}
+result = client.call(&quot;network.status&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;network.status&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;network.status&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+    <p class="pager"><a href="../sdk/index.html">← 返回全部命名空间</a>
+      <a href="../deployment.html">部署说明书 →</a></p>
+  </div>
+</div>
+</main>
+<footer class="footer">
+  <p>AIOS 0.3.0 · 文档由 <code>tools/build_docs_site.py</code> 从方法目录与 SDK 源码生成。
+  示例中的 endpoint 默认是 <code>http://127.0.0.1:8765</code>。</p>
+</footer>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

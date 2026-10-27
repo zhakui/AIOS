@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="AIOS SDK audio 接口文档">
+<title>audio.* 音频 · AIOS 0.3.0</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="mark">A</span> AIOS 文档</a>
+  <nav>
+    <a href="../index.html">目录</a>
+    <a href="../deployment.html">部署说明书</a>
+    <a href="../sdk/index.html">SDK 接口</a>
+  </nav>
+  <span class="version">v0.3.0</span>
+</header>
+<main>
+<div class="docs-layout">
+  <aside class="sidebar">
+    <p class="eyebrow">SDK 命名空间</p>
+    <nav class="ns-nav"><a class="" href="system.html"><code>system</code><span>系统与发现</span></a><a class="" href="app.html"><code>app</code><span>应用与生命周期</span></a><a class="" href="capabilities.html"><code>capabilities</code><span>能力发现与导出</span></a><a class="" href="resource.html"><code>resource</code><span>资源租约</span></a><a class="" href="ai.html"><code>ai</code><span>模型任务</span></a><a class="" href="task.html"><code>task</code><span>模型任务状态</span></a><a class="" href="vehicle.html"><code>vehicle</code><span>车辆信号</span></a><a class="" href="camera.html"><code>camera</code><span>摄像头</span></a><a class="current" href="audio.html"><code>audio</code><span>音频</span></a><a class="" href="gnss.html"><code>gnss</code><span>定位</span></a><a class="" href="motion.html"><code>motion</code><span>运动传感器</span></a><a class="" href="map.html"><code>map</code><span>地图</span></a><a class="" href="network.html"><code>network</code><span>受管网络</span></a><a class="" href="stream.html"><code>stream</code><span>流统计</span></a><a class="" href="memory.html"><code>memory</code><span>记忆</span></a><a class="" href="knowledge.html"><code>knowledge</code><span>知识库</span></a><a class="" href="rag.html"><code>rag</code><span>检索增强</span></a><a class="" href="tool.html"><code>tool</code><span>工具（过渡别名）</span></a><a class="" href="callable.html"><code>callable</code><span>可调用资产</span></a><a class="" href="skill.html"><code>skill</code><span>技能</span></a><a class="" href="agent.html"><code>agent</code><span>Agent</span></a><a class="" href="team.html"><code>team</code><span>多 Agent 团队</span></a><a class="" href="workflow.html"><code>workflow</code><span>工作流</span></a><a class="" href="run.html"><code>run</code><span>运行</span></a><a class="" href="session.html"><code>session</code><span>会话</span></a><a class="" href="mcp.html"><code>mcp</code><span>MCP</span></a><a class="" href="context.html"><code>context</code><span>上下文组装</span></a><a class="" href="evaluation.html"><code>evaluation</code><span>评测</span></a><a class="" href="dataset.html"><code>dataset</code><span>数据集</span></a><a class="" href="artifact.html"><code>artifact</code><span>工具结果产物</span></a><a class="" href="media.html"><code>media</code><span>媒体 Blob</span></a><a class="" href="schedule.html"><code>schedule</code><span>周期调度</span></a><a class="" href="storage.html"><code>storage</code><span>私有对象</span></a><a class="" href="object.html"><code>object</code><span>私有对象检索</span></a><a class="" href="learning.html"><code>learning</code><span>学习信号</span></a><a class="" href="hardware.html"><code>hardware</code><span>硬件发现</span></a><a class="" href="events.html"><code>events</code><span>事件游标</span></a><a class="" href="admin.html"><code>admin</code><span>运维接口（仅管理员）</span></a><a class="" href="simulator.html"><code>simulator</code><span>模拟器（仅管理员/仅开发）</span></a></nav>
+  </aside>
+  <div class="content">
+    <p class="breadcrumb"><a href="../index.html">目录</a> /
+      <a href="../sdk/index.html">SDK</a> / <code>audio.*</code></p>
+    <div class="hero compact">
+      <p class="eyebrow">audio.*</p>
+      <h1>音频</h1>
+      <p>录音、语音识别/合成、媒体播放；录制与播放使用租约、播放器句柄或有界流。</p>
+      <p class="muted">13 个方法。每个方法都提供 Python、Java、Rust 示例。</p>
+    </div>
+    
+    <details class="page-toc" open>
+      <summary>本页方法</summary>
+      <ol><li><a href="#method-audio.capture"><code>audio.capture</code></a></li><li><a href="#method-audio.play_media"><code>audio.play_media</code></a></li><li><a href="#method-audio.player.close"><code>audio.player.close</code></a></li><li><a href="#method-audio.player.open"><code>audio.player.open</code></a></li><li><a href="#method-audio.player.pause"><code>audio.player.pause</code></a></li><li><a href="#method-audio.player.play"><code>audio.player.play</code></a></li><li><a href="#method-audio.player.seek"><code>audio.player.seek</code></a></li><li><a href="#method-audio.player.stop"><code>audio.player.stop</code></a></li><li><a href="#method-audio.player.volume"><code>audio.player.volume</code></a></li><li><a href="#method-audio.recognize"><code>audio.recognize</code></a></li><li><a href="#method-audio.recorder.start"><code>audio.recorder.start</code></a></li><li><a href="#method-audio.recorder.stop"><code>audio.recorder.stop</code></a></li><li><a href="#method-audio.speak"><code>audio.speak</code></a></li></ol>
+    </details>
+    
+<article class="method" id="method-audio.capture" data-method="audio.capture">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.capture">#</a> <code>audio.capture</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>在输入租约下采集一段有界音频，返回媒体引用。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.record</code></dd></div>
+    <div><dt>副作用</dt><dd>captures a bounded audio window; needs an input lease</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>lease_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;lease_audio&quot;</code></td></tr><tr><td><code>format</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 16</td><td><code>&quot;pcm16&quot;</code></td></tr><tr><td><code>duration_ms</code></td><td>可选</td><td>integer，≥ 0</td><td><code>1000</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;lease_id&quot;: &quot;lease_audio&quot;,
+    &quot;format&quot;: &quot;pcm16&quot;,
+    &quot;duration_ms&quot;: 1000
+}
+result = client.call(&quot;audio.capture&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.capture&quot;, &quot;{\&quot;lease_id\&quot;: \&quot;lease_audio\&quot;, \&quot;format\&quot;: \&quot;pcm16\&quot;, \&quot;duration_ms\&quot;: 1000}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.capture&quot;, json!({
+    &quot;lease_id&quot;: &quot;lease_audio&quot;,
+    &quot;format&quot;: &quot;pcm16&quot;,
+    &quot;duration_ms&quot;: 1000
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.play_media" data-method="audio.play_media">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.play_media">#</a> <code>audio.play_media</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>在输出租约下播放一个自己拥有的媒体 Blob。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.play、media.read</code></dd></div>
+    <div><dt>副作用</dt><dd>plays one owned media blob; needs an output lease</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>lease_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;lease_audio_out&quot;</code></td></tr><tr><td><code>media_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;media_demo&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;lease_id&quot;: &quot;lease_audio_out&quot;,
+    &quot;media_id&quot;: &quot;media_demo&quot;
+}
+result = client.call(&quot;audio.play_media&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.play_media&quot;, &quot;{\&quot;lease_id\&quot;: \&quot;lease_audio_out\&quot;, \&quot;media_id\&quot;: \&quot;media_demo\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.play_media&quot;, json!({
+    &quot;lease_id&quot;: &quot;lease_audio_out&quot;,
+    &quot;media_id&quot;: &quot;media_demo&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.player.close" data-method="audio.player.close">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.player.close">#</a> <code>audio.player.close</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>关闭播放器并归还输出资源。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.play</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>player_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;player_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;player_id&quot;: &quot;player_01&quot;
+}
+result = client.call(&quot;audio.player.close&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.player.close&quot;, &quot;{\&quot;player_id\&quot;: \&quot;player_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.player.close&quot;, json!({
+    &quot;player_id&quot;: &quot;player_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.player.open" data-method="audio.player.open">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.player.open">#</a> <code>audio.player.open</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>打开媒体或上传播放器；上传播放器额外支持 /v1/hardware/stream 上行。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.play</code></dd></div>
+    <div><dt>副作用</dt><dd>opens a media or upload player; needs an output lease</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  <div class="callout note">source.kind 可为 media 或 upload；upload 播放器在 /v1/hardware/stream 上接收 PCM 帧。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>lease_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;lease_audio_out&quot;</code></td></tr><tr><td><code>source</code></td><td>必填</td><td>object</td><td><code>{&quot;kind&quot;: &quot;media&quot;, &quot;media_id&quot;: &quot;media_demo&quot;}</code></td></tr><tr><td><code>volume</code></td><td>可选</td><td>number，≥ 0，≤ 1</td><td><code>0.8</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;lease_id&quot;: &quot;lease_audio_out&quot;,
+    &quot;source&quot;: {
+        &quot;kind&quot;: &quot;media&quot;,
+        &quot;media_id&quot;: &quot;media_demo&quot;
+    },
+    &quot;volume&quot;: 0.8
+}
+result = client.call(&quot;audio.player.open&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.player.open&quot;, &quot;{\&quot;lease_id\&quot;: \&quot;lease_audio_out\&quot;, \&quot;source\&quot;: {\&quot;kind\&quot;: \&quot;media\&quot;, \&quot;media_id\&quot;: \&quot;media_demo\&quot;}, \&quot;volume\&quot;: 0.8}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.player.open&quot;, json!({
+    &quot;lease_id&quot;: &quot;lease_audio_out&quot;,
+    &quot;source&quot;: {
+        &quot;kind&quot;: &quot;media&quot;,
+        &quot;media_id&quot;: &quot;media_demo&quot;
+    },
+    &quot;volume&quot;: 0.8
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.player.pause" data-method="audio.player.pause">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.player.pause">#</a> <code>audio.player.pause</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>暂停一个播放器。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.play</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>player_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;player_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;player_id&quot;: &quot;player_01&quot;
+}
+result = client.call(&quot;audio.player.pause&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.player.pause&quot;, &quot;{\&quot;player_id\&quot;: \&quot;player_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.player.pause&quot;, json!({
+    &quot;player_id&quot;: &quot;player_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.player.play" data-method="audio.player.play">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.player.play">#</a> <code>audio.player.play</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>播放一个已打开的播放器。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.play</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>player_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;player_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;player_id&quot;: &quot;player_01&quot;
+}
+result = client.call(&quot;audio.player.play&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.player.play&quot;, &quot;{\&quot;player_id\&quot;: \&quot;player_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.player.play&quot;, json!({
+    &quot;player_id&quot;: &quot;player_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.player.seek" data-method="audio.player.seek">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.player.seek">#</a> <code>audio.player.seek</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>跳转到指定播放位置。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.play</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>player_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;player_01&quot;</code></td></tr><tr><td><code>position_ms</code></td><td>必填</td><td>integer，≥ 0</td><td><code>30000</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;player_id&quot;: &quot;player_01&quot;,
+    &quot;position_ms&quot;: 30000
+}
+result = client.call(&quot;audio.player.seek&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.player.seek&quot;, &quot;{\&quot;player_id\&quot;: \&quot;player_01\&quot;, \&quot;position_ms\&quot;: 30000}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.player.seek&quot;, json!({
+    &quot;player_id&quot;: &quot;player_01&quot;,
+    &quot;position_ms&quot;: 30000
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.player.stop" data-method="audio.player.stop">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.player.stop">#</a> <code>audio.player.stop</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>停止播放但保留播放器句柄。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.play</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>player_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;player_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;player_id&quot;: &quot;player_01&quot;
+}
+result = client.call(&quot;audio.player.stop&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.player.stop&quot;, &quot;{\&quot;player_id\&quot;: \&quot;player_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.player.stop&quot;, json!({
+    &quot;player_id&quot;: &quot;player_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.player.volume" data-method="audio.player.volume">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.player.volume">#</a> <code>audio.player.volume</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>设置播放器音量（0..1）。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.play</code></dd></div>
+    <div><dt>副作用</dt><dd>none</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>player_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;player_01&quot;</code></td></tr><tr><td><code>volume</code></td><td>必填</td><td>number，≥ 0，≤ 1</td><td><code>0.6</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;player_id&quot;: &quot;player_01&quot;,
+    &quot;volume&quot;: 0.6
+}
+result = client.call(&quot;audio.player.volume&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.player.volume&quot;, &quot;{\&quot;player_id\&quot;: \&quot;player_01\&quot;, \&quot;volume\&quot;: 0.6}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.player.volume&quot;, json!({
+    &quot;player_id&quot;: &quot;player_01&quot;,
+    &quot;volume&quot;: 0.6
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.recognize" data-method="audio.recognize">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.recognize">#</a> <code>audio.recognize</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>在输入租约下做语音识别；本构建在无真实适配器时返回 simulated 读数。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.speech.input</code></dd></div>
+    <div><dt>副作用</dt><dd>simulated in this build; requires a live lease</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>lease_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;lease_audio&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;lease_id&quot;: &quot;lease_audio&quot;
+}
+result = client.call(&quot;audio.recognize&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.recognize&quot;, &quot;{\&quot;lease_id\&quot;: \&quot;lease_audio\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.recognize&quot;, json!({
+    &quot;lease_id&quot;: &quot;lease_audio&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.recorder.start" data-method="audio.recorder.start">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.recorder.start">#</a> <code>audio.recorder.start</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>在输入租约下打开有界录音器；可设置为停止时保留 Opus Blob。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.record</code></dd></div>
+    <div><dt>副作用</dt><dd>opens a bounded recorder; needs a live input lease</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  <div class="callout note">retain=true 时，audio.recorder.stop 会把有界 Opus 录音保存为 media Blob。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>lease_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;lease_audio&quot;</code></td></tr><tr><td><code>format</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 16</td><td><code>&quot;opus&quot;</code></td></tr><tr><td><code>max_duration_ms</code></td><td>可选</td><td>integer，≥ 0</td><td><code>60000</code></td></tr><tr><td><code>retain</code></td><td>可选</td><td>boolean</td><td><code>true</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;lease_id&quot;: &quot;lease_audio&quot;,
+    &quot;format&quot;: &quot;opus&quot;,
+    &quot;max_duration_ms&quot;: 60000,
+    &quot;retain&quot;: True
+}
+result = client.call(&quot;audio.recorder.start&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.recorder.start&quot;, &quot;{\&quot;lease_id\&quot;: \&quot;lease_audio\&quot;, \&quot;format\&quot;: \&quot;opus\&quot;, \&quot;max_duration_ms\&quot;: 60000, \&quot;retain\&quot;: true}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.recorder.start&quot;, json!({
+    &quot;lease_id&quot;: &quot;lease_audio&quot;,
+    &quot;format&quot;: &quot;opus&quot;,
+    &quot;max_duration_ms&quot;: 60000,
+    &quot;retain&quot;: true
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.recorder.stop" data-method="audio.recorder.stop">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.recorder.stop">#</a> <code>audio.recorder.stop</code></h2>
+    <div class="badges"><span class="badge stream">数据面</span></div>
+  </header>
+  <p>结束录音；retain=true 时生成并返回音频 Blob。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.record</code></dd></div>
+    <div><dt>副作用</dt><dd>ends a recorder; retain=true stores an Opus blob</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>stream_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;stream_recorder_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;stream_id&quot;: &quot;stream_recorder_01&quot;
+}
+result = client.call(&quot;audio.recorder.stop&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.recorder.stop&quot;, &quot;{\&quot;stream_id\&quot;: \&quot;stream_recorder_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.recorder.stop&quot;, json!({
+    &quot;stream_id&quot;: &quot;stream_recorder_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-audio.speak" data-method="audio.speak">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-audio.speak">#</a> <code>audio.speak</code></h2>
+    <div class="badges"><span class="badge sync">同步 RPC</span></div>
+  </header>
+  <p>在输出租约下合成并播放一段语音。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>audio.speech.output</code></dd></div>
+    <div><dt>副作用</dt><dd>simulated in this build; requires a live lease</dd></div>
+    <div><dt>契约</dt><dd>04</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>lease_id</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;lease_audio_out&quot;</code></td></tr><tr><td><code>text</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 65536</td><td><code>&quot;前方拥堵，建议绕行。&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;lease_id&quot;: &quot;lease_audio_out&quot;,
+    &quot;text&quot;: &quot;前方拥堵，建议绕行。&quot;
+}
+result = client.call(&quot;audio.speak&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;audio.speak&quot;, &quot;{\&quot;lease_id\&quot;: \&quot;lease_audio_out\&quot;, \&quot;text\&quot;: \&quot;前方拥堵，建议绕行。\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;audio.speak&quot;, json!({
+    &quot;lease_id&quot;: &quot;lease_audio_out&quot;,
+    &quot;text&quot;: &quot;前方拥堵，建议绕行。&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+    <p class="pager"><a href="../sdk/index.html">← 返回全部命名空间</a>
+      <a href="../deployment.html">部署说明书 →</a></p>
+  </div>
+</div>
+</main>
+<footer class="footer">
+  <p>AIOS 0.3.0 · 文档由 <code>tools/build_docs_site.py</code> 从方法目录与 SDK 源码生成。
+  示例中的 endpoint 默认是 <code>http://127.0.0.1:8765</code>。</p>
+</footer>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

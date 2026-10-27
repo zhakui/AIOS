@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="AIOS SDK rag 接口文档">
+<title>rag.* 检索增强 · AIOS 0.3.0</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="mark">A</span> AIOS 文档</a>
+  <nav>
+    <a href="../index.html">目录</a>
+    <a href="../deployment.html">部署说明书</a>
+    <a href="../sdk/index.html">SDK 接口</a>
+  </nav>
+  <span class="version">v0.3.0</span>
+</header>
+<main>
+<div class="docs-layout">
+  <aside class="sidebar">
+    <p class="eyebrow">SDK 命名空间</p>
+    <nav class="ns-nav"><a class="" href="system.html"><code>system</code><span>系统与发现</span></a><a class="" href="app.html"><code>app</code><span>应用与生命周期</span></a><a class="" href="capabilities.html"><code>capabilities</code><span>能力发现与导出</span></a><a class="" href="resource.html"><code>resource</code><span>资源租约</span></a><a class="" href="ai.html"><code>ai</code><span>模型任务</span></a><a class="" href="task.html"><code>task</code><span>模型任务状态</span></a><a class="" href="vehicle.html"><code>vehicle</code><span>车辆信号</span></a><a class="" href="camera.html"><code>camera</code><span>摄像头</span></a><a class="" href="audio.html"><code>audio</code><span>音频</span></a><a class="" href="gnss.html"><code>gnss</code><span>定位</span></a><a class="" href="motion.html"><code>motion</code><span>运动传感器</span></a><a class="" href="map.html"><code>map</code><span>地图</span></a><a class="" href="network.html"><code>network</code><span>受管网络</span></a><a class="" href="stream.html"><code>stream</code><span>流统计</span></a><a class="" href="memory.html"><code>memory</code><span>记忆</span></a><a class="" href="knowledge.html"><code>knowledge</code><span>知识库</span></a><a class="current" href="rag.html"><code>rag</code><span>检索增强</span></a><a class="" href="tool.html"><code>tool</code><span>工具（过渡别名）</span></a><a class="" href="callable.html"><code>callable</code><span>可调用资产</span></a><a class="" href="skill.html"><code>skill</code><span>技能</span></a><a class="" href="agent.html"><code>agent</code><span>Agent</span></a><a class="" href="team.html"><code>team</code><span>多 Agent 团队</span></a><a class="" href="workflow.html"><code>workflow</code><span>工作流</span></a><a class="" href="run.html"><code>run</code><span>运行</span></a><a class="" href="session.html"><code>session</code><span>会话</span></a><a class="" href="mcp.html"><code>mcp</code><span>MCP</span></a><a class="" href="context.html"><code>context</code><span>上下文组装</span></a><a class="" href="evaluation.html"><code>evaluation</code><span>评测</span></a><a class="" href="dataset.html"><code>dataset</code><span>数据集</span></a><a class="" href="artifact.html"><code>artifact</code><span>工具结果产物</span></a><a class="" href="media.html"><code>media</code><span>媒体 Blob</span></a><a class="" href="schedule.html"><code>schedule</code><span>周期调度</span></a><a class="" href="storage.html"><code>storage</code><span>私有对象</span></a><a class="" href="object.html"><code>object</code><span>私有对象检索</span></a><a class="" href="learning.html"><code>learning</code><span>学习信号</span></a><a class="" href="hardware.html"><code>hardware</code><span>硬件发现</span></a><a class="" href="events.html"><code>events</code><span>事件游标</span></a><a class="" href="admin.html"><code>admin</code><span>运维接口（仅管理员）</span></a><a class="" href="simulator.html"><code>simulator</code><span>模拟器（仅管理员/仅开发）</span></a></nav>
+  </aside>
+  <div class="content">
+    <p class="breadcrumb"><a href="../index.html">目录</a> /
+      <a href="../sdk/index.html">SDK</a> / <code>rag.*</code></p>
+    <div class="hero compact">
+      <p class="eyebrow">rag.*</p>
+      <h1>检索增强</h1>
+      <p>在知识库上做混合检索或生成带引用的答案。</p>
+      <p class="muted">2 个方法。每个方法都提供 Python、Java、Rust 示例。</p>
+    </div>
+    
+    <details class="page-toc" open>
+      <summary>本页方法</summary>
+      <ol><li><a href="#method-rag.answer"><code>rag.answer</code></a></li><li><a href="#method-rag.retrieve"><code>rag.retrieve</code></a></li></ol>
+    </details>
+    
+<article class="method" id="method-rag.answer" data-method="rag.answer">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-rag.answer">#</a> <code>rag.answer</code></h2>
+    <div class="badges"><span class="badge async">异步</span></div>
+  </header>
+  <p>在指定集合上启动带来源引用校验的答案生成 Run。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>rag.read、ai.generate</code></dd></div>
+    <div><dt>副作用</dt><dd>starts a grounded answer run</dd></div>
+    <div><dt>契约</dt><dd>06</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>collection_ids</code></td><td>必填</td><td>array</td><td><code>[&quot;col_01&quot;]</code></td></tr><tr><td><code>question</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 4096</td><td><code>&quot;如何预约充电？&quot;</code></td></tr><tr><td><code>idempotency_key</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 512</td><td><code>&quot;req-rag-001&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;collection_ids&quot;: [&quot;col_01&quot;],
+    &quot;question&quot;: &quot;如何预约充电？&quot;,
+    &quot;idempotency_key&quot;: &quot;req-rag-001&quot;
+}
+result = client.call(&quot;rag.answer&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;rag.answer&quot;, &quot;{\&quot;collection_ids\&quot;: [\&quot;col_01\&quot;], \&quot;question\&quot;: \&quot;如何预约充电？\&quot;, \&quot;idempotency_key\&quot;: \&quot;req-rag-001\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;rag.answer&quot;, json!({
+    &quot;collection_ids&quot;: [&quot;col_01&quot;],
+    &quot;question&quot;: &quot;如何预约充电？&quot;,
+    &quot;idempotency_key&quot;: &quot;req-rag-001&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-rag.retrieve" data-method="rag.retrieve">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-rag.retrieve">#</a> <code>rag.retrieve</code></h2>
+    <div class="badges"><span class="badge async">异步</span></div>
+  </header>
+  <p>在指定集合上启动混合检索 Run（RAG 命名空间）。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>rag.read</code></dd></div>
+    <div><dt>副作用</dt><dd>starts a hybrid retrieval run</dd></div>
+    <div><dt>契约</dt><dd>06</dd></div>
+  </dl>
+  
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>collection_ids</code></td><td>必填</td><td>array</td><td><code>[&quot;col_01&quot;]</code></td></tr><tr><td><code>query</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 4096</td><td><code>&quot;如何预约充电&quot;</code></td></tr><tr><td><code>idempotency_key</code></td><td>必填</td><td>string，长度 ≥ 1，长度 ≤ 512</td><td><code>&quot;req-rret-001&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from aios.sdk import Client
+
+client = Client.from_env()          # AIOS_ENDPOINT + AIOS_TOKEN_FILE
+params = {
+    &quot;collection_ids&quot;: [&quot;col_01&quot;],
+    &quot;query&quot;: &quot;如何预约充电&quot;,
+    &quot;idempotency_key&quot;: &quot;req-rret-001&quot;
+}
+result = client.call(&quot;rag.retrieve&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;app.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;rag.retrieve&quot;, &quot;{\&quot;collection_ids\&quot;: [\&quot;col_01\&quot;], \&quot;query\&quot;: \&quot;如何预约充电\&quot;, \&quot;idempotency_key\&quot;: \&quot;req-rret-001\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;app.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;rag.retrieve&quot;, json!({
+    &quot;collection_ids&quot;: [&quot;col_01&quot;],
+    &quot;query&quot;: &quot;如何预约充电&quot;,
+    &quot;idempotency_key&quot;: &quot;req-rret-001&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+    <p class="pager"><a href="../sdk/index.html">← 返回全部命名空间</a>
+      <a href="../deployment.html">部署说明书 →</a></p>
+  </div>
+</div>
+</main>
+<footer class="footer">
+  <p>AIOS 0.3.0 · 文档由 <code>tools/build_docs_site.py</code> 从方法目录与 SDK 源码生成。
+  示例中的 endpoint 默认是 <code>http://127.0.0.1:8765</code>。</p>
+</footer>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

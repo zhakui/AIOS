@@ -5,12 +5,14 @@
 - 版本：`0.3.0`（`pyproject.toml`）
 - Python：`>= 3.11`，核心依赖 `jsonschema`、`pypdf`；签名发布额外需要 `cryptography`
 - 已在 SA8255（QNX + Android 14 Guest）完成实机部署与独立服务验证
+- 文档站：[部署详细说明书与 SDK 接口文档](docs/site/index.html)（静态 HTML，每个接口含 Python / Java / Rust 示例）
 
 ---
 
 ## 目录
 
 - [快速开始](#快速开始)
+- [文档站](docs/site/index.html)
 - [平台服务](#平台服务)
 - [模型配置（按分类）](#模型配置按分类)
 - [Agent 与网络工具](#agent-与网络工具)

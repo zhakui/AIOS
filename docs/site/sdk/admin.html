@@ -1,0 +1,1863 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="AIOS SDK admin 接口文档">
+<title>admin.* 运维接口（仅管理员） · AIOS 0.3.0</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="mark">A</span> AIOS 文档</a>
+  <nav>
+    <a href="../index.html">目录</a>
+    <a href="../deployment.html">部署说明书</a>
+    <a href="../sdk/index.html">SDK 接口</a>
+  </nav>
+  <span class="version">v0.3.0</span>
+</header>
+<main>
+<div class="docs-layout">
+  <aside class="sidebar">
+    <p class="eyebrow">SDK 命名空间</p>
+    <nav class="ns-nav"><a class="" href="system.html"><code>system</code><span>系统与发现</span></a><a class="" href="app.html"><code>app</code><span>应用与生命周期</span></a><a class="" href="capabilities.html"><code>capabilities</code><span>能力发现与导出</span></a><a class="" href="resource.html"><code>resource</code><span>资源租约</span></a><a class="" href="ai.html"><code>ai</code><span>模型任务</span></a><a class="" href="task.html"><code>task</code><span>模型任务状态</span></a><a class="" href="vehicle.html"><code>vehicle</code><span>车辆信号</span></a><a class="" href="camera.html"><code>camera</code><span>摄像头</span></a><a class="" href="audio.html"><code>audio</code><span>音频</span></a><a class="" href="gnss.html"><code>gnss</code><span>定位</span></a><a class="" href="motion.html"><code>motion</code><span>运动传感器</span></a><a class="" href="map.html"><code>map</code><span>地图</span></a><a class="" href="network.html"><code>network</code><span>受管网络</span></a><a class="" href="stream.html"><code>stream</code><span>流统计</span></a><a class="" href="memory.html"><code>memory</code><span>记忆</span></a><a class="" href="knowledge.html"><code>knowledge</code><span>知识库</span></a><a class="" href="rag.html"><code>rag</code><span>检索增强</span></a><a class="" href="tool.html"><code>tool</code><span>工具（过渡别名）</span></a><a class="" href="callable.html"><code>callable</code><span>可调用资产</span></a><a class="" href="skill.html"><code>skill</code><span>技能</span></a><a class="" href="agent.html"><code>agent</code><span>Agent</span></a><a class="" href="team.html"><code>team</code><span>多 Agent 团队</span></a><a class="" href="workflow.html"><code>workflow</code><span>工作流</span></a><a class="" href="run.html"><code>run</code><span>运行</span></a><a class="" href="session.html"><code>session</code><span>会话</span></a><a class="" href="mcp.html"><code>mcp</code><span>MCP</span></a><a class="" href="context.html"><code>context</code><span>上下文组装</span></a><a class="" href="evaluation.html"><code>evaluation</code><span>评测</span></a><a class="" href="dataset.html"><code>dataset</code><span>数据集</span></a><a class="" href="artifact.html"><code>artifact</code><span>工具结果产物</span></a><a class="" href="media.html"><code>media</code><span>媒体 Blob</span></a><a class="" href="schedule.html"><code>schedule</code><span>周期调度</span></a><a class="" href="storage.html"><code>storage</code><span>私有对象</span></a><a class="" href="object.html"><code>object</code><span>私有对象检索</span></a><a class="" href="learning.html"><code>learning</code><span>学习信号</span></a><a class="" href="hardware.html"><code>hardware</code><span>硬件发现</span></a><a class="" href="events.html"><code>events</code><span>事件游标</span></a><a class="current" href="admin.html"><code>admin</code><span>运维接口（仅管理员）</span></a><a class="" href="simulator.html"><code>simulator</code><span>模拟器（仅管理员/仅开发）</span></a></nav>
+  </aside>
+  <div class="content">
+    <p class="breadcrumb"><a href="../index.html">目录</a> /
+      <a href="../sdk/index.html">SDK</a> / <code>admin.*</code></p>
+    <div class="hero compact">
+      <p class="eyebrow">admin.*</p>
+      <h1>运维接口（仅管理员）</h1>
+      <p>使用管理员凭据调用，不对普通应用开放。这些方法能改变安装、授权、模型、网络和系统状态。</p>
+      <p class="muted">35 个方法。每个方法都提供 Python、Java、Rust 示例。</p>
+    </div>
+    <div class="callout warn"><strong>本页包含运维接口。</strong>标记“仅管理员”的方法只能使用管理员凭据；不要签发给应用。</div>
+    <details class="page-toc" open>
+      <summary>本页方法</summary>
+      <ol><li><a href="#method-admin.android.pending"><code>admin.android.pending</code></a></li><li><a href="#method-admin.android.probe"><code>admin.android.probe</code></a></li><li><a href="#method-admin.approvals.decide"><code>admin.approvals.decide</code></a></li><li><a href="#method-admin.approvals.get"><code>admin.approvals.get</code></a></li><li><a href="#method-admin.approvals.list"><code>admin.approvals.list</code></a></li><li><a href="#method-admin.apps.grant"><code>admin.apps.grant</code></a></li><li><a href="#method-admin.apps.install"><code>admin.apps.install</code></a></li><li><a href="#method-admin.apps.list"><code>admin.apps.list</code></a></li><li><a href="#method-admin.apps.releases"><code>admin.apps.releases</code></a></li><li><a href="#method-admin.apps.rollback"><code>admin.apps.rollback</code></a></li><li><a href="#method-admin.apps.rotate_token"><code>admin.apps.rotate_token</code></a></li><li><a href="#method-admin.apps.transition"><code>admin.apps.transition</code></a></li><li><a href="#method-admin.apps.uninstall"><code>admin.apps.uninstall</code></a></li><li><a href="#method-admin.extensions.load"><code>admin.extensions.load</code></a></li><li><a href="#method-admin.extensions.status"><code>admin.extensions.status</code></a></li><li><a href="#method-admin.installations.list"><code>admin.installations.list</code></a></li><li><a href="#method-admin.manifest.validate"><code>admin.manifest.validate</code></a></li><li><a href="#method-admin.mcp.configure"><code>admin.mcp.configure</code></a></li><li><a href="#method-admin.model.configure"><code>admin.model.configure</code></a></li><li><a href="#method-admin.model.instance.load"><code>admin.model.instance.load</code></a></li><li><a href="#method-admin.model.instance.status"><code>admin.model.instance.status</code></a></li><li><a href="#method-admin.model.instance.unload"><code>admin.model.instance.unload</code></a></li><li><a href="#method-admin.model.list"><code>admin.model.list</code></a></li><li><a href="#method-admin.model.package.install"><code>admin.model.package.install</code></a></li><li><a href="#method-admin.model.package.list"><code>admin.model.package.list</code></a></li><li><a href="#method-admin.model.package.remove"><code>admin.model.package.remove</code></a></li><li><a href="#method-admin.model.remove"><code>admin.model.remove</code></a></li><li><a href="#method-admin.network.configure"><code>admin.network.configure</code></a></li><li><a href="#method-admin.network.reset_usage"><code>admin.network.reset_usage</code></a></li><li><a href="#method-admin.network.set_online"><code>admin.network.set_online</code></a></li><li><a href="#method-admin.publisher.revoke"><code>admin.publisher.revoke</code></a></li><li><a href="#method-admin.publisher.trust"><code>admin.publisher.trust</code></a></li><li><a href="#method-admin.system.metrics"><code>admin.system.metrics</code></a></li><li><a href="#method-admin.user.activate"><code>admin.user.activate</code></a></li><li><a href="#method-admin.user.switch"><code>admin.user.switch</code></a></li></ol>
+    </details>
+    
+<article class="method" id="method-admin.android.pending" data-method="admin.android.pending">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.android.pending">#</a> <code>admin.android.pending</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>列出等待处理的 Android APK 生命周期请求。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {}
+result = client.call(&quot;admin.android.pending&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.android.pending&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.android.pending&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.android.probe" data-method="admin.android.probe">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.android.probe">#</a> <code>admin.android.probe</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>只读探测已配置的 Android Guest。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {}
+result = client.call(&quot;admin.android.probe&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.android.probe&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.android.probe&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.approvals.decide" data-method="admin.approvals.decide">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.approvals.decide">#</a> <code>admin.approvals.decide</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>批准或拒绝审批门；批准人来自管理员凭据。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>approval_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;approval_01&quot;</code></td></tr><tr><td><code>decision</code></td><td>可选</td><td>string</td><td><code>&quot;approved&quot;</code></td></tr><tr><td><code>note</code></td><td>可选</td><td>string</td><td><code>&quot;已在车内确认&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;approval_id&quot;: &quot;approval_01&quot;,
+    &quot;decision&quot;: &quot;approved&quot;,
+    &quot;note&quot;: &quot;已在车内确认&quot;
+}
+result = client.call(&quot;admin.approvals.decide&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.approvals.decide&quot;, &quot;{\&quot;approval_id\&quot;: \&quot;approval_01\&quot;, \&quot;decision\&quot;: \&quot;approved\&quot;, \&quot;note\&quot;: \&quot;已在车内确认\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.approvals.decide&quot;, json!({
+    &quot;approval_id&quot;: &quot;approval_01&quot;,
+    &quot;decision&quot;: &quot;approved&quot;,
+    &quot;note&quot;: &quot;已在车内确认&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.approvals.get" data-method="admin.approvals.get">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.approvals.get">#</a> <code>admin.approvals.get</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>读取一个审批门及其请求内容。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>approval_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;approval_01&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;approval_id&quot;: &quot;approval_01&quot;
+}
+result = client.call(&quot;admin.approvals.get&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.approvals.get&quot;, &quot;{\&quot;approval_id\&quot;: \&quot;approval_01\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.approvals.get&quot;, json!({
+    &quot;approval_id&quot;: &quot;approval_01&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.approvals.list" data-method="admin.approvals.list">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.approvals.list">#</a> <code>admin.approvals.list</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>列出审批门（默认 pending）。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>state</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 64</td><td><code>&quot;pending&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;state&quot;: &quot;pending&quot;
+}
+result = client.call(&quot;admin.approvals.list&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.approvals.list&quot;, &quot;{\&quot;state\&quot;: \&quot;pending\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.approvals.list&quot;, json!({
+    &quot;state&quot;: &quot;pending&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.apps.grant" data-method="admin.apps.grant">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.apps.grant">#</a> <code>admin.apps.grant</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>调整一个安装的有效授权（不能超过清单声明）。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>app_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;com.example.demo&quot;</code></td></tr><tr><td><code>grants</code></td><td>可选</td><td>array</td><td><code>[&quot;ai.generate&quot;, &quot;memory.read&quot;, &quot;memory.write&quot;]</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;app_id&quot;: &quot;com.example.demo&quot;,
+    &quot;grants&quot;: [&quot;ai.generate&quot;, &quot;memory.read&quot;, &quot;memory.write&quot;]
+}
+result = client.call(&quot;admin.apps.grant&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.apps.grant&quot;, &quot;{\&quot;app_id\&quot;: \&quot;com.example.demo\&quot;, \&quot;grants\&quot;: [\&quot;ai.generate\&quot;, \&quot;memory.read\&quot;, \&quot;memory.write\&quot;]}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.apps.grant&quot;, json!({
+    &quot;app_id&quot;: &quot;com.example.demo&quot;,
+    &quot;grants&quot;: [&quot;ai.generate&quot;, &quot;memory.read&quot;, &quot;memory.write&quot;]
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.apps.install" data-method="admin.apps.install">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.apps.install">#</a> <code>admin.apps.install</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>注册一个未签名应用清单并签发安装凭据（开发/内网）。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div><div class="callout note">返回的 token 只出现一次，应立即写入 0600 文件；不要写入日志或镜像。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>manifest</code></td><td>可选</td><td>object</td><td><code>{&quot;app&quot;: {&quot;id&quot;: &quot;com.example.demo&quot;, &quot;version&quot;: &quot;1.0.0&quot;, &quot;api_version&quot;: &quot;1&quot;}, &quot;runtime&quot;: {&quot;type&quot;: &quot;agent&quot;, &quot;entrypoint&quot;: &quot;main.py&quot;}, &quot;permissions&quot;: [&quot;ai.genera...</code></td></tr><tr><td><code>user_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;driver&quot;</code></td></tr><tr><td><code>grants</code></td><td>可选</td><td>array</td><td><code>[&quot;ai.generate&quot;, &quot;memory.read&quot;, &quot;memory.write&quot;]</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;manifest&quot;: {
+        &quot;app&quot;: {
+            &quot;id&quot;: &quot;com.example.demo&quot;,
+            &quot;version&quot;: &quot;1.0.0&quot;,
+            &quot;api_version&quot;: &quot;1&quot;
+        },
+        &quot;runtime&quot;: {
+            &quot;type&quot;: &quot;agent&quot;,
+            &quot;entrypoint&quot;: &quot;main.py&quot;
+        },
+        &quot;permissions&quot;: [&quot;ai.generate&quot;, &quot;memory.read&quot;, &quot;memory.write&quot;],
+        &quot;resources&quot;: {
+            &quot;ai&quot;: {
+                &quot;model_calls&quot;: 64,
+                &quot;tool_calls&quot;: 8
+            },
+            &quot;storage_quota_bytes&quot;: 1048576
+        },
+        &quot;lifecycle&quot;: {
+            &quot;background_allowed&quot;: True
+        }
+    },
+    &quot;user_id&quot;: &quot;driver&quot;,
+    &quot;grants&quot;: [&quot;ai.generate&quot;, &quot;memory.read&quot;, &quot;memory.write&quot;]
+}
+result = client.call(&quot;admin.apps.install&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.apps.install&quot;, &quot;{\&quot;manifest\&quot;: {\&quot;app\&quot;: {\&quot;id\&quot;: \&quot;com.example.demo\&quot;, \&quot;version\&quot;: \&quot;1.0.0\&quot;, \&quot;api_version\&quot;: \&quot;1\&quot;}, \&quot;runtime\&quot;: {\&quot;type\&quot;: \&quot;agent\&quot;, \&quot;entrypoint\&quot;: \&quot;main.py\&quot;}, \&quot;permissions\&quot;: [\&quot;ai.generate\&quot;, \&quot;memory.read\&quot;, \&quot;memory.write\&quot;], \&quot;resources\&quot;: {\&quot;ai\&quot;: {\&quot;model_calls\&quot;: 64, \&quot;tool_calls\&quot;: 8}, \&quot;storage_quota_bytes\&quot;: 1048576}, \&quot;lifecycle\&quot;: {\&quot;background_allowed\&quot;: true}}, \&quot;user_id\&quot;: \&quot;driver\&quot;, \&quot;grants\&quot;: [\&quot;ai.generate\&quot;, \&quot;memory.read\&quot;, \&quot;memory.write\&quot;]}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.apps.install&quot;, json!({
+    &quot;manifest&quot;: {
+        &quot;app&quot;: {
+            &quot;id&quot;: &quot;com.example.demo&quot;,
+            &quot;version&quot;: &quot;1.0.0&quot;,
+            &quot;api_version&quot;: &quot;1&quot;
+        },
+        &quot;runtime&quot;: {
+            &quot;type&quot;: &quot;agent&quot;,
+            &quot;entrypoint&quot;: &quot;main.py&quot;
+        },
+        &quot;permissions&quot;: [&quot;ai.generate&quot;, &quot;memory.read&quot;, &quot;memory.write&quot;],
+        &quot;resources&quot;: {
+            &quot;ai&quot;: {
+                &quot;model_calls&quot;: 64,
+                &quot;tool_calls&quot;: 8
+            },
+            &quot;storage_quota_bytes&quot;: 1048576
+        },
+        &quot;lifecycle&quot;: {
+            &quot;background_allowed&quot;: true
+        }
+    },
+    &quot;user_id&quot;: &quot;driver&quot;,
+    &quot;grants&quot;: [&quot;ai.generate&quot;, &quot;memory.read&quot;, &quot;memory.write&quot;]
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.apps.list" data-method="admin.apps.list">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.apps.list">#</a> <code>admin.apps.list</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>列出安装实例。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {}
+result = client.call(&quot;admin.apps.list&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.apps.list&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.apps.list&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.apps.releases" data-method="admin.apps.releases">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.apps.releases">#</a> <code>admin.apps.releases</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>列出一个应用的发布版本。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>app_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;com.example.demo&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;app_id&quot;: &quot;com.example.demo&quot;
+}
+result = client.call(&quot;admin.apps.releases&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.apps.releases&quot;, &quot;{\&quot;app_id\&quot;: \&quot;com.example.demo\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.apps.releases&quot;, json!({
+    &quot;app_id&quot;: &quot;com.example.demo&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.apps.rollback" data-method="admin.apps.rollback">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.apps.rollback">#</a> <code>admin.apps.rollback</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>把一个已停止应用回退到上一发布版本。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>app_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;com.example.demo&quot;</code></td></tr><tr><td><code>restore_data</code></td><td>可选</td><td>string</td><td><code>false</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;app_id&quot;: &quot;com.example.demo&quot;,
+    &quot;restore_data&quot;: False
+}
+result = client.call(&quot;admin.apps.rollback&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.apps.rollback&quot;, &quot;{\&quot;app_id\&quot;: \&quot;com.example.demo\&quot;, \&quot;restore_data\&quot;: false}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.apps.rollback&quot;, json!({
+    &quot;app_id&quot;: &quot;com.example.demo&quot;,
+    &quot;restore_data&quot;: false
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.apps.rotate_token" data-method="admin.apps.rotate_token">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.apps.rotate_token">#</a> <code>admin.apps.rotate_token</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>轮换安装凭据并中止旧凭据授权的在途工作。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div><div class="callout note">旧凭据立即失效，相关在途 Run、MCP 连接和网络传输会被中止。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>app_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;com.example.demo&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;app_id&quot;: &quot;com.example.demo&quot;
+}
+result = client.call(&quot;admin.apps.rotate_token&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.apps.rotate_token&quot;, &quot;{\&quot;app_id\&quot;: \&quot;com.example.demo\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.apps.rotate_token&quot;, json!({
+    &quot;app_id&quot;: &quot;com.example.demo&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.apps.transition" data-method="admin.apps.transition">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.apps.transition">#</a> <code>admin.apps.transition</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>以管理员身份切换应用生命周期。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>app_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;com.example.demo&quot;</code></td></tr><tr><td><code>state</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 64</td><td><code>&quot;foreground&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;app_id&quot;: &quot;com.example.demo&quot;,
+    &quot;state&quot;: &quot;foreground&quot;
+}
+result = client.call(&quot;admin.apps.transition&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.apps.transition&quot;, &quot;{\&quot;app_id\&quot;: \&quot;com.example.demo\&quot;, \&quot;state\&quot;: \&quot;foreground\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.apps.transition&quot;, json!({
+    &quot;app_id&quot;: &quot;com.example.demo&quot;,
+    &quot;state&quot;: &quot;foreground&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.apps.uninstall" data-method="admin.apps.uninstall">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.apps.uninstall">#</a> <code>admin.apps.uninstall</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>卸载安装及其用户派生数据。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>app_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;com.example.demo&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;app_id&quot;: &quot;com.example.demo&quot;
+}
+result = client.call(&quot;admin.apps.uninstall&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.apps.uninstall&quot;, &quot;{\&quot;app_id\&quot;: \&quot;com.example.demo\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.apps.uninstall&quot;, json!({
+    &quot;app_id&quot;: &quot;com.example.demo&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.extensions.load" data-method="admin.extensions.load">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.extensions.load">#</a> <code>admin.extensions.load</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>加载一个已放入扩展目录的 SDK 模块。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>name</code></td><td>可选</td><td>string</td><td><code>&quot;acme_sdk&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;name&quot;: &quot;acme_sdk&quot;
+}
+result = client.call(&quot;admin.extensions.load&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.extensions.load&quot;, &quot;{\&quot;name\&quot;: \&quot;acme_sdk\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.extensions.load&quot;, json!({
+    &quot;name&quot;: &quot;acme_sdk&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.extensions.status" data-method="admin.extensions.status">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.extensions.status">#</a> <code>admin.extensions.status</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>查看扩展加载状态与错误。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {}
+result = client.call(&quot;admin.extensions.status&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.extensions.status&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.extensions.status&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.installations.list" data-method="admin.installations.list">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.installations.list">#</a> <code>admin.installations.list</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>列出应用与用户的安装映射。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {}
+result = client.call(&quot;admin.installations.list&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.installations.list&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.installations.list&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.manifest.validate" data-method="admin.manifest.validate">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.manifest.validate">#</a> <code>admin.manifest.validate</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>校验并规范化应用清单，报告是否需要签名部署。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>manifest</code></td><td>可选</td><td>object</td><td><code>{&quot;app&quot;: {&quot;id&quot;: &quot;com.example.demo&quot;, &quot;version&quot;: &quot;1.0.0&quot;, &quot;api_version&quot;: &quot;1&quot;}, &quot;runtime&quot;: {&quot;type&quot;: &quot;agent&quot;, &quot;entrypoint&quot;: &quot;main.py&quot;}, &quot;permissions&quot;: [&quot;ai.genera...</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;manifest&quot;: {
+        &quot;app&quot;: {
+            &quot;id&quot;: &quot;com.example.demo&quot;,
+            &quot;version&quot;: &quot;1.0.0&quot;,
+            &quot;api_version&quot;: &quot;1&quot;
+        },
+        &quot;runtime&quot;: {
+            &quot;type&quot;: &quot;agent&quot;,
+            &quot;entrypoint&quot;: &quot;main.py&quot;
+        },
+        &quot;permissions&quot;: [&quot;ai.generate&quot;],
+        &quot;resources&quot;: {},
+        &quot;lifecycle&quot;: {}
+    }
+}
+result = client.call(&quot;admin.manifest.validate&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.manifest.validate&quot;, &quot;{\&quot;manifest\&quot;: {\&quot;app\&quot;: {\&quot;id\&quot;: \&quot;com.example.demo\&quot;, \&quot;version\&quot;: \&quot;1.0.0\&quot;, \&quot;api_version\&quot;: \&quot;1\&quot;}, \&quot;runtime\&quot;: {\&quot;type\&quot;: \&quot;agent\&quot;, \&quot;entrypoint\&quot;: \&quot;main.py\&quot;}, \&quot;permissions\&quot;: [\&quot;ai.generate\&quot;], \&quot;resources\&quot;: {}, \&quot;lifecycle\&quot;: {}}}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.manifest.validate&quot;, json!({
+    &quot;manifest&quot;: {
+        &quot;app&quot;: {
+            &quot;id&quot;: &quot;com.example.demo&quot;,
+            &quot;version&quot;: &quot;1.0.0&quot;,
+            &quot;api_version&quot;: &quot;1&quot;
+        },
+        &quot;runtime&quot;: {
+            &quot;type&quot;: &quot;agent&quot;,
+            &quot;entrypoint&quot;: &quot;main.py&quot;
+        },
+        &quot;permissions&quot;: [&quot;ai.generate&quot;],
+        &quot;resources&quot;: {},
+        &quot;lifecycle&quot;: {}
+    }
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.mcp.configure" data-method="admin.mcp.configure">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.mcp.configure">#</a> <code>admin.mcp.configure</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>配置一个 MCP 服务器及其安装/工具白名单。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>server_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;weather&quot;</code></td></tr><tr><td><code>config</code></td><td>可选</td><td>object</td><td><code>{&quot;transport&quot;: &quot;stdio&quot;, &quot;command&quot;: [&quot;python3&quot;, &quot;weather_server.py&quot;], &quot;allowed_installations&quot;: [&quot;com.example.demo&quot;], &quot;permissions&quot;: [&quot;mcp.call&quot;]}</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;server_id&quot;: &quot;weather&quot;,
+    &quot;config&quot;: {
+        &quot;transport&quot;: &quot;stdio&quot;,
+        &quot;command&quot;: [&quot;python3&quot;, &quot;weather_server.py&quot;],
+        &quot;allowed_installations&quot;: [&quot;com.example.demo&quot;],
+        &quot;permissions&quot;: [&quot;mcp.call&quot;]
+    }
+}
+result = client.call(&quot;admin.mcp.configure&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.mcp.configure&quot;, &quot;{\&quot;server_id\&quot;: \&quot;weather\&quot;, \&quot;config\&quot;: {\&quot;transport\&quot;: \&quot;stdio\&quot;, \&quot;command\&quot;: [\&quot;python3\&quot;, \&quot;weather_server.py\&quot;], \&quot;allowed_installations\&quot;: [\&quot;com.example.demo\&quot;], \&quot;permissions\&quot;: [\&quot;mcp.call\&quot;]}}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.mcp.configure&quot;, json!({
+    &quot;server_id&quot;: &quot;weather&quot;,
+    &quot;config&quot;: {
+        &quot;transport&quot;: &quot;stdio&quot;,
+        &quot;command&quot;: [&quot;python3&quot;, &quot;weather_server.py&quot;],
+        &quot;allowed_installations&quot;: [&quot;com.example.demo&quot;],
+        &quot;permissions&quot;: [&quot;mcp.call&quot;]
+    }
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.configure" data-method="admin.model.configure">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.configure">#</a> <code>admin.model.configure</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>注册或更新一个模型 profile（可设为分类默认）。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>profile</code></td><td>可选</td><td>string</td><td><code>&quot;edge-local&quot;</code></td></tr><tr><td><code>category</code></td><td>可选</td><td>string</td><td><code>&quot;generation&quot;</code></td></tr><tr><td><code>kind</code></td><td>可选</td><td>string</td><td><code>&quot;openai&quot;</code></td></tr><tr><td><code>base_url</code></td><td>可选</td><td>string</td><td><code>&quot;http://127.0.0.1:8000/v1&quot;</code></td></tr><tr><td><code>model</code></td><td>可选</td><td>string</td><td><code>&quot;qwen2.5-7b-instruct&quot;</code></td></tr><tr><td><code>default</code></td><td>可选</td><td>boolean</td><td><code>false</code></td></tr><tr><td><code>capabilities</code></td><td>可选</td><td>array</td><td><code>[&quot;generation&quot;]</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;profile&quot;: &quot;edge-local&quot;,
+    &quot;category&quot;: &quot;generation&quot;,
+    &quot;kind&quot;: &quot;openai&quot;,
+    &quot;base_url&quot;: &quot;http://127.0.0.1:8000/v1&quot;,
+    &quot;model&quot;: &quot;qwen2.5-7b-instruct&quot;,
+    &quot;default&quot;: False,
+    &quot;capabilities&quot;: [&quot;generation&quot;]
+}
+result = client.call(&quot;admin.model.configure&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.configure&quot;, &quot;{\&quot;profile\&quot;: \&quot;edge-local\&quot;, \&quot;category\&quot;: \&quot;generation\&quot;, \&quot;kind\&quot;: \&quot;openai\&quot;, \&quot;base_url\&quot;: \&quot;http://127.0.0.1:8000/v1\&quot;, \&quot;model\&quot;: \&quot;qwen2.5-7b-instruct\&quot;, \&quot;default\&quot;: false, \&quot;capabilities\&quot;: [\&quot;generation\&quot;]}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.configure&quot;, json!({
+    &quot;profile&quot;: &quot;edge-local&quot;,
+    &quot;category&quot;: &quot;generation&quot;,
+    &quot;kind&quot;: &quot;openai&quot;,
+    &quot;base_url&quot;: &quot;http://127.0.0.1:8000/v1&quot;,
+    &quot;model&quot;: &quot;qwen2.5-7b-instruct&quot;,
+    &quot;default&quot;: false,
+    &quot;capabilities&quot;: [&quot;generation&quot;]
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.instance.load" data-method="admin.model.instance.load">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.instance.load">#</a> <code>admin.model.instance.load</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>从已安装模型包加载一个常驻模型实例。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>model</code></td><td>可选</td><td>string</td><td><code>&quot;qwen2.5-7b-instruct&quot;</code></td></tr><tr><td><code>level</code></td><td>可选</td><td>string，∈ idle / background / foreground / interactive</td><td><code>&quot;background&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;model&quot;: &quot;qwen2.5-7b-instruct&quot;,
+    &quot;level&quot;: &quot;background&quot;
+}
+result = client.call(&quot;admin.model.instance.load&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.instance.load&quot;, &quot;{\&quot;model\&quot;: \&quot;qwen2.5-7b-instruct\&quot;, \&quot;level\&quot;: \&quot;background\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.instance.load&quot;, json!({
+    &quot;model&quot;: &quot;qwen2.5-7b-instruct&quot;,
+    &quot;level&quot;: &quot;background&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.instance.status" data-method="admin.model.instance.status">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.instance.status">#</a> <code>admin.model.instance.status</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>查看模型实例的驻留状态。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>model</code></td><td>可选</td><td>string</td><td><code>&quot;qwen2.5-7b-instruct&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;model&quot;: &quot;qwen2.5-7b-instruct&quot;
+}
+result = client.call(&quot;admin.model.instance.status&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.instance.status&quot;, &quot;{\&quot;model\&quot;: \&quot;qwen2.5-7b-instruct\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.instance.status&quot;, json!({
+    &quot;model&quot;: &quot;qwen2.5-7b-instruct&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.instance.unload" data-method="admin.model.instance.unload">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.instance.unload">#</a> <code>admin.model.instance.unload</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>卸载一个常驻模型实例。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>model</code></td><td>可选</td><td>string</td><td><code>&quot;qwen2.5-7b-instruct&quot;</code></td></tr><tr><td><code>force</code></td><td>可选</td><td>boolean</td><td><code>false</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;model&quot;: &quot;qwen2.5-7b-instruct&quot;,
+    &quot;force&quot;: False
+}
+result = client.call(&quot;admin.model.instance.unload&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.instance.unload&quot;, &quot;{\&quot;model\&quot;: \&quot;qwen2.5-7b-instruct\&quot;, \&quot;force\&quot;: false}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.instance.unload&quot;, json!({
+    &quot;model&quot;: &quot;qwen2.5-7b-instruct&quot;,
+    &quot;force&quot;: false
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.list" data-method="admin.model.list">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.list">#</a> <code>admin.model.list</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>列出模型分类、profile 和启动后端。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {}
+result = client.call(&quot;admin.model.list&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.list&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.list&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.package.install" data-method="admin.model.package.install">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.package.install">#</a> <code>admin.model.package.install</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>校验签名并暂存一个模型包。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div><div class="callout note">data 是完整模型包的 base64；签名和发布者信任在写入前校验。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>data</code></td><td>可选</td><td>string</td><td><code>&quot;&lt;模型包 .aiosmodel 的 base64&gt;&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;data&quot;: &quot;&lt;模型包 .aiosmodel 的 base64&gt;&quot;
+}
+result = client.call(&quot;admin.model.package.install&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.package.install&quot;, &quot;{\&quot;data\&quot;: \&quot;&lt;模型包 .aiosmodel 的 base64&gt;\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.package.install&quot;, json!({
+    &quot;data&quot;: &quot;&lt;模型包 .aiosmodel 的 base64&gt;&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.package.list" data-method="admin.model.package.list">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.package.list">#</a> <code>admin.model.package.list</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>列出模型包和驻留情况。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <p class="muted">无必填参数。</p>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {}
+result = client.call(&quot;admin.model.package.list&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.package.list&quot;, &quot;{}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.package.list&quot;, json!({}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.package.remove" data-method="admin.model.package.remove">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.package.remove">#</a> <code>admin.model.package.remove</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>删除一个未加载的模型包。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>name</code></td><td>可选</td><td>string</td><td><code>&quot;qwen3b&quot;</code></td></tr><tr><td><code>version</code></td><td>可选</td><td>string</td><td><code>&quot;1.0.0&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;name&quot;: &quot;qwen3b&quot;,
+    &quot;version&quot;: &quot;1.0.0&quot;
+}
+result = client.call(&quot;admin.model.package.remove&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.package.remove&quot;, &quot;{\&quot;name\&quot;: \&quot;qwen3b\&quot;, \&quot;version\&quot;: \&quot;1.0.0\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.package.remove&quot;, json!({
+    &quot;name&quot;: &quot;qwen3b&quot;,
+    &quot;version&quot;: &quot;1.0.0&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.model.remove" data-method="admin.model.remove">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.model.remove">#</a> <code>admin.model.remove</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>删除一个模型 profile。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>profile</code></td><td>可选</td><td>string</td><td><code>&quot;edge-local&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;profile&quot;: &quot;edge-local&quot;
+}
+result = client.call(&quot;admin.model.remove&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.model.remove&quot;, &quot;{\&quot;profile\&quot;: \&quot;edge-local\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.model.remove&quot;, json!({
+    &quot;profile&quot;: &quot;edge-local&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.network.configure" data-method="admin.network.configure">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.network.configure">#</a> <code>admin.network.configure</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>配置一个受管网络服务的 base_url、凭据环境和路径提示。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>service</code></td><td>可选</td><td>string</td><td><code>&quot;weather&quot;</code></td></tr><tr><td><code>config</code></td><td>可选</td><td>object</td><td><code>{&quot;base_url&quot;: &quot;https://wttr.in&quot;, &quot;path_hint&quot;: &quot;/Shanghai?format=j1&quot;}</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;service&quot;: &quot;weather&quot;,
+    &quot;config&quot;: {
+        &quot;base_url&quot;: &quot;https://wttr.in&quot;,
+        &quot;path_hint&quot;: &quot;/Shanghai?format=j1&quot;
+    }
+}
+result = client.call(&quot;admin.network.configure&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.network.configure&quot;, &quot;{\&quot;service\&quot;: \&quot;weather\&quot;, \&quot;config\&quot;: {\&quot;base_url\&quot;: \&quot;https://wttr.in\&quot;, \&quot;path_hint\&quot;: \&quot;/Shanghai?format=j1\&quot;}}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.network.configure&quot;, json!({
+    &quot;service&quot;: &quot;weather&quot;,
+    &quot;config&quot;: {
+        &quot;base_url&quot;: &quot;https://wttr.in&quot;,
+        &quot;path_hint&quot;: &quot;/Shanghai?format=j1&quot;
+    }
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.network.reset_usage" data-method="admin.network.reset_usage">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.network.reset_usage">#</a> <code>admin.network.reset_usage</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>清除一个安装当前周期的网络用量。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>app_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;com.example.demo&quot;</code></td></tr><tr><td><code>all_users</code></td><td>可选</td><td>boolean</td><td><code>false</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;app_id&quot;: &quot;com.example.demo&quot;,
+    &quot;all_users&quot;: False
+}
+result = client.call(&quot;admin.network.reset_usage&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.network.reset_usage&quot;, &quot;{\&quot;app_id\&quot;: \&quot;com.example.demo\&quot;, \&quot;all_users\&quot;: false}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.network.reset_usage&quot;, json!({
+    &quot;app_id&quot;: &quot;com.example.demo&quot;,
+    &quot;all_users&quot;: false
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.network.set_online" data-method="admin.network.set_online">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.network.set_online">#</a> <code>admin.network.set_online</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>切换平台网络在线状态。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>online</code></td><td>可选</td><td>boolean</td><td><code>false</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;online&quot;: False
+}
+result = client.call(&quot;admin.network.set_online&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.network.set_online&quot;, &quot;{\&quot;online\&quot;: false}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.network.set_online&quot;, json!({
+    &quot;online&quot;: false
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.publisher.revoke" data-method="admin.publisher.revoke">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.publisher.revoke">#</a> <code>admin.publisher.revoke</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>撤销发布者密钥并停止其发布的应用。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>key_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;ed25519:demo&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;key_id&quot;: &quot;ed25519:demo&quot;
+}
+result = client.call(&quot;admin.publisher.revoke&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.publisher.revoke&quot;, &quot;{\&quot;key_id\&quot;: \&quot;ed25519:demo\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.publisher.revoke&quot;, json!({
+    &quot;key_id&quot;: &quot;ed25519:demo&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.publisher.trust" data-method="admin.publisher.trust">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.publisher.trust">#</a> <code>admin.publisher.trust</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>信任一个 Ed25519 发布者公钥及其应用前缀。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>public_key</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 512</td><td><code>&quot;-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----&quot;</code></td></tr><tr><td><code>app_prefix</code></td><td>可选</td><td>string</td><td><code>&quot;com.example&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;public_key&quot;: &quot;-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----&quot;,
+    &quot;app_prefix&quot;: &quot;com.example&quot;
+}
+result = client.call(&quot;admin.publisher.trust&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.publisher.trust&quot;, &quot;{\&quot;public_key\&quot;: \&quot;-----BEGIN PUBLIC KEY-----\\n...\\n-----END PUBLIC KEY-----\&quot;, \&quot;app_prefix\&quot;: \&quot;com.example\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.publisher.trust&quot;, json!({
+    &quot;public_key&quot;: &quot;-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----&quot;,
+    &quot;app_prefix&quot;: &quot;com.example&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.system.metrics" data-method="admin.system.metrics">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.system.metrics">#</a> <code>admin.system.metrics</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>返回运行、应用、任务、网络、租约和进程的实际状态计数。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>owner</code></td><td>可选</td><td>string</td><td><code>&quot;com.example.demo&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;owner&quot;: &quot;com.example.demo&quot;
+}
+result = client.call(&quot;admin.system.metrics&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.system.metrics&quot;, &quot;{\&quot;owner\&quot;: \&quot;com.example.demo\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.system.metrics&quot;, json!({
+    &quot;owner&quot;: &quot;com.example.demo&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.user.activate" data-method="admin.user.activate">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.user.activate">#</a> <code>admin.user.activate</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>把一个用户加入活动用户集合。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>user_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;guest&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;user_id&quot;: &quot;guest&quot;
+}
+result = client.call(&quot;admin.user.activate&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.user.activate&quot;, &quot;{\&quot;user_id\&quot;: \&quot;guest\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.user.activate&quot;, json!({
+    &quot;user_id&quot;: &quot;guest&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+<article class="method" id="method-admin.user.switch" data-method="admin.user.switch">
+  <header class="method-head">
+    <h2><a class="anchor" href="#method-admin.user.switch">#</a> <code>admin.user.switch</code></h2>
+    <div class="badges"><span class="badge operator">仅管理员</span></div>
+  </header>
+  <p>切换活动用户并暂停旧用户的在途工作。</p>
+  <dl class="facts">
+    <div><dt>权限</dt><dd><code>凭据即可（无额外业务权限）</code></dd></div>
+    <div><dt>副作用</dt><dd>operator-only: requires the administrator credential</dd></div>
+    <div><dt>契约</dt><dd>02</dd></div>
+  </dl>
+  <div class="callout warn"><strong>运维接口：</strong>必须使用管理员凭据。不要把它签发给应用，也不要把管理员 token 写入应用配置。</div>
+  <h3>参数</h3>
+  <table class="params"><thead><tr><th>参数</th><th>必填</th><th>类型/约束</th><th>示例值</th></tr></thead><tbody><tr><td><code>user_id</code></td><td>可选</td><td>string，长度 ≥ 1，长度 ≤ 128</td><td><code>&quot;guest&quot;</code></td></tr></tbody></table>
+  <h3>调用示例</h3>
+  <p class="muted">示例使用通用 <code>call</code> 入口，因此对每个方法都成立。Java 返回完整
+  envelope；Python 与 Rust 返回 <code>result</code>。生产代码应复用同一个客户端，并让
+  <code>idempotency_key</code> 在重试同一逻辑请求时保持不变。</p>
+  <div class="examples"><div class="example"><div class="example-head"><span>Python</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-python">import json
+from pathlib import Path
+from aios.sdk import Client
+
+client = Client(&quot;http://127.0.0.1:8765&quot;,
+                Path(&quot;admin.token&quot;).read_text().strip())
+params = {
+    &quot;user_id&quot;: &quot;guest&quot;
+}
+result = client.call(&quot;admin.user.switch&quot;, params)
+print(json.dumps(result, ensure_ascii=False, indent=2))</code></pre></div><div class="example"><div class="example-head"><span>Java</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-java">import io.aios.sdk.AiosClient;
+
+String token = new String(java.nio.file.Files.readAllBytes(
+        java.nio.file.Paths.get(&quot;admin.token&quot;)),
+        java.nio.charset.StandardCharsets.UTF_8).trim();
+AiosClient client = new AiosClient(&quot;http://127.0.0.1:8765&quot;, token);
+String envelope = client.call(&quot;admin.user.switch&quot;, &quot;{\&quot;user_id\&quot;: \&quot;guest\&quot;}&quot;);
+// envelope is the full JSON object; the method result is envelope.get(&quot;result&quot;)</code></pre></div><div class="example"><div class="example-head"><span>Rust</span><button type="button" class="copy" data-copy>复制</button></div><pre><code class="lang-rust">use aios_sdk::Client;
+use serde_json::json;
+
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let token = std::fs::read_to_string(&quot;admin.token&quot;)?;
+    let client = Client::new(&quot;http://127.0.0.1:8765&quot;, token.trim())?;
+    let result = client.call(&quot;admin.user.switch&quot;, json!({
+    &quot;user_id&quot;: &quot;guest&quot;
+}))?;
+    println!(&quot;{}&quot;, serde_json::to_string_pretty(&amp;result)?);
+    Ok(())
+}</code></pre></div></div>
+</article>
+
+    <p class="pager"><a href="../sdk/index.html">← 返回全部命名空间</a>
+      <a href="../deployment.html">部署说明书 →</a></p>
+  </div>
+</div>
+</main>
+<footer class="footer">
+  <p>AIOS 0.3.0 · 文档由 <code>tools/build_docs_site.py</code> 从方法目录与 SDK 源码生成。
+  示例中的 endpoint 默认是 <code>http://127.0.0.1:8765</code>。</p>
+</footer>
+<script src="../assets/docs.js"></script>
+</body>
+</html>

@@ -93,5 +93,3 @@ service!(Ai, "ai", {}, {generate=>"generate", embed=>"embed"});
 service!(Tasks, "task", {get=>"get", cancel=>"cancel", forget=>"forget"}, {});
 service!(Storage, "storage", {}, {put=>"put", get=>"get", delete=>"delete"});
 service!(Events, "events", {poll=>"poll"}, {});
-service!(Media, "media", {put=>"put", get=>"get", list=>"list", delete=>"delete"}, {});
-service!(Media2, "media", {}, {});
