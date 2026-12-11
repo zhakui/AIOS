@@ -26,6 +26,7 @@
 - [测试](#测试)
 - [安全模型](#安全模型)
 - [已知边界](#已知边界)
+- [许可](#许可)
 
 ---
 
@@ -681,3 +682,8 @@ python -m examples.trip_demo.main --token-file .aios/trip-demo.token
 尚未实现：OEM Vehicle HAL 与真实媒体数据面、NPU 模型装载与调度、MCP Server、LLM-as-judge 评测、模型包托管、发布控制台/应用市场、量产系统 OTA 与兼容性治理。`fixture` 模型与模拟 ASR/TTS、摄像头不产生真实推理或采集。
 
 详细文档：[架构](docs/architecture.md)、[0.3 实施记录](docs/implementation-0.3.md)、[原规划覆盖审计与当前状态](docs/plan-coverage-audit.md)、[验证记录](docs/verification.md)、[平台服务契约](contracts/06-platform-services.md)、[提示文档契约](contracts/07-prompt-documents.md)、[执行循环契约](contracts/08-execution-loop.md)、[治理契约](contracts/09-governance.md)、[推理与上下文契约](contracts/10-reasoning-and-context.md)、[调度与学习契约](contracts/11-scheduling-and-learning.md)、[评测数据集与趋势契约](contracts/12-evaluation-trends.md)、[框架对比](docs/agno-comparison.md)。
+
+---
+
+## 许可
+本项目采用 [Apache License 2.0](LICENSE) 许可，版权归 `Copyright 2026 zhakui` 所有。分发或修改后的版本需保留 [LICENSE](LICENSE) 副本，并在修改过的文件中声明已做修改。
