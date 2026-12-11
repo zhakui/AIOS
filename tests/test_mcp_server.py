@@ -15,7 +15,7 @@ from pathlib import Path
 from aios.control.core import Core
 from aios.infra.errors import AiosError
 from aios.mcp_server import TOOLS, StdioSession
-from tests.test_core import ADMIN, manifest, wait_settled
+from tests.test_core import ADMIN, manifest
 
 
 class McpServerTests(unittest.TestCase):
@@ -71,12 +71,12 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(content["value"], 0.0)
         responses = self.rpc(session, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                                        "params": {"name": "ai_generate",
-                                                  "arguments": {"prompt": "hello"}}})
+                                                  "arguments": {"messages": [
+                                                      {"role": "user", "content": "hello"}]}}})
         content = json.loads(responses[0]["result"]["content"][0]["text"])
-        self.assertIn("id", content)
-        task = wait_settled(self.core, lambda: self.core.dispatch(
-            self.token, "task.get", {"task_id": content["id"]}))
-        self.assertEqual(task["state"], "succeeded")
+        self.assertEqual(content["object"], "chat.completion")
+        self.assertTrue(content["choices"][0]["message"]["content"])
+        self.assertTrue(content["aios_task_id"])
 
     def test_credential_without_grant_is_refused(self):
         installed = self.core.dispatch(ADMIN, "admin.apps.install",
@@ -85,7 +85,8 @@ class McpServerTests(unittest.TestCase):
         self.core.dispatch(installed["token"], "app.transition", {"state": "foreground"})
         session = self.session(installed["token"])
         responses = self.rpc(session, {"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-                                       "params": {"name": "ai_generate", "arguments": {"prompt": "hi"}}})
+                                       "params": {"name": "ai_generate", "arguments": {
+                                           "messages": [{"role": "user", "content": "hi"}]}}})
         error = responses[0]["error"]
         self.assertEqual(error["data"]["aios_code"], "PERMISSION_DENIED")
 

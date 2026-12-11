@@ -125,9 +125,10 @@ class FakeDb:
 
     def execute(self, sql, params=()):
         if sql.startswith("SELECT * FROM approvals WHERE run_id=? AND subject=?"):
+            # Any state: a decided gate is still the gate for that subject, so asking
+            # again returns it instead of inserting a colliding row.
             return FakeCursor([r for r in self.rows.values()
-                               if r["run_id"] == params[0] and r["subject"] == params[1]
-                               and r["state"] == "pending"])
+                               if r["run_id"] == params[0] and r["subject"] == params[1]])
         if sql.startswith("SELECT * FROM approvals WHERE id=?"):
             row = self.rows.get(params[0])
             return FakeCursor([row] if row else [])
@@ -275,6 +276,21 @@ class ApprovalUnitTests(unittest.TestCase):
         self.assertEqual(Approvals.subject_of("tool.invoke", {"a": 1, "b": 2}),
                          Approvals.subject_of("tool.invoke", {"b": 2, "a": 1}))
 
+    def test_a_decided_gate_answers_a_repeated_request_instead_of_colliding(self):
+        # The old lookup filtered state='pending', so after a decision the same subject
+        # inserted a second row with the same primary key. A retried step or a replanned
+        # plan asks for the same phase again; it must get the existing gate back.
+        first = self.approvals.request(self.run, "orchestrator.plan:r1", "r")
+        self.approvals.decide({"id": "admin"}, first["approval_id"], "approved")
+        again = self.approvals.request(self.run, "orchestrator.plan:r1", "r")
+        self.assertEqual(again["approval_id"], first["approval_id"])
+        self.assertEqual(again["state"], "approved")
+
+    def test_two_phases_of_one_run_get_distinct_ids(self):
+        first = self.approvals.request(self.run, "orchestrator.plan:r1", "r")
+        second = self.approvals.request(self.run, "orchestrator.plan:r2", "r")
+        self.assertNotEqual(first["approval_id"], second["approval_id"])
+
 
 class GovernanceRuntimeTests(PlatformCase):
     """The gate must actually suspend a real run, and only a decision may release it."""
@@ -296,7 +312,7 @@ class GovernanceRuntimeTests(PlatformCase):
                            {"approval_id": gate["approval_id"], "decision": "approved", "note": "ok"})
         self.success(run)
 
-    def test_rejecting_the_gate_cancels_the_run_without_executing(self):
+    def test_a_rejection_cancels_with_approval_rejected(self):
         agent_id = self.register_agent(approval_required=True, max_steps=1)
         run = self.submit("agent.run", agent_id=agent_id, input="unlock", max_steps=1)
         gate = None
@@ -315,7 +331,47 @@ class GovernanceRuntimeTests(PlatformCase):
                 break
             time.sleep(0.01)
         self.assertEqual(state["state"], "cancelled")
+        self.assertEqual(state["error"]["code"], "APPROVAL_REJECTED")
         self.assertEqual(state["usage"]["model_calls"], 0)
+
+    def test_a_resume_cannot_release_an_unapproved_gate(self):
+        agent_id = self.register_agent(approval_required=True, max_steps=1)
+        run = self.submit("agent.run", agent_id=agent_id, input="unlock", max_steps=1)
+        gate = self._wait_for_gate(run)
+        with self.assertRaises(AiosError) as caught:
+            self.call("run.resume", run_id=run["id"])
+        self.assertEqual(caught.exception.code, "INVALID_STATE")
+        self.core.dispatch(ADMIN, "admin.approvals.decide",
+                           {"approval_id": gate["approval_id"], "decision": "approved"})
+        self.success(run)
+
+    def test_a_pause_is_refused_while_waiting_for_approval(self):
+        agent_id = self.register_agent(approval_required=True, max_steps=1)
+        run = self.submit("agent.run", agent_id=agent_id, input="unlock", max_steps=1)
+        gate = self._wait_for_gate(run)
+        with self.assertRaises(AiosError) as caught:
+            self.call("run.pause", run_id=run["id"])
+        self.assertEqual(caught.exception.code, "INVALID_STATE")
+        self.core.dispatch(ADMIN, "admin.approvals.decide",
+                           {"approval_id": gate["approval_id"], "decision": "approved"})
+        self.success(run)
+
+    def test_suspending_the_owner_leaves_a_gated_run_waiting(self):
+        agent_id = self.register_agent(approval_required=True, max_steps=1)
+        run = self.submit("agent.run", agent_id=agent_id, input="unlock", max_steps=1)
+        gate = self._wait_for_gate(run)
+        self.core.platform.runs.suspend_owner("com.example.platform")
+        self.assertEqual(self.call("run.get", run_id=run["id"])["state"], "waiting_approval")
+        self.core.dispatch(ADMIN, "admin.approvals.decide",
+                           {"approval_id": gate["approval_id"], "decision": "approved"})
+        self.success(run)
+
+    def _wait_for_gate(self, run):
+        for _ in range(200):
+            if self.call("run.get", run_id=run["id"])["state"] == "waiting_approval":
+                return self.core.dispatch(ADMIN, "admin.approvals.list", {"state": "pending"})[0]
+            time.sleep(0.01)
+        self.fail("the run never reached its approval gate")
 
     def test_a_gate_is_retained_for_audit_after_the_decision(self):
         agent_id = self.register_agent(approval_required=True, max_steps=1)

@@ -83,10 +83,12 @@ class MultimodalCase(unittest.TestCase):
         self.fail("model task did not settle")
 
     def generate(self, **params):
-        params.setdefault("prompt", "describe this image")
+        params.setdefault("messages", [{"role": "user",
+                                        "content": "describe this image"}])
         params.setdefault("idempotency_key", "mm-1")
         params.setdefault("media", [self.blob["media_id"]])
-        return self.settle(self.call("ai.generate", params)["id"])
+        completion = self.call("ai.generate", params)
+        return self.settle(completion["aios_task_id"])
 
 
 class MultimodalTests(MultimodalCase):
@@ -120,7 +122,9 @@ class MultimodalTests(MultimodalCase):
             "name": "tone", "mime": "audio/mpeg",
             "content_base64": base64.b64encode(b"mp3-bytes" * 4).decode()})
         with self.assertRaises(AiosError) as caught:
-            self.call("ai.generate", {"prompt": "play this", "idempotency_key": "mm-audio",
+            self.call("ai.generate", {"messages": [{"role": "user",
+                                                    "content": "play this"}],
+                                      "idempotency_key": "mm-audio",
                                       "media": [clip["media_id"]]})
         self.assertEqual(caught.exception.code, "INVALID_ARGUMENT")
         self.assertIn("only image media", caught.exception.message)
@@ -136,7 +140,8 @@ class MultimodalTests(MultimodalCase):
         token = self.install("com.example.nomedia", ["ai.generate"])
         with self.assertRaises(AiosError) as caught:
             self.core.dispatch(token, "ai.generate", {
-                "prompt": "x", "idempotency_key": "k", "media": [self.blob["media_id"]]})
+                "messages": [{"role": "user", "content": "x"}],
+                "idempotency_key": "k", "media": [self.blob["media_id"]]})
         self.assertEqual(caught.exception.code, "PERMISSION_DENIED")
 
     def test_a_revoked_capture_is_refused_before_the_model_is_called(self):
@@ -145,7 +150,9 @@ class MultimodalTests(MultimodalCase):
                                         "content_base64": PNG, "lease_id": lease["id"]})
         self.call("resource.release", {"lease_id": lease["id"]})
         with self.assertRaises(AiosError) as caught:
-            self.call("ai.generate", {"prompt": "describe", "idempotency_key": "k",
+            self.call("ai.generate", {"messages": [{"role": "user",
+                                                    "content": "describe"}],
+                                      "idempotency_key": "k",
                                       "media": [bound["media_id"]]})
         self.assertEqual(caught.exception.code, "LEASE_INVALID")
 
@@ -158,7 +165,8 @@ class MultimodalTests(MultimodalCase):
         other = self.install("com.example.other")
         with self.assertRaises(AiosError) as caught:
             self.core.dispatch(other, "ai.generate", {
-                "prompt": "x", "idempotency_key": "k", "media": [self.blob["media_id"]]})
+                "messages": [{"role": "user", "content": "x"}],
+                "idempotency_key": "k", "media": [self.blob["media_id"]]})
         self.assertEqual(caught.exception.code, "NOT_FOUND")
 
     def test_embedding_cannot_carry_media(self):
@@ -188,24 +196,28 @@ class MultimodalTests(MultimodalCase):
             self.generate(idempotency_key="same", media=[second["media_id"]])
         self.assertEqual(caught.exception.code, "CONFLICT")
 
-    def test_text_only_generation_is_unaffected(self):
-        # A plain text turn still uses the cheap single-prompt path, so it never reaches
-        # generate_messages. The point of this test is that multimodal support did not
-        # change the non-multimodal wire format.
+    def test_text_only_generation_carries_no_content_parts(self):
+        # The OpenAI request shape always takes the message-list path. What matters
+        # here is that a text-only turn is not wrapped in a content-part array and does
+        # not acquire an image part on the way to the model.
         class PlainBackend(FixtureBackend):
             name = "plain"
-            seen_prompt = None
+            seen_messages = None
 
-            def generate(self, prompt, max_tokens, timeout):
-                PlainBackend.seen_prompt = prompt
-                return super().generate(prompt, max_tokens, timeout)
+            def generate_messages(self, messages, max_tokens=None, timeout=60.0,
+                                  reasoning_effort=None, sampling=None,
+                                  response_format=None):
+                PlainBackend.seen_messages = messages
+                return super().generate_messages(messages, max_tokens, timeout)
 
         self.core.runtime.backend = PlainBackend()
-        task = self.call("ai.generate", {"prompt": "plain text only",
-                                         "idempotency_key": "text-only-1"})
-        result = self.settle(task["id"])
+        completion = self.call("ai.generate", {
+            "messages": [{"role": "user", "content": "plain text only"}],
+            "idempotency_key": "text-only-1"})
+        result = self.settle(completion["aios_task_id"])
         self.assertEqual(result["state"], "succeeded", result.get("error"))
-        self.assertEqual(PlainBackend.seen_prompt, "plain text only")
+        self.assertEqual(PlainBackend.seen_messages,
+                         [{"role": "user", "content": "plain text only"}])
 
 
 if __name__ == "__main__":

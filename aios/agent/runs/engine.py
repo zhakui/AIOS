@@ -33,6 +33,20 @@ WAIT = object()
 DEFAULTS = {"model_calls": 1024, "tool_calls": 32, "child_runs": 32,
             "max_tokens": 134217728, "timeout_ms": 120000}
 
+# The budget dimensions a chain carries across its links. `timeout_ms` is deliberately not
+# one of them: wall-clock is bounded by `chain.deadline_at`, not by re-granting each link
+# another timeout window. The executor reads the same tuple when it builds a successor.
+CHAIN_BUDGET_KEYS = ("model_calls", "tool_calls", "child_runs", "max_tokens")
+
+# Defaults for the orchestration definition. They live here as well as in the validator
+# because the worst-case child count has to be computed before a run is inserted - an
+# orchestration that cannot possibly fit its own budget should fail at submission, not
+# halfway through, after the user has paid for planning.
+ORCHESTRATOR_DEFAULTS = {"max_steps": 5, "max_replans": 1, "max_step_attempts": 2}
+ORCHESTRATOR_CHAIN_FIELDS = {"chain_id", "index", "max_runs", "deadline_at", "budget_cap",
+                             "spent", "replans", "steps_done", "history",
+                             "definition_digest"}
+
 # Run history is bounded per application for the life of the installation, not per unit of
 # concurrency. It still bounds storage - that is its purpose - but hitting it evicts the
 # oldest terminal work rather than refusing, so one client filling the history cannot lock
@@ -186,6 +200,11 @@ class Runs:
         require(kind in PERMISSIONS, "NOT_SUPPORTED", "unsupported run kind")
         if PERMISSIONS[kind]:
             permit(app, PERMISSIONS[kind])
+        if kind == "orchestrator":
+            # The root never calls a model itself, but every child it starts is an Agent
+            # run. Checking both here turns a missing manifest grant into a submission
+            # error instead of a run that fails after paying for its planner.
+            permit(app, "agent.run", "ai.generate")
         require(isinstance(request, dict) and len(encode(request).encode()) <= 262144, "INVALID_ARGUMENT", "invalid run request")
         request = copy.deepcopy(request)
         # No run request may carry a reserved (underscore-prefixed) field.
@@ -198,6 +217,8 @@ class Runs:
         # root it does not control. The check is now unconditional: the platform
         # builds child requests itself and has no use for a reserved field in them.
         require(not any(k.startswith("_") for k in request), "INVALID_ARGUMENT", "reserved run request field")
+        if kind == "orchestrator":
+            self._orchestrator_shape(request, parent)
         key = text(request.pop("idempotency_key", None) if not parent else f"child:{parent['id']}:{label}:{parent['generation']}", "idempotency_key", 128)
         fingerprint = digest([kind, request])
         # The idempotency check and the insert have to be one step, or two callers with
@@ -229,6 +250,26 @@ class Runs:
         require(isinstance(budget_request, dict) and set(budget_request) <= set(DEFAULTS), "INVALID_ARGUMENT", "invalid run budget")
         budget = {k: integer(budget_request.get(k, policy.get(k, default)), k, 1, policy.get(k, default)) for k, default in DEFAULTS.items()}
         now = time.time()
+        if kind == "orchestrator":
+            # The worst case is computed from the definition, not from the plan: the plan
+            # is model output and arrives after the run is admitted. Refusing here turns
+            # "the plan needs more child runs than the application ever granted" into a
+            # submission error instead of a mid-run BUDGET_EXCEEDED.
+            worst = self._orchestrator_worst_case(request["definition"])
+            require(worst <= budget["child_runs"], "INVALID_ARGUMENT",
+                    "orchestration can need %d child runs but child_runs is %d; "
+                    "raise budget.child_runs or lower max_steps/max_replans"
+                    % (worst, budget["child_runs"]))
+            chain = request.get("chain")
+            if chain is not None:
+                self._orchestrator_chain_check(chain, request["definition"], budget, policy, now)
+            else:
+                built = self._orchestrator_chain_bootstrap(request["definition"], budget, now)
+                if built is not None:
+                    # Built after the fingerprint on purpose: a caller replaying the same
+                    # initial request does not send a chain, so the fingerprint it computes
+                    # stays comparable. The stored request is the complete successor input.
+                    request["chain"] = built
         run_id = "run." + uid()
         root_id = parent["root_id"] if parent else run_id
         deadline = min(parent["deadline"], now + budget["timeout_ms"] / 1000) if parent else now + budget["timeout_ms"] / 1000
@@ -277,6 +318,143 @@ class Runs:
         # the latency it had to wait through.
         self.core.wake()
         return self.get(app, run_id)
+
+    @staticmethod
+    def _orchestrator_shape(request, parent):
+        """The structural part of an orchestration check that needs no validator import.
+
+        `agent.definitions` imports `runs.split`, which imports this package, so importing
+        the full validator here would be a cycle. The full definition check runs in the
+        router and in the bus; this is what a generic `run.submit(kind="orchestrator")`
+        must satisfy before a durable run row exists.
+        """
+        require(parent is None, "INVALID_ARGUMENT", "an orchestrator run cannot be nested")
+        require("session_id" not in request, "NOT_SUPPORTED",
+                "orchestration does not accept a session")
+        require("orchestrator_id" not in request, "NOT_SUPPORTED",
+                "orchestration definitions are inline")
+        definition = request.get("definition")
+        require(isinstance(definition, dict), "INVALID_ARGUMENT",
+                "an orchestrator run requires an inline definition")
+        require("input" in request, "INVALID_ARGUMENT",
+                "an orchestrator run requires an input")
+        text(definition.get("planner_agent_id"), "planner_agent_id", 128)
+        text(definition.get("reviewer_agent_id"), "reviewer_agent_id", 128)
+        workers = definition.get("worker_agent_ids")
+        require(isinstance(workers, list) and 1 <= len(workers) <= 8, "INVALID_ARGUMENT",
+                "worker_agent_ids must list 1..8 agents")
+        for worker in workers:
+            text(worker, "worker_agent_id", 128)
+        integer(definition.get("max_steps", ORCHESTRATOR_DEFAULTS["max_steps"]),
+                "max_steps", 1, 16)
+        integer(definition.get("max_replans", ORCHESTRATOR_DEFAULTS["max_replans"]),
+                "max_replans", 0, 4)
+        integer(definition.get("max_step_attempts", ORCHESTRATOR_DEFAULTS["max_step_attempts"]),
+                "max_step_attempts", 1, 3)
+        points = definition.get("approval_points", [])
+        require(isinstance(points, list) and all(isinstance(point, str) for point in points)
+                and len(points) <= 3 and set(points) <= {"plan", "step", "final"},
+                "INVALID_ARGUMENT", "approval_points must be a subset of plan/step/final")
+        chain = definition.get("chain")
+        if chain is not None:
+            require(isinstance(chain, dict)
+                    and set(chain) <= {"enabled", "max_runs", "deadline_ms"},
+                    "INVALID_ARGUMENT", "unknown chain field")
+            require(isinstance(chain.get("enabled"), bool), "INVALID_ARGUMENT",
+                    "chain.enabled must be boolean")
+            if chain["enabled"]:
+                require({"max_runs", "deadline_ms"} <= set(chain), "INVALID_ARGUMENT",
+                        "an enabled chain requires max_runs and deadline_ms")
+                integer(chain["max_runs"], "chain.max_runs", 1, 8)
+                integer(chain["deadline_ms"], "chain.deadline_ms", 60000, 86400000)
+            else:
+                require(set(chain) == {"enabled"}, "INVALID_ARGUMENT",
+                        "a disabled chain must not carry limits")
+
+    @staticmethod
+    def _orchestrator_worst_case(definition):
+        steps = integer(definition.get("max_steps", ORCHESTRATOR_DEFAULTS["max_steps"]),
+                        "max_steps", 1, 16)
+        replans = integer(definition.get("max_replans", ORCHESTRATOR_DEFAULTS["max_replans"]),
+                          "max_replans", 0, 4)
+        attempts = integer(
+            definition.get("max_step_attempts", ORCHESTRATOR_DEFAULTS["max_step_attempts"]),
+            "max_step_attempts", 1, 3)
+        return steps * attempts * 2 + replans * steps + 4
+
+    @staticmethod
+    def _orchestrator_chain_bootstrap(definition, budget, now):
+        chain = definition.get("chain")
+        if not isinstance(chain, dict) or not chain.get("enabled"):
+            return None
+        max_runs = integer(chain["max_runs"], "chain.max_runs", 1, 8)
+        deadline_ms = integer(chain["deadline_ms"], "chain.deadline_ms", 60000, 86400000)
+        return {"chain_id": "chain." + uid(), "index": 0, "max_runs": max_runs,
+                "deadline_at": now + deadline_ms / 1000,
+                "budget_cap": {key: budget[key] for key in CHAIN_BUDGET_KEYS},
+                "spent": {key: 0 for key in CHAIN_BUDGET_KEYS},
+                "replans": 0, "steps_done": 0, "history": [],
+                "definition_digest": digest(definition)}
+
+    @staticmethod
+    def _orchestrator_chain_check(chain, definition, budget, policy, now):
+        """Validate a successor request. The chain is state, not an authority source.
+
+        Every link is still admitted by the same manifest clamp as a fresh run, so a
+        forged `budget_cap` cannot buy more than the installation grants. What is checked
+        here is internal consistency: a chain that claims to continue another must agree
+        on the definition and the chain ceiling, and its remaining budget must not exceed
+        what it says it has left.
+        """
+        require(isinstance(chain, dict) and set(chain) <= ORCHESTRATOR_CHAIN_FIELDS,
+                "INVALID_ARGUMENT", "invalid chain state")
+        require(ORCHESTRATOR_CHAIN_FIELDS <= set(chain), "INVALID_ARGUMENT",
+                "incomplete chain state")
+        chain_def = definition.get("chain") or {}
+        require(chain_def.get("enabled") is True, "INVALID_ARGUMENT",
+                "a chain was supplied but chaining is disabled")
+        chain_id = text(chain.get("chain_id"), "chain_id", 128)
+        require(chain_id.startswith("chain."), "INVALID_ARGUMENT",
+                "chain_id must be platform-generated")
+        max_runs = integer(chain_def.get("max_runs"), "chain.max_runs", 1, 8)
+        require(type(chain.get("max_runs")) is int and chain["max_runs"] == max_runs,
+                "CONFLICT", "chain max_runs disagrees with the definition")
+        index = integer(chain.get("index"), "chain.index", 1, 7)
+        require(index < max_runs, "CONFLICT", "chain index exceeds max_runs")
+        require(chain.get("definition_digest") == digest(definition), "CONFLICT",
+                "a successor must carry the same orchestration definition")
+        deadline_ms = integer(chain_def.get("deadline_ms"), "chain.deadline_ms", 60000, 86400000)
+        deadline_at = chain.get("deadline_at")
+        require(isinstance(deadline_at, (int, float)) and not isinstance(deadline_at, bool)
+                and now < deadline_at <= now + deadline_ms / 1000, "INVALID_ARGUMENT",
+                "invalid chain deadline")
+        cap, spent = chain.get("budget_cap"), chain.get("spent")
+        require(isinstance(cap, dict) and set(cap) == set(CHAIN_BUDGET_KEYS),
+                "INVALID_ARGUMENT", "chain.budget_cap must name every budget dimension")
+        require(isinstance(spent, dict) and set(spent) == set(CHAIN_BUDGET_KEYS),
+                "INVALID_ARGUMENT", "chain.spent must name every budget dimension")
+        for key in CHAIN_BUDGET_KEYS:
+            ceiling = max(1, policy.get(key, DEFAULTS[key]))
+            value = integer(cap[key], "chain.budget_cap." + key, 1, ceiling)
+            used = integer(spent[key], "chain.spent." + key, 0, value)
+            require(budget[key] <= max(1, value - used), "INVALID_ARGUMENT",
+                    "a successor budget exceeds the chain's remaining %s" % key)
+        integer(chain.get("replans"), "chain.replans", 0,
+                definition.get("max_replans", ORCHESTRATOR_DEFAULTS["max_replans"]))
+        integer(chain.get("steps_done"), "chain.steps_done", 0,
+                definition.get("max_steps", ORCHESTRATOR_DEFAULTS["max_steps"]))
+        history = chain.get("history")
+        require(isinstance(history, list) and len(history) <= 16, "INVALID_ARGUMENT",
+                "chain.history must be a list of at most 16 steps")
+        for step in history:
+            require(isinstance(step, dict) and set(step) == {"id", "agent_id", "summary"},
+                    "INVALID_ARGUMENT", "invalid chain.history item")
+            text(step["id"], "chain.history.id", 64)
+            text(step["agent_id"], "chain.history.agent_id", 128)
+            require(isinstance(step["summary"], str) and len(step["summary"]) <= 2048,
+                    "INVALID_ARGUMENT", "chain.history.summary must be at most 2048 characters")
+        require(len(encode(history).encode()) <= 16384, "INVALID_ARGUMENT",
+                "chain.history exceeds 16 KiB")
 
     def view(self, app, row):
         # The requester already proved the capability permission to start this run; asking
@@ -621,6 +799,11 @@ class Runs:
     def pause(self, app, run_id):
         row = self.row(app, run_id)
         require(row["state"] not in TERMINAL, "INVALID_STATE", "run is terminal")
+        # Parking an approval-gated run as a plain pause would launder the gate: resume
+        # accepts `paused`, and the checkpoint's gate marker would be the only thing left
+        # saying a human had not decided. The gate may only be released by a decision.
+        require(row["state"] != "waiting_approval", "INVALID_STATE",
+                "a run waiting for approval cannot be paused")
         for child in self.store.db.execute("SELECT * FROM runs WHERE parent_id=? AND state NOT IN ('succeeded','failed','cancelled','timed_out','interrupted')", (run_id,)).fetchall():
             self.pause(app, child["id"])
         checkpoint = self._cancel_work(row)
@@ -653,6 +836,16 @@ class Runs:
             if session["pending"] != run_id:
                 self.core.sessions.reserve(app, row["session_id"], run_id)
         checkpoint = json.loads(row["checkpoint"])
+        # An approval gate parks the run; the only release path is the administrator's
+        # decision. The marker is kept until the gate is approved, so an application
+        # calling run.resume itself cannot skip the human. Checking before the pop also
+        # covers a run that was paused while gated: the marker survives that too.
+        gate_id = checkpoint.get("approval")
+        if gate_id:
+            gate = self.store.db.execute("SELECT state FROM approvals WHERE id=?",
+                                         (gate_id,)).fetchone()
+            require(gate is not None and gate[0] == "approved", "INVALID_STATE",
+                    "the approval gate must be approved before the run can resume")
         pending = checkpoint.pop("pending", None)
         checkpoint.pop("approval", None)
         # The resume counterpart of `run.pending_dropped`: a resume always drops the
@@ -674,6 +867,11 @@ class Runs:
 
     def suspend_owner(self, owner, checkpoint=True):
         for row in self.store.db.execute("SELECT * FROM runs WHERE owner=? AND parent_id IS NULL AND state NOT IN ('succeeded','failed','cancelled','timed_out','interrupted')", (owner,)).fetchall():
+            # A gated run is already parked and cannot be paused (see `pause`); leaving it
+            # waiting_approval is both legal and correct - it must not become `paused`,
+            # because then the application could resume it without a decision.
+            if row["state"] == "waiting_approval":
+                continue
             app = {"id": owner, "user_id": row["user_id"]}
             if checkpoint:
                 self.pause(app, row["id"])
@@ -849,7 +1047,8 @@ class Runs:
                     if not self.platform.refs_valid(app, json.loads(row["refs"])):
                         raise AiosError("SOURCE_REVOKED", "context source changed or authorization revoked")
                     limit = app["manifest"]["resources"].get("ai", {}).get("max_active_runs", MAX_ACTIVE_RUNS)
-                    coordinator = row["kind"] in ("workflow", "team", "evaluation", "skill", "agent")
+                    coordinator = row["kind"] in ("workflow", "team", "evaluation", "skill",
+                                                  "agent", "orchestrator")
                     if not coordinator and visited.get(row["owner"], 0) >= limit:
                         continue
                     if not coordinator:
@@ -971,6 +1170,9 @@ class Runs:
                 # query and here would make `pause` raise and stop the shutdown.
                 current = self.store.db.execute(
                     "SELECT state FROM runs WHERE id=?", (row["id"],)).fetchone()
-                if current is not None and current[0] not in TERMINAL:
+                # A gated run is already parked for a human and `pause` refuses it. It
+                # survives shutdown as waiting_approval, which recovery leaves alone.
+                if current is not None and current[0] not in TERMINAL \
+                        and current[0] != "waiting_approval":
                     self.pause({"id": row["owner"], "user_id": row["user_id"]}, row["id"])
         self.pool.shutdown(wait=True)

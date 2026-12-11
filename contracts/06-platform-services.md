@@ -31,7 +31,7 @@ TTL 与 idle 到期由 scheduler 与请求路径共同触发；状态为 expired
 
 ## 3. 统一 Run
 
-kind：model、embedding、tool、retrieve、rag、ingest、index、skill、agent、workflow、team、mcp、memory_extract、evaluation、value、wait。
+kind：model、embedding、tool、retrieve、rag、ingest、index、skill、agent、workflow、team、orchestrator、mcp、memory_extract、evaluation、value、wait。
 
 ```text
 queued → running ↔ waiting (模型/网络/子运行/MCP)
@@ -160,6 +160,77 @@ Workflow 是**编排层**（DAG，按什么顺序做什么）。
 - 空回答**不是**截断：截断有正文可接，空回答没有。因此 `max_resume` 对空文本不触发，由 `empty_retries` 负责。
 - 续写轮返回空内容时不失败：保留此前轮次已产出并已付费的文本，以 `degraded=True` 返回并发 `model.resume_empty`。丢弃已付费的产出换一个报错，比降级返回更糟。
 - agent 不经过 `_refuse_empty`：该路径留给 agent 循环自己的降级分支（`LOOP_DEGRADED_NO_ANSWER`，并保证挂起的工具调用不执行）。
+
+### 7.1 自主编排（orchestrator.run）
+
+`orchestrator.run {definition, input, idempotency_key?}` 需要 `orchestrator.run` 权限。
+编排器**自身不调用模型、不持有工具**；Planner、Worker、Reviewer 都是已注册 Agent，
+各自以普通子 run 执行。一次只跑一个子 run，按计划数组顺序推进。计划是**线性步骤表**，
+不承载 DAG 语义；需要并行或依赖图时使用 `team` / `workflow`。
+
+```text
+definition = {
+  planner_agent_id, worker_agent_ids[1..8], reviewer_agent_id,
+  synthesizer_agent_id?, max_steps(1..16), max_replans(0..4),
+  max_step_attempts(1..3), approval_points ⊆ {plan, step, final},
+  input_schema?, output_schema?, permissions?, chain?
+}
+chain = {enabled, max_runs(1..8), deadline_ms(60000..86400000)}
+```
+
+| 约束 | 行为 |
+| --- | --- |
+| 定义来源 | 只接受内联 `definition`；`orchestrator_id` → `NOT_SUPPORTED` |
+| 会话 | 不接受 `session_id` → `NOT_SUPPORTED`；上下文由 `input`、步骤摘要与自动记忆提供 |
+| 嵌套 | orchestrator 子 run 中出现 `parent` → `INVALID_ARGUMENT` |
+| 调度 | `schedule.create` 不接受 `kind="orchestrator"` → `NOT_SUPPORTED` |
+| 角色 | Planner/Reviewer 的 `tools`/`skills`/`workflows` 必须为空，否则 `INVALID_ARGUMENT` |
+| allowlist | 计划中的 `agent_id` 必须属于 `worker_agent_ids`；id 唯一、步数 ≤ `max_steps` |
+| 权限 | 编排定义声明的 `permissions` 是整棵子树的授权上限；若声明必须含 `agent.run` 与 `ai.generate`；每个子 Agent 再按自己的 `role_for` 收窄 |
+| 预算 | 每个子 run 的模型/工具用量记到编排器 root；另扣 1 个 `child_runs`。入口按最坏子 run 数 `(max_steps × max_step_attempts × 2) + (max_replans × max_steps) + 4` 校验有效 `child_runs`，装不下即拒绝 |
+| 失败 | 子 run 用 `tolerate` 提交，失败作为数据进入重试/重规划，而非 `CHILD_FAILED` |
+
+计划：`{steps:[{id, agent_id, instruction, acceptance}]}`，`instruction` 与
+`acceptance` ≤4096 字符；不接受 `depends_on` 或未知字段。Planner 输出非法时一次
+repair；仍有步骤结果时降级收尾，无结果时 `PLAN_FAILED`。Reviewer 输出
+`{verdict: pass|revise|replan, issues[]}`；`revise` 在同一步重试（受
+`max_step_attempts` 约束），尝试耗尽或 `replan` 时重新规划（受 `max_replans` 约束）。
+
+审批：`approval_points` 可启用三处闸门，subject 为
+`orchestrator.plan:r{revision}`、`orchestrator.step:r{revision}:s{id}:a{attempt}`、
+`orchestrator.final:r{revision}`。闸门只在没有在途子 run 的静止点打开，运行置
+`waiting_approval`；释放路径只有 `admin.approvals.decide`（见 `09-governance.md`）。
+拒绝以 `APPROVAL_REJECTED` 结束。
+
+链续跑：`chain.enabled` 时平台生成 `chain_id`，首个 root 为 `index=0`。剩余预算
+（任一维度 ≤20%）或剩余 deadline <60 s 时，把剩余步骤交给后继**新 root**：
+
+- 请求携带 `chain={chain_id, index, max_runs, deadline_at, budget_cap, spent,
+  replans, steps_done, history, definition_digest}`；`budget_cap` 覆盖
+  `model_calls`/`tool_calls`/`child_runs`/`max_tokens`，`deadline_at` 覆盖总时限；
+- 后继幂等键固定为 `orchestrator:<chain_id>:<index>`；后继请求在提交前完整落盘；
+- 后继预算 `budget[k] = max(1, budget_cap[k] - spent[k])`，`timeout_ms` 取剩余时间
+  与清单上限的较小者；预算只减不增；
+- 后继用 `history`（每条 ≤2 KiB、总 ≤16 KiB）预置已完成步骤的 `results`，再重新
+  规划剩余工作；新计划只能使用剩余槽位（`len(results) + len(steps) ≤ max_steps`），
+  不得复用已完成或已失败的 id；`input` 仍为原任务原文；
+- 后继 `definition` 摘要必须与前驱 `definition_digest` 一致，否则 `CONFLICT`；
+- 同一链同一时刻至多一个非终态 root；取消当前 root 即停止链。链上限为 ≤8 root、
+  ≤24 h；前驱以 `continued:true` 结束，不触发自动记忆沉淀；
+- `artifact.get` 按 `(owner, user_id)` 判定，因此同一安装的后继可读前驱产物。
+
+结果：`{text, orchestration:{status, steps, replans, chain?, degraded?, continued?,
+successor_run_id?, issues?}}`；`status` 为 `completed` 或 `degraded`，`text` ≤256 KiB，
+超出截断并置 `degraded`。
+
+| 情形 | 错误码 |
+| --- | --- |
+| 定义字段非法 / allowlist 非法 / 预算装不下 | `INVALID_ARGUMENT` |
+| `session_id`、`orchestrator_id`、嵌套编排、schedule | `NOT_SUPPORTED` |
+| 后继定义摘要不一致 / 链状态自相矛盾 | `CONFLICT` |
+| 无任何步骤结果且计划/重规划耗尽 | `PLAN_FAILED` |
+| 管理员拒绝审批 | `APPROVAL_REJECTED` |
+| 缺少 `orchestrator.run`/`agent.run`/`ai.generate` | `PERMISSION_DENIED` |
 
 ## 8. Team（team.run）
 

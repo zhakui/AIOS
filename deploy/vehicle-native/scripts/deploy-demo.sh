@@ -110,7 +110,8 @@ if not result:
 
 print("SUCCESS", result.get("success"))
 print("platform_services", result.get("platform_services"))
-print("task_state", (result.get("task") or {}).get("state"))
+print("completion_object", (result.get("completion") or {}).get("object"))
+print("completion_simulated", (result.get("completion") or {}).get("aios_simulated"))
 print("android_sdk", result.get("android_sdk"))
 print("package", result.get("package"))
 report = home / "device-native-verification.json"

@@ -16,13 +16,11 @@ def main():
         client.call("app.transition", {"state": "foreground"})
     battery = client.call("vehicle.read", {"signal": "vehicle.energy.battery_percent"})
     remaining = client.call("vehicle.read", {"signal": "vehicle.energy.range_km"})
-    task = client.generate(f"根据模拟车辆电量 {battery['value']}% 和续航 {remaining['value']} km，"
-                           f"解释是否需要规划充电。不要编造充电站实时空位。")
-    result = client.wait(task["id"])
-    client.call("storage.put", {"key": "last-energy-task", "value": result})
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    if result["state"] != "succeeded":
-        raise SystemExit(1)
+    completion = client.generate([{"role": "user", "content":
+        f"根据模拟车辆电量 {battery['value']}% 和续航 {remaining['value']} km，"
+        f"解释是否需要规划充电。不要编造充电站实时空位。"}])
+    client.call("storage.put", {"key": "last-energy-completion", "value": completion})
+    print(json.dumps(completion, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

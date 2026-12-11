@@ -95,6 +95,9 @@ AIOS_SERVICE(aios_team_run, "team.run")
 AIOS_SERVICE(aios_team_send, "team.send")
 AIOS_SERVICE(aios_team_messages, "team.messages")
 
+/* autonomous orchestration */
+AIOS_SERVICE(aios_orchestrator_run, "orchestrator.run")
+
 /* workflows */
 AIOS_SERVICE(aios_workflow_register, "workflow.register")
 AIOS_SERVICE(aios_workflow_list, "workflow.list")

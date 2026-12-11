@@ -3,8 +3,9 @@
 本文件是**契约**，且是**强制**规范。`aios/runs/loop.py` 是本规范的唯一可执行实现；
 任何新增或修改的执行器（run kind）都必须经由它，不得自行实现循环纪律。
 
-本规范适用于全部 17 种 run kind，包括 `agent`、`workflow`、`team`、`skill`、
-`evaluation`，以及作为其子运行的 `model`、`tool`、`rag`、`index`、`mcp` 等。
+本规范适用于全部 18 种 run kind，包括 `agent`、`workflow`、`team`、
+`orchestrator`、`skill`、`evaluation`，以及作为其子运行的 `model`、`tool`、`rag`、
+`index`、`mcp` 等。
 
 ## 1. 目的
 
@@ -114,6 +115,13 @@ queued ──> running ──> waiting ──> running        （可反复，无
 | `agent.plan_step` | P | 计划步骤状态变化；`{node, index, state: running|completed|failed}` |
 | `agent.reflected` | P | 反思裁判返回；`{reflection, verdict, issues, unverified}` |
 | `agent.memory_captured` | P | 运行结束后的自动记忆沉淀结果；`{mode, kind?, memory_id?, run_id?, skipped?}` |
+| `orchestrator.planned` | P | 编排器产出了通过校验的计划；`{revision, steps, source}` |
+| `orchestrator.plan_revised` | P | 计划被重新规划；`{revision, reason, completed}` |
+| `orchestrator.step` | P | 编排步骤状态变化；`{step, agent_id, state: running|completed|failed, attempt}` |
+| `orchestrator.reviewed` | O | Reviewer 返回裁决；`{step?, verdict, issues}`（终稿评审的 `step` 缺省） |
+| `orchestrator.awaiting_approval` | T | 在静止点打开了人工闸门；`{phase, approval_id, subject}` |
+| `orchestrator.decided` | G | 恢复后读到已批准的闸门；`{phase, approval_id}` |
+| `orchestrator.handoff` | T | 链交接；`{chain_id, from_index, to_index, successor_run_id, reason}` |
 
 `loop.terminated` 由执行器在**成功**路径主动发出；`run.<outcome>` 由调度器在落库终态时
 发出。两者都要出现：前者说明"执行器认为自己完成了"，后者说明"平台已持久化终态"。
@@ -174,6 +182,33 @@ plan ──(planner 两次非法且无结果)──> fallback(ReAct)
 写工具、未知副作用、Skill 与 Workflow 一律退回单调用串行。`loop.progress` 的
 `phase=observe` 携带 `{count, parallel, tolerated}`；`tolerated=true` 仅用于 Plan step，
 把子 run 失败作为工具错误数据交还模型，而不是立即以 `CHILD_FAILED` 结束。
+
+### 6.5 自主编排阶段机（`kind=orchestrator`）
+
+编排器是独立 run kind，自身不调用模型；每个 tick 只提交一个子 run、打开一个闸门或
+完成一次交接，返回前落盘。
+
+```
+plan ──> plan_gate ──> step ──> review ──> step_gate ──> (next step)
+                          ^          │
+                          └── retry ─┘（revise，attempt+1）
+                          └── replan ──> plan（revision+1）
+step* ──> synthesize ──> final_review ──> final_gate ──> done
+step ──(预算/时限不足且链可续)──> handoff ──> done(continued)
+```
+
+- 计划是线性步骤表，按数组顺序执行；`depends_on` 等 DAG 字段不接受。
+- Planner/Reviewer 是独立 Agent 子 run 且必须无工具；Worker 内部是完整 ReAct。
+  Planner 只能在编排定义声明的 allowlist 内选择 Worker。
+- 子 run 用 `tolerate=True` 提交：失败作为数据进入重试/重规划，不直接终结父 run。
+- Planner/Reviewer/Synthesizer 输出解析失败时**一次 repair**；仍失败时，有步骤结果
+  则降级收尾，无结果则 `PLAN_FAILED`。
+- 审批闸门只在**没有在途子 run 的静止点**打开；等待期间 run 为 `waiting_approval`，
+  不被调度器扫描。释放只能经 `admin.approvals.decide`，应用自己的 `run.resume`
+  不得释放未批准的闸门（见 `09-governance.md`）。
+- 链交接：预算任一维度剩余 ≤20% 或剩余 deadline <60 s 时，后继以**新 root** 启动，
+  固定幂等键 `orchestrator:<chain_id>:<index>`，预算单调递减；单链 ≤8 root、≤24 h。
+- 结束仍走 `loop.terminate(...)`；事件 `orchestrator.*` 已列入 §5 封闭词表。
 
 ## 7. 与既有不变式的关系
 

@@ -47,6 +47,7 @@ impl Client {
     pub fn agents(&self) -> services::Agents<'_> { services::Agents(self) }
     pub fn teams(&self) -> services::Teams<'_> { services::Teams(self) }
     pub fn workflows(&self) -> services::Workflows<'_> { services::Workflows(self) }
+    pub fn orchestrators(&self) -> services::Orchestrators<'_> { services::Orchestrators(self) }
     pub fn sessions(&self) -> services::Sessions<'_> { services::Sessions(self) }
     pub fn runs(&self) -> services::Runs<'_> { services::Runs(self) }
     pub fn mcp(&self) -> services::Mcp<'_> { services::Mcp(self) }
@@ -115,9 +116,18 @@ impl Client {
         self.call("vehicle.read", json!({"signal": signal}))
     }
 
-    /// Keep idempotency_key stable across retries of the same logical request.
-    pub fn generate(&self, prompt: &str, idempotency_key: &str) -> Result<Value, Error> {
-        self.call("ai.generate", json!({"prompt": prompt, "idempotency_key": idempotency_key}))
+    /// One synchronous OpenAI-compatible chat completion.
+    ///
+    /// `request` is the OpenAI request body: `{"messages": [...], "model": ...}` plus
+    /// the chat options (`temperature`, `tools`, `response_format`, ...). The response
+    /// is `chat.completion`, not a task. An absent `idempotency_key` is filled with a
+    /// fresh one so a retried HTTP call reuses the same task instead of billing twice.
+    pub fn generate(&self, mut request: Value) -> Result<Value, Error> {
+        request.as_object_mut()
+            .ok_or_else(|| Error::new("INVALID_ARGUMENT", "request must be an object"))?
+            .entry("idempotency_key".to_string())
+            .or_insert_with(|| Value::String(request_key()));
+        self.call("ai.generate", request)
     }
 
     pub fn acquire(&self, resource: &str, ttl_ms: u32) -> Result<Value, Error> {

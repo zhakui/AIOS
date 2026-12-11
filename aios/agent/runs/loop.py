@@ -71,6 +71,10 @@ EVENTS = frozenset({
     "agent.planned", "agent.plan_revised", "agent.plan_step", "agent.reflected",
     # contracts/10 §4: automatic long-term memory capture, after a root run succeeds.
     "agent.memory_captured",
+    # DDS-078/079/080: the orchestrator's phases, approval gates and chain handoff.
+    "orchestrator.planned", "orchestrator.plan_revised", "orchestrator.step",
+    "orchestrator.reviewed", "orchestrator.awaiting_approval", "orchestrator.decided",
+    "orchestrator.handoff",
 })
 
 # M3: consecutive no-progress iterations tolerated before a run is declared defective.

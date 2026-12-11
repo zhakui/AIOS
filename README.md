@@ -15,6 +15,7 @@
 - [文档站](docs/site/index.html)
 - [平台服务](#平台服务)
 - [模型配置（按分类）](#模型配置按分类)
+- [OpenAI 兼容调用](#openai-兼容调用)
 - [Agent 与网络工具](#agent-与网络工具)
 - [Skill 与动态扩展](#skill-与动态扩展)
 - [RAG 内容导入与查询](#rag-内容导入与查询)
@@ -66,6 +67,7 @@ CLI 命令：`init` `serve` `install` `call` `replay` `pack` `inspect` `support`
 | Agent | instructions + 工具/技能/知识/记忆，模型工具循环 | `client.agents.run(...)` |
 | Team | 多 Agent 角色 DAG、消息、supervisor、父预算 | `client.teams.run(...)` |
 | Workflow | 并行 DAG、条件、补偿、事件等待、检查点 | `client.workflows.run(...)` |
+| Orchestrator | 独立 Planner/Worker/Reviewer 子 run、逐步评审与重规划、三处审批、链式续跑 | `client.orchestrators.run(...)` |
 | Session | 状态机、attach、compact、fork、TTL | `client.sessions.create(...)` |
 | Run | 幂等、预算、暂停/恢复、trace / artifacts / replay | `client.runs.submit(...)` |
 | MCP | stdio 与 Streamable HTTP 客户端、工具导入 | `client.mcp.discover(...)` |
@@ -149,6 +151,34 @@ python -m aios --home .aios call admin.model.remove '{"profile":"edge-local"}'
 
 详见 [deploy/README.md](deploy/README.md) 与模板 [deploy/models.example.json](deploy/models.example.json)。
 
+## OpenAI 兼容调用
+
+应用可以不改用 AIOS RPC，直接用任意 OpenAI SDK 访问 `POST /v1/chat/completions`：
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8765/v1", api_key=app_token)
+completion = client.chat.completions.create(
+    model="default",                       # 可省略；也接受 profile 的 backend model 名
+    messages=[{"role": "user", "content": "总结当前车辆状态"}])
+print(completion.choices[0].message.content)
+
+for chunk in client.chat.completions.create(
+        model="default", messages=[{"role": "user", "content": "你好"}], stream=True):
+    print(chunk.choices[0].delta.content or "", end="")
+```
+
+- 应用凭据即 `api_key`；管理员凭据被拒绝（403）。端点不会从请求参数读取身份。
+- 支持采样参数、`response_format`、`tools`/`tool_choice` 与 `image_url` data URL；
+  未知字段显式 400，不会静默丢弃。远程图片 URL、`n>1`、logprobs 等不支持。
+- `tools` 只是给模型的提示，**平台不执行**；`tool_calls` 原样返回客户端。
+  AIOS 应用执行工具必须回到 `tool.invoke`，逐次校验权限并留审计。
+- 并发上限：同步等待 16、SSE 流 8；超限 429。断开时 best-effort 取消任务。
+- RPC `ai.generate` 已同步化，返回同一 `chat.completion` 形状；`aios_task_id`
+  保留审计能力，`aios_simulated` 标识 fixture 输出。完整字段与错误表见
+  [`contracts/14-openai-compatible-api.md`](contracts/14-openai-compatible-api.md)。
+
 ---
 
 ## Agent 与网络工具
@@ -160,7 +190,9 @@ python -m aios --home .aios call admin.model.remove '{"profile":"edge-local"}'
 | `builtin.network.status` | 在线状态、已声明服务、当日响应预算用量 |
 | `builtin.network.request` | 对 allowlist 服务发起 GET，按 `max_response_bytes` 计量并计入每日预算 |
 
-`ai.generate` 是**裸模型调用，不挂工具**；要让模型联网必须走 `agent.run`（或把网络工具交给 Workflow/Skill 节点）。
+`ai.generate` 默认不挂载平台工具；它可以接受 OpenAI 风格的 `tools` 定义，但平台只把
+`tool_calls` 返回给调用方，**不执行**。要让平台在权限校验与审计下执行工具、并让模型联网，
+必须走 `agent.run`（或把网络工具交给 Workflow/Skill 节点）。
 
 ```sh
 # 1) 管理员配置天气服务
@@ -313,8 +345,9 @@ agent · services · skills · tools · rag · memory · session · mcp · promp
 只按字节计无法约束成本——应用可以发出任意多个 1 字节请求。MCP 调用与
 `network.request` 共用同一额度与计数，否则可绕道 MCP 规避上限。离线时 `queued`
 请求在 900 秒后转 `DEADLINE_EXCEEDED`，不会无限占满历史上限。
-`network.request` 与 `ai.generate` 使用封闭参数集：传入 `method`/`body`/`messages`
-会被 `UNSUPPORTED_FIELD` 拒绝，而不是被静默丢弃后"看起来成功"。
+`network.request` 与 `ai.generate` 使用封闭参数集：`network.request` 传入 `method`/`body`
+会被 `UNSUPPORTED_FIELD` 拒绝；`ai.generate` 只接受 OpenAI 聊天字段与 AIOS 扩展字段，
+未知字段（如 `presence_penalty`）被显式拒绝，而不是静默丢弃后"看起来成功"。
 
 ## 媒体 Blob 与多模态生成
 
@@ -328,7 +361,8 @@ python -m aios --home .aios call media.put --params '{
 
 # 2) 用 media_id 引用做多模态生成（模型 profile 需声明 vision 能力）
 python -m aios --home .aios call ai.generate --params '{
-  "prompt":"这张图里发生了什么？","media":["media.xxxx"],"max_tokens":256}'
+  "messages":[{"role":"user","content":"这张图里发生了什么？"}],
+  "media":["media.xxxx"],"max_tokens":256}'
 ```
 
 要点：

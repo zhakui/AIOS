@@ -7,7 +7,7 @@ for a subsystem it does not own.
 A router forwards attribute lookup to Core rather than copying it, so a body that says
 `self.sessions` or `self.broker` reads exactly as it did when it sat on Core.
 """
-from .ai import AIRouter
+from .ai import AIRouter, Deferred
 from .artifacts import ArtifactsRouter
 from .capabilities import CapabilitiesRouter
 from .events import EventsRouter
@@ -19,6 +19,6 @@ from .sensing import SensingRouter
 from .session import SessionRouter
 from .vehicle import VehicleRouter
 
-__all__ = ["AIRouter", "ArtifactsRouter", "CapabilitiesRouter", "EventsRouter",
+__all__ = ["AIRouter", "Deferred", "ArtifactsRouter", "CapabilitiesRouter", "EventsRouter",
            "HardwareRouter", "NetworkRouter", "ObjectsRouter", "ResourceRouter",
            "SensingRouter", "SessionRouter", "VehicleRouter"]

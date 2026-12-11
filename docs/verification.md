@@ -1,5 +1,146 @@
 # 验证记录
 
+## OpenAI 兼容 `ai.generate` 验证（2026-10-29，ARC-034..036 / ADR-012）
+
+按 `docs/design/openai-compatibility.md`（DDS-082..086）把 `ai.generate` 切换为
+OpenAI Chat Completions 请求/响应形状，并新增 `POST /v1/chat/completions`：
+非流式同步返回 `chat.completion`，流式返回 `chat.completion.chunk` + `[DONE]`；
+采样、`response_format`、`tools`/`tool_choice` 与 `image_url` data URL 均按封闭字段
+校验。请求里的 `tools` 只是模型提示，平台不执行；图片字节不进入 fingerprint 与
+会话历史。同步等待通过 `Deferred` 在平台锁释放后进行，RPC 与 HTTP 共用同一套
+解析/整形实现。
+
+### 新增验证（49 项）
+
+| 范围 | 测试 | 项数 |
+| --- | --- | --- |
+| 字段封闭、采样透传、`response_format` 映射与本地校验、`tool_calls` 不执行、流式 usage、图片 data URL、会话不落图片字节、重复预算与图片上限、fingerprint 忽略 `stream_options` 但区分图片 | `tests/test_openai_chat_model.py` | 15 |
+| RPC 同步返回 completion、`stream=true` 拒绝、幂等复用/冲突、模型失败、8 路并发无死锁、持锁解析拒绝、权限先于模型调用、`ai.embed` 保持异步 | `tests/test_openai_generate_rpc.py` | 8 |
+| HTTP 非流式形状、`Idempotency-Key`、SSE 帧序列与 `[DONE]`、usage 帧、流式工具缓冲、失败流无 `[DONE]`、断开取消、401/403/404/400/429、10 MiB body 拒绝 | `tests/test_openai_compat.py` | 19 |
+| 真实 `openai` SDK 的同步/流式/usage/工具/幂等/错误映射 | `tests/test_openai_sdk.py` | 7 |
+
+### 目标测试
+
+```sh
+python3.11 -m unittest tests.test_openai_chat_model tests.test_openai_generate_rpc \
+  tests.test_openai_compat tests.test_openai_sdk
+```
+
+**49 项通过**。SDK 测试在 `python3.11` + `openai==2.44.0` 下执行；未安装该包时
+模块跳过。系统 Python 3.9 的 `openai`/`jiter` 组合在流式调用时崩溃，属于解释器
+环境问题，SDK 用例统一在 3.11 下验证。
+
+另：
+
+```sh
+python3.11 -m tools.build_docs_site   # 43 pages, 215 methods, 645 examples, 2913 links
+python3.11 -m tools.smoke             # AIOS end-to-end smoke passed
+```
+
+C/C++ 示例 `cc/c++ -fsyntax-only` 通过；Rust `cargo check --examples` 通过；
+Java SDK 与 `tools/JavaSmoke.java` 通过 `javac`。
+
+### 全量验证
+
+```sh
+python3.11 -m unittest discover -s tests
+```
+
+**991 项通过，1 项跳过**：`Ran 992 tests in 1252.565s — OK (skipped=1)`。跳过项是
+macOS 拒绝设置 `RLIMIT_AS`，与本次改动无关。
+
+首轮全量回归发现两处迁移遗漏并已修复：`tests/test_http.py` 仍用旧异步 SDK 调用
+（已改为同步 completion）；嵌入专用校验误写成「非 generate 操作不得带 tools」，
+把合法的 `operation="agent"` 也拒掉（已收紧为只限制 `embed`）。修复后重跑受影响的
+107 项用例全部通过，再执行上述全量。
+
+### 边界
+
+- 只实现 `/v1/chat/completions`；不做 `/v1/embeddings`、`/v1/responses`、`/v1/models`
+  或 Assistants。`ai.embed` 保持异步 task 语义。
+- RPC 不接受 `stream=true`；SSE 只属于 HTTP 入口，避免静默降级为一次性响应。
+- 服务端不执行请求声明的 `tools`，也不提供自动工具循环；需要平台执行与审计时仍走
+  `tool.invoke` 或 `agent.run`。
+- 图片只接受 `image/*;base64` data URL，不抓取远程 URL；单张 4 MiB、总计 8 MiB、
+  最多 8 张，仅该路由把 body 上限放宽到 10 MiB。
+- 不支持 `n>1`、`logprobs`、`top_logprobs`、`presence_penalty`、`frequency_penalty`、
+  `logit_bias`、`store`、`metadata`、`modalities`、旧 `functions/function_call`；
+  全部显式 400 并指出字段。
+- 同步与流式入口分别使用独立 semaphore（16 / 8），等待不持有平台锁；客户端断开时
+  取消为 best effort，以下一次写或心跳发现为准。
+- 不新增数据库表/列，`user_version` 不变；不引入 `eval` 或任意 Python 执行。
+
+---
+
+## 自主编排（Orchestrator）验证（2026-10-28，ARC-031..033）
+
+按 `docs/design/orchestrator.md`（DDS-078..081）实现 `orchestrator` run kind：
+Planner / Worker / Reviewer 是独立注册 Agent 的普通子 run；编排器自身不调用模型，
+只解析结构化输出、校验、落盘、打开审批闸门与提交子 run。计划是线性步骤表，Worker
+按步骤运行并在评审后退回重试或重新规划；链在预算/时限不足时自动提交有界、预算单调
+递减的后继 root，后继用 `history` 预置已完成步骤并重新规划剩余工作。三处审批闸门
+（计划、每步、终稿）复用既有 `Approvals` 机制，审批 ID 为完整 subject 哈希，且
+`run.resume`/`run.pause` 不能绕过闸门。四语言 SDK 均增加 `orchestrator.run` 入口。
+
+### 新增验证（42 项）
+
+| 范围 | 测试 | 项数 |
+| --- | --- | --- |
+| 正常规划/Worker/评审/合成/终审；计划修复；allowlist；revise 重试与耗尽重规划；三处闸门；拒绝码；artifact 溢出；输出 schema 修复；链交接/重放/冲突/上限/预算单调；取消、记忆、入口隔离、事件闭集 | `tests/test_orchestrator.py` | 26 |
+| 定义字段封闭、角色/allowlist 分离、无工具角色、计划线性与长度上限、chain 完整性、64 KiB 上限、权限收窄、审批点闭集 | `tests/test_orchestration_definitions.py` | 11 |
+| 审批 ID 哈希与同 subject 任意状态幂等；`run.resume` 不能释放未批准闸门；`run.pause` 拒绝 `waiting_approval`；挂起应用不洗掉闸门；拒绝以 `APPROVAL_REJECTED` 结束 | `tests/test_governance.py` | 5 |
+
+### 目标测试
+
+```sh
+python3.11 -m unittest tests.test_orchestrator tests.test_orchestration_definitions \
+  tests.test_governance tests.test_sdk_surface tests.test_docs_site tests.test_catalog \
+  tests.test_contracts_v2 tests.test_layering tests.test_import_hygiene \
+  tests.test_service_exposure tests.test_execution_loop
+```
+
+**157 项通过**。另：
+
+```sh
+python3.11 -m tools.build_docs_site   # 43 pages, 215 methods, 645 examples
+python3.11 -m tools.smoke             # AIOS end-to-end smoke passed
+```
+
+SDK 声明面通过 `tests.test_sdk_surface`；C 头文件 `cc -fsyntax-only`、Rust
+`cargo check`、Java `javac` 均通过。
+
+### 全量验证
+
+```sh
+python3.11 -m unittest discover -s tests
+```
+
+**943 项通过，3 项跳过**：`Ran 943 tests in 1207.259s — OK (skipped=3)`。
+跳过项都是环境相关：1 项是 macOS 拒设 `RLIMIT_AS`，2 项是 `.aios/models.json`
+配置的云端点返回配额耗尽。二者与编排器无关。
+
+全量回归还暴露一个既有竞态：`AIRuntime.next_deadline` 先判断 `self.active` 非空，
+再第二次遍历其值；worker 在两次读取之间完成并移除条目时 `min([])` 抛
+`ValueError`，被调度器记录为一次平台失败。已改为一次读取后判空，并新增
+`tests/test_runtime_v2.py::test_a_task_finishing_between_the_two_reads_does_not_break_the_deadline`。
+
+### 边界
+
+- 编排器首期只接受内联 `definition`；不支持 `orchestrator_id`、嵌套编排、
+  `session_id` 与 `schedule.create(kind="orchestrator")`。Planner 只能在显式
+  `worker_agent_ids` allowlist 内选择 Worker，不动态创建 Agent 资产。
+- 计划是线性步骤表，不承载 `depends_on` 等 DAG 语义；需要并行/依赖图仍使用
+  `team` 或 `workflow`。
+- 后继是新 root：不继承 parent/session；链预算只减不增，上限为 8 个 root、24 h。
+  后继重新规划剩余工作，不携带前驱计划；`steps_done` 是累计完成度口径。
+- 审批闸门只在没有在途子 run 的静止点打开；应用令牌不能自批，释放只来自管理员
+  `admin.approvals.decide`。拒绝后当前 root 以 `APPROVAL_REJECTED` 取消。
+- 链与审批的端到端验证使用本地 stub 模型；真实模型/Provider 的时延、成本与长链
+  行为仍需平台环境实测。SDK 只验证声明面与编译，未构建 Android APK 或镜像。
+- 不新增数据库表/列，`user_version` 不变；没有引入 `eval` 或任意 Python 执行。
+
+---
+
 ## 车辆硬件适配层 P4 流式通道与外部 Provider 验证（2026-10-26，ARC-030）
 
 按 `docs/design/vehicle-hardware-abstraction.md`（DDS-070/071/068）实现 P4：

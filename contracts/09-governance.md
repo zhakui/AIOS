@@ -105,9 +105,9 @@ Agent 定义可声明 `approval_required: true`。运行首次进入执行时（
 
 | 字段 | 说明 |
 |---|---|
-| `id` | `appr.<run_id>.<subject 方法部分>`，如 `appr.run.07de….agent.run` |
+| `id` | `appr.<run_id>.<sha256(subject)[:24]>`；**完整 subject** 参与哈希，重规划/重试后的同名闸门不会撞主键 |
 | `run_id` / `root_id` / `owner` | 归属，便于按运行检索 |
-| `subject` | 闸门标识，`(run_id, subject)` 唯一且幂等 |
+| `subject` | 闸门标识，`(run_id, subject)` 任意状态唯一且幂等 |
 | `reason` / `payload` | 为什么需要人批、要批什么 |
 | `state` | `pending` → `approved` / `rejected` |
 | `decided_by` | **决策人身份，来自认证凭据，不是参数** |
@@ -137,7 +137,7 @@ Agent 定义可声明 `approval_required: true`。运行首次进入执行时（
 | 决策 | 运行行为 |
 |---|---|
 | `approved` | `runs.resume()` → 回到调度集合，继续 M1–M11 |
-| `rejected` | `runs.cancel()` → 运行 `cancelled`，不执行任何后续步骤 |
+| `rejected` | `runs.cancel(error={code:"APPROVAL_REJECTED"})` → 运行 `cancelled`，不执行任何后续步骤；错误码进入 `run.error` 供审计与 SDK 读取 |
 
 释放运行时代理以**运行所属 installation** 的身份执行，`Runs.context()` 仍会校验
 `token_hash == authority.credential_hash`。即：管理员批准了，但如果运行期间凭据已轮换，
@@ -145,9 +145,23 @@ Agent 定义可声明 `approval_required: true`。运行首次进入执行时（
 
 ### 3.5 幂等与重复
 
-- `request()` 对同一 `(run_id, subject)` 幂等，恢复后的循环不会叠加闸门。
-- `resume()` 会清除 checkpoint 中的 `approval` 标记，闸门不会二次触发。
+- `request()` 对同一 `(run_id, subject)` **任意状态**幂等：pending/approved/rejected
+  都返回原闸门，不插入第二行。subject 本身携带 revision/step/attempt，因此不同闸门
+  不会互相命中。
+- 闸门**只在静止点打开**：编排器的计划、每步与终稿三处闸门都在没有在途子 run 时
+  请求，不存在"子 run 仍在执行时被放行"的竞态。
+- `resume()` 会清除 checkpoint 中的 `approval` 标记；执行器另有 `gates[phase]`
+  记录闸门 id，恢复后据此读取最终状态，闸门不会二次触发。
 - `decide()` 对已决策闸门报 `INVALID_STATE`，不覆盖首次决策。
+
+### 3.6 闸门 subject
+
+| 来源 | subject |
+|---|---|
+| Agent（`approval_required`） | `agent.run:<run_id>` |
+| 编排计划 | `orchestrator.plan:r{revision}` |
+| 编排步骤 | `orchestrator.step:r{revision}:s{step_id}:a{attempt}` |
+| 编排终稿 | `orchestrator.final:r{revision}` |
 
 ---
 
@@ -225,12 +239,19 @@ permit(ai.generate)
 
 新增运行状态 **`waiting_approval`**：
 
-| 状态 | 可被调度器拾取 | 可 `resume` | 终态 |
-|---|---|---|---|
-| `waiting_approval` | **否** | 是（经 `admin.approvals.decide`） | 否 |
-| `paused` | 否 | 是（`run.resume`） | 否 |
+| 状态 | 可被调度器拾取 | 可 `resume` | 可 `pause` | 终态 |
+|---|---|---|---|---|
+| `waiting_approval` | **否** | 是（仅经 `admin.approvals.decide`） | **否**（`INVALID_STATE`） | 否 |
+| `paused` | 否 | 是（`run.resume`）；若 checkpoint 带闸门 id，则该闸门必须已批准 | 是（幂等） | 否 |
 
-`run.resume` 与 `admin.approvals.decide` 之外，不存在把 `waiting_approval` 推回执行的路径。
+- `run.resume` 不能释放 `waiting_approval`。实现上，checkpoint 中存在
+  `approval` 的 run 只能在该闸门状态为 `approved` 时恢复；`waiting_approval` 与
+  "从 `waiting_approval` 暂停过的" `paused` 都覆盖到。违反者 `INVALID_STATE`。
+- `run.pause` 拒绝 `waiting_approval`，否则"暂停再恢复"会把待批状态洗成普通暂停。
+- 应用挂起/停止（`suspend_owner`）跳过 `waiting_approval`：这些 run 本就停在闸门上，
+  不转成 `paused`；应用恢复后它们仍等管理员决策。
+- 因此 `waiting_approval` 回到执行的唯一路径是 `admin.approvals.decide` 的批准路径；
+  拒绝路径是 `cancelled`。
 
 ---
 
@@ -241,3 +262,7 @@ permit(ai.generate)
 3. Guardrail 不可放宽：只能阻断，schema 不接受放行语义。
 4. 释放仍重校验：`Runs.context()` 在恢复时重查凭据与授权交集。
 5. 失败关闭：Hook 缺失/异常、未知 Guardrail、非法闸门状态一律拒绝而非降级。
+6. 待批闸门不可由应用释放：`run.resume` 对未批准的闸门、`run.pause` 对
+   `waiting_approval` 均报 `INVALID_STATE`；应用挂起不改变闸门状态。
+7. 审批 ID 无碰撞：完整 subject 哈希 + `(run_id, subject)` 任意状态幂等，使重规划与
+   重试可以安全地再次请求同名阶段的闸门。

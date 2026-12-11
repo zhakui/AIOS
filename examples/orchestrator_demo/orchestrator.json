@@ -1,0 +1,10 @@
+{
+  "planner_agent_id": "PLANNER_AGENT_ID",
+  "worker_agent_ids": ["RESEARCHER_AGENT_ID", "WRITER_AGENT_ID"],
+  "reviewer_agent_id": "REVIEWER_AGENT_ID",
+  "max_steps": 5,
+  "max_replans": 1,
+  "max_step_attempts": 2,
+  "approval_points": [],
+  "chain": {"enabled": true, "max_runs": 2, "deadline_ms": 600000}
+}

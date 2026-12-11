@@ -165,7 +165,11 @@ class ModelCategoryTests(unittest.TestCase):
             "profile": "chat", "category": "generation", "kind": "cloud",
             "base_url": "https://ark.example.com/api/coding/v3", "model": "glm-5.3",
             "credential_env": "AIOS_TEST_KEY"})
-        self.assertEqual(core.runtime.profiles.view_one("chat")["capabilities"], ["generation"])
+        # A chat completion endpoint declares the OpenAI generation-side protocol
+        # capabilities; the assertion that matters here is that it cannot embed.
+        capabilities = core.runtime.profiles.view_one("chat")["capabilities"]
+        self.assertIn("generation", capabilities)
+        self.assertNotIn("embedding", capabilities)
         core.close()
 
     def test_config_file_rejects_malformed_documents(self):

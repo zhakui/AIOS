@@ -17,7 +17,7 @@ NAMESPACE_ORDER = [
     "system", "app", "capabilities", "resource", "ai", "task",
     "vehicle", "camera", "audio", "gnss", "motion", "map", "network", "stream",
     "memory", "knowledge", "rag", "tool", "callable", "skill", "agent", "team",
-    "workflow", "run", "session", "mcp", "context", "evaluation", "dataset",
+    "workflow", "orchestrator", "run", "session", "mcp", "context", "evaluation", "dataset",
     "artifact", "media", "schedule", "storage", "object", "learning", "hardware",
     "events", "admin", "simulator",
 ]
@@ -27,8 +27,8 @@ NAMESPACE_META = {
     "app": ("应用与生命周期", "读取调用者自身的安装身份，并在 installed / foreground / background / suspended / stopped 之间切换。"),
     "capabilities": ("能力发现与导出", "按安装授权过滤方法目录，或调用 Provider 导出的 DAG 能力。"),
     "resource": ("资源租约", "摄像头、麦克风、播放等独占资源必须先取得租约；租约到期或被收回后，相关流与控制立即失效。"),
-    "ai": ("模型任务", "裸模型生成与向量化。返回持久化 task 描述符，用 task.get/cancel/forget 观察和管理。"),
-    "task": ("模型任务状态", "查询、取消或删除 ai.generate / ai.embed 创建的异步任务。"),
+    "ai": ("模型调用", "OpenAI 兼容的同步聊天补全与异步向量化。ai.generate 直接返回 chat.completion；ai.embed 返回 task 描述符。流式补全走 POST /v1/chat/completions。"),
+    "task": ("模型任务状态", "查询、取消或删除 ai.embed 创建的异步任务，以及 ai.generate 留在审计记录中的内部任务。"),
     "vehicle": ("车辆信号", "读取、订阅和写入白名单车辆信号；VSS 映射单独提供。写操作是异步命令，accepted 不等于 succeeded。"),
     "camera": ("摄像头", "静态抓拍、语义分析和有界帧流。帧数据不在 RPC 内传输，使用 /v1/hardware/stream。"),
     "audio": ("音频", "录音、语音识别/合成、媒体播放；录制与播放使用租约、播放器句柄或有界流。"),
@@ -46,6 +46,7 @@ NAMESPACE_META = {
     "agent": ("Agent", "注册带 instructions / tools / skills 的 Agent，并运行其模型-工具循环。"),
     "team": ("多 Agent 团队", "声明式角色 DAG，共享一个父预算，支持消息交换。"),
     "workflow": ("工作流", "声明式 DAG；节点只允许白名单方法与数据传递，无 eval、无任意代码。"),
+    "orchestrator": ("自主编排", "Planner 出线性大纲，Worker 逐步执行，Reviewer 逐步与终稿反思；可计划/每步/终稿审批，并按预算与时限链式续跑。"),
     "run": ("运行", "所有异步执行的统一观察面：幂等提交、事件、trace、产物、暂停/恢复/取消与重放。"),
     "session": ("会话", "多轮上下文的状态机：创建、附加、压缩、分叉、挂起、恢复和关闭。"),
     "mcp": ("MCP", "stdio 与 Streamable HTTP MCP 客户端；服务器由管理员配置并限定安装白名单。"),
@@ -77,7 +78,7 @@ DESCRIPTIONS = {
     "resource.acquire": "获取带 TTL 的资源租约；资源自身的权限也会被检查。",
     "resource.renew": "延长自己持有租约的 TTL。",
     "resource.release": "立即释放自己的一个租约。",
-    "ai.generate": "创建异步文本生成任务；idempotency_key 相同则复用同一任务。",
+    "ai.generate": "同步返回 OpenAI chat.completion；消息、采样、结构化输出与工具定义按 OpenAI 字段校验，未知字段显式拒绝。",
     "ai.embed": "创建异步向量化任务；embedding 模型必须显式配置 capability。",
     "task.get": "读取模型任务状态、结果、错误和用量。",
     "task.cancel": "取消自己拥有的模型任务；已在途的模型调用仍占用并发槽直到返回。",
@@ -210,6 +211,7 @@ DESCRIPTIONS = {
     "mcp.request": "在服务器配置权限和网络预算下调用一个 MCP 方法。",
     "mcp.close": "断开一个 MCP 服务器的连接。",
     "context.build": "按权限组装记忆、知识来源和会话历史，返回有界上下文与来源引用。",
+    "orchestrator.run": "以独立 Planner / Worker / Reviewer 子 run 启动自主编排；编排器自身不调用模型。",
     "evaluation.run": "针对 Agent 和数据集启动评测 Run。",
     "evaluation.result": "读取一次评测 Run 的指标和明细。",
     "evaluation.trend": "读取一个 Agent 的评测指标趋势。",
@@ -284,10 +286,11 @@ DESCRIPTIONS = {
 
 # Methods that return a Run descriptor (async execution) rather than a result.
 RUN_METHODS = {
-    "ai.generate", "ai.embed", "knowledge.ingest", "knowledge.index_document",
+    "ai.embed", "knowledge.ingest", "knowledge.index_document",
     "knowledge.retrieve", "rag.retrieve", "rag.answer", "tool.invoke",
     "callable.invoke", "skill.execute", "agent.run", "team.run", "workflow.run",
-    "evaluation.run", "memory.extract", "run.replay", "capability.invoke",
+    "orchestrator.run", "evaluation.run", "memory.extract", "run.replay",
+    "capability.invoke",
 }
 
 # Methods that open or control a stream. Their data plane is not JSON RPC.
@@ -302,12 +305,13 @@ STREAM_METHODS = {
 }
 
 NOTES = {
-    "ai.generate": "返回 task 描述符。用 task.get 轮询；idempotency_key 必须由调用方生成并在重试间保持不变。",
+    "ai.generate": "同步返回 chat.completion，并附 aios_task_id 供审计与 task.cancel；流式请用 POST /v1/chat/completions（RPC 传 stream=true 会被拒绝）。工具定义只交给模型决策，平台不会执行；tool_calls 由调用方处理。",
     "ai.embed": "返回 task 描述符。embedding profile 必须在模型配置中声明 capabilities: [\"embedding\"]。",
     "admin.apps.install": "返回的 token 只出现一次，应立即写入 0600 文件；不要写入日志或镜像。",
     "admin.apps.rotate_token": "旧凭据立即失效，相关在途 Run、MCP 连接和网络传输会被中止。",
     "admin.model.package.install": "data 是完整模型包的 base64；签名和发布者信任在写入前校验。",
     "callable.invoke": "返回 Run。每次调用都会重新检查调用者、资产共享状态和资产声明的权限。",
+    "orchestrator.run": "返回 Run。Planner/Worker/Reviewer 是独立子 run，用 run.tree 观察；闸门用 admin.approvals.decide 释放。",
     "camera.stream.start": "返回 stream 描述符；帧通过 POST /v1/hardware/stream 消费，帧头携带 seq 与时间戳。",
     "camera.capture": "返回 media 引用；原始帧不会内联在 JSON 响应中。",
     "audio.player.open": "source.kind 可为 media 或 upload；upload 播放器在 /v1/hardware/stream 上接收 PCM 帧。",
@@ -337,7 +341,8 @@ PARAM_OVERRIDES = {
     "resource.release": {"lease_id": "lease_01"},
 
     # ---- model tasks -----------------------------------------------------------------
-    "ai.generate": {"prompt": "用三句话总结当前车辆状态，并给出一个安全建议。",
+    "ai.generate": {"messages": [{"role": "user",
+                                  "content": "用三句话总结当前车辆状态，并给出一个安全建议。"}],
                     "idempotency_key": "req-ai-001", "max_tokens": 512},
     "ai.embed": {"input": "如何在车机上预约充电", "idempotency_key": "req-embed-001"},
     "task.get": {"task_id": "task_01"},
@@ -527,6 +532,16 @@ PARAM_OVERRIDES = {
     "context.build": {"memory": True, "memory_query": "空调温度",
                       "collection_ids": ["col_01"], "query": "如何预约充电",
                       "session_id": "sess_01", "max_chars": 12000},
+    "orchestrator.run": {
+        "definition": {
+            "planner_agent_id": "agent_planner",
+            "worker_agent_ids": ["agent_researcher", "agent_writer"],
+            "reviewer_agent_id": "agent_reviewer",
+            "max_steps": 5, "max_replans": 1, "max_step_attempts": 2,
+            "approval_points": ["plan", "final"],
+            "chain": {"enabled": True, "max_runs": 2, "deadline_ms": 600000}},
+        "input": "调研三款家用充电桩的兼容性，并写一份 300 字以内的选购建议。",
+        "idempotency_key": "req-orchestrator-001"},
     "evaluation.run": {"agent_id": "agent_01", "dataset_id": "dataset_01",
                        "idempotency_key": "req-eval-001"},
     "evaluation.result": {"run_id": "run_eval_01"},

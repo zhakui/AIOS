@@ -239,22 +239,23 @@ def _WORKFLOW_LIST(client):
 def ask(client, prompt, session_id, max_tokens, timeout_ms, max_resume=0, empty_retries=0):
     # `max_tokens=None` means "say nothing", so the platform applies its own default - the
     # profile's output ceiling. Sending a small literal here is how this demo kept hitting
-    # MODEL_NO_CONTENT: a reasoning model spends the whole budget thinking before it writes,
+    # an empty answer: a reasoning model spends the whole budget thinking before it writes,
     # and 2048 is entirely consumed before the first word.
+    #
+    # `max_resume` and `empty_retries` are agent-run options (a run checkpoints and may be
+    # resumed); a direct chat call has neither. They stay in the signature only so the CLI
+    # can pass the same flags to `ask_agent`.
     params = {"timeout_ms": timeout_ms}
     if max_tokens is not None:
         params["max_tokens"] = max_tokens
     if session_id:
         params["session_id"] = session_id
-    if max_resume:
-        params["max_resume"] = max_resume
-    if empty_retries:
-        params["empty_retries"] = empty_retries
-    task = client.generate(prompt, **params)
-    result = client.wait(task["id"], timeout=max(65, timeout_ms // 1000 + 30))
-    if result["state"] != "succeeded":
-        raise AiosError("TASK_FAILED", f"task {result['state']}: {result.get('error')}")
-    return result["result"]
+    completion = client.generate([{"role": "user", "content": prompt}], **params)
+    choice = completion["choices"][0]
+    return {"text": choice["message"].get("content") or "",
+            "model": completion.get("model"),
+            "simulated": completion.get("aios_simulated", False),
+            "finish_reason": choice.get("finish_reason")}
 
 
 def ask_agent(client, agent_id, prompt, session_id, max_tokens, timeout_ms,

@@ -155,6 +155,11 @@ class Memory:
             return None
         if row["kind"] in ("memory_extract", "evaluation"):
             return None
+        # A chain link that handed off did not finish the work; it only finished its
+        # slice of it. Capturing it would write one half-story per link. The link that
+        # actually ends the chain carries the complete result and is captured normally.
+        if isinstance(result, dict) and (result.get("orchestration") or {}).get("continued"):
+            return None
         policy = app.get("manifest", {}).get("resources", {}).get("ai", {})
         mode = policy.get("memory_auto_capture", "off")
         if mode not in ("episode", "extract") or "memory.write" not in app.get("grants", []):

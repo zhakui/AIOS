@@ -12,9 +12,10 @@ from .agent import step_agent
 from .evaluation import step_evaluation
 from .index import step_index, step_rag
 from .mcp import step_mcp
+from .orchestrator import step_orchestrator
 from .team import step_team
 from .tool import step_tool
 from .workflow import step_workflow
 
 __all__ = ["step_agent", "step_evaluation", "step_index", "step_rag", "step_mcp",
-           "step_team", "step_tool", "step_workflow"]
+           "step_orchestrator", "step_team", "step_tool", "step_workflow"]

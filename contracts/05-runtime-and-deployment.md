@@ -33,17 +33,23 @@
 |---|---|---|
 | session.create | seat?, device?, audio_zone? | 创建应用/用户私有会话；最多 32 个 |
 | session.get / session.close | session_id | 读取或关闭；关闭取消正在进行的 turn |
-| ai.generate | 原参数 + session_id?, stream?, output_schema? | 多轮消息、流式事件、JSON 输出校验 |
+| ai.generate | `messages, model?, idempotency_key?, max_tokens?, timeout_ms?, session_id?, output_schema?, ...` | 同步返回 `chat.completion`；完整字段见 contracts/14 |
 | ai.embed | input, idempotency_key, timeout_ms? | 异步嵌入，复用 task.get/cancel/forget |
 
 需要 `ai.session`、`ai.generate` 或 `ai.embed` 对应权限。读取旧任务还需要其原始操作权限。
+`ai.generate` 已切换为 OpenAI Chat Completions 请求/响应形状并同步返回；不再返回
+task 描述符，公开参数不再接受 `prompt`。内部 run 引擎仍使用异步 task。
 同一会话只允许一个在途 turn，成功提交时任务终态与会话历史在同一事务中落盘。
 失败/取消的 turn 不写入历史。会话绑定字段是交互元数据，不代表已实现乘员识别或多音区路由。
 
-流式生成通过任务事件 `task.delta` 提供文本；结束后 task.result.text 为完整文本。
-撤销 ai.generate 后，不再通过事件 API 暴露历史文本 delta。事件日志有保留上限，遇到 gap 应查询最终任务状态。
+OpenAI 兼容入口 `POST /v1/chat/completions` 提供同步与 SSE 流式两种形态；
+`stream=true` 只在 HTTP 端点可用，RPC 上返回 `NOT_SUPPORTED`。
+流式生成在 HTTP 端点输出 `chat.completion.chunk` 与 `[DONE]`；内部仍以
+`task.delta` 事件承载增量。撤销 ai.generate 后，不再通过事件 API 暴露历史文本 delta。
+事件日志有保留上限，遇到 gap 应查询最终任务状态。
 结构化输出使用 `aios.schema` 的受限 JSON schema 方言，支持 type、properties、required、
 additionalProperties、items、enum、数值/长度/数组上下界；不支持远程 `$ref` 或任意 schema 关键字。
+`response_format.json_schema` 映射到该方言，并在输出后本地校验。
 流式 delta 尚未通过最终结构化验证，不能直接用于执行命令。
 
 ### 模型层作为独立纵向（Phase 8 契约草稿）

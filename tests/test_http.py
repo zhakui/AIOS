@@ -35,9 +35,9 @@ class HttpTests(unittest.TestCase):
         installed = self.admin.call("admin.apps.install", {"manifest": m, "grants": m["permissions"]})
         app = Client(self.endpoint, installed["token"])
         app.call("app.transition", {"state": "foreground"})
-        task = app.wait(app.generate("explain remaining range")["id"])
-        self.assertEqual(task["state"], "succeeded")
-        self.assertIn("range", task["result"]["text"])
+        completion = app.generate([{"role": "user", "content": "explain remaining range"}])
+        self.assertEqual(completion["object"], "chat.completion")
+        self.assertIn("range", completion["choices"][0]["message"]["content"])
         self.assertTrue(app.call("events.poll")["events"])
 
     def test_version_auth_and_invalid_payload(self):

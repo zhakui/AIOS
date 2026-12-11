@@ -79,9 +79,19 @@ class Client:
             raise AiosError(error["code"], error.get("message", "request failed"), error.get("details"))
         return result["result"]
 
-    def generate(self, prompt, **options):
-        options.setdefault("idempotency_key", uuid.uuid4().hex)
-        return self.call("ai.generate", {"prompt": prompt, **options})
+    def generate(self, messages, model=None, **options):
+        """One OpenAI-compatible chat completion, synchronous.
+
+        `messages` is the OpenAI message list (`[{"role": "user", "content": ...}]`);
+        `model` selects a profile, and the remaining keyword arguments are the chat
+        options the platform accepts (`temperature`, `tools`, `response_format`, ...).
+        The return value is a `chat.completion` object, not a task descriptor - use
+        `wait` only for operations that still return a task, such as `ai.embed`.
+        """
+        params = {"messages": messages, **options}
+        if model is not None:
+            params["model"] = model
+        return self.call("ai.generate", params)
 
     def wait(self, task_id, timeout=65):
         deadline = time.monotonic() + timeout

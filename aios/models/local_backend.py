@@ -76,7 +76,10 @@ class InlineLocalBackend:
             vector.extend(b / 127.5 - 1.0 for b in seed[: max(0, DIMENSIONS - len(vector))])
         return {"vector": vector, "model": self.model}
 
-    def stream_generate(self, messages, max_tokens, timeout, reasoning_effort=None):
+    def stream_generate(self, messages, max_tokens, timeout, reasoning_effort=None,
+                        include_usage=False):
+        # Accepted for signature parity with the OpenAI adapter; this backend always
+        # reports usage, so the option has nothing extra to add.
         output = self.generate_messages(messages, max_tokens, timeout)
         body = output["text"]
         for offset in range(0, len(body), 24):

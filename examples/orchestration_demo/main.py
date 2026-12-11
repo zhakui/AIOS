@@ -1,13 +1,14 @@
 """Team / Workflow SDK demo.
 
-Covers both workflow flavours and the Team service:
+Covers the DAG workflow engine and the Team service:
 
 1. Declarative DAG workflow (workflow.run) - nodes with depends_on / when /
    compensation / value nodes, executed on the durable Run scheduler.
-2. Legacy steps workflow (client.workflow) - the ai.generate + tool allowlist
-   engine with its own checkpoint table.
-3. Team (team.run) - several agents as role nodes, optional supervisor, plus
+2. Team (team.run) - several agents as role nodes, optional supervisor, plus
    team.send / team.messages for human-in-the-loop steering.
+
+The sequential `steps` workflow engine was removed from the platform; its
+`ai.generate` step shape no longer exists.
 
 Run from repository root (Core must be running):
   python -m aios install examples/orchestration_demo/manifest.json --grant-requested --credential-out .aios/orchestration.token
@@ -15,7 +16,6 @@ Run from repository root (Core must be running):
 """
 import argparse
 import json
-import time
 import sys
 from pathlib import Path
 
@@ -85,29 +85,6 @@ def dag_workflow_with_compensation(client):
     return client.workflows.run(definition=definition, input={}).wait(timeout=120, raise_on_error=False)
 
 
-def steps_workflow(client):
-    """Legacy steps engine: allowlisted methods only, executed strictly in order (no depends_on)."""
-    definition = {
-        "steps": [
-            {"id": "battery", "method": "vehicle.read",
-             "params": {"signal": "vehicle.energy.battery_percent"}},
-            {"id": "explain", "method": "ai.generate",
-             "params": {"prompt": {"$concat": ["当前电量 ", {"$json": {"$ref": "steps.battery.value"}},
-                                          "%，是否需要充电？"]},
-                        "max_tokens": 256}},
-        ],
-        "output": {"battery": {"$ref": "steps.battery.value"}, "explain": {"$ref": "steps.explain.text"}},
-    }
-    submitted = client.workflow(definition, inputs={})
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        view = client.call("workflow.get", {"workflow_id": submitted["id"]})
-        if view["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
-            return view
-        time.sleep(0.1)
-    raise TimeoutError("steps workflow did not finish")
-
-
 def team_run(client, agents, topic, steer=True):
     """Team: role agents as a DAG plus an optional supervisor, with steering messages."""
     definition = {
@@ -157,12 +134,7 @@ def main():
     print("state:", failed["state"], "| error:", (failed.get("error") or {}).get("code"))
     print("补偿后的 storage 值:", client.call("storage.get", {"key": "demo_state"})["value"])
 
-    print("== 3) 旧式 steps workflow（client.workflow） ==")
-    view = steps_workflow(client)
-    print("state:", view["state"])
-    print(json.dumps(view.get("result"), ensure_ascii=False, indent=2))
-
-    print("== 4) Team（角色 DAG + supervisor + team.send） ==")
+    print("== 3) Team（角色 DAG + supervisor + team.send） ==")
     agents = ensure_agents(client)
     result, messages, steered = team_run(client, agents, args.topic)
     print("steer:", json.dumps(steered, ensure_ascii=False))

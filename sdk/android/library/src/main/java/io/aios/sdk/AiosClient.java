@@ -66,9 +66,15 @@ public final class AiosClient {
         return call("vehicle.read", "{\"signal\":" + quote(signal) + "}");
     }
 
-    public String generate(String prompt, String idempotencyKey) throws IOException {
-        return call("ai.generate", "{\"prompt\":" + quote(prompt)
-                + ",\"idempotency_key\":" + quote(idempotencyKey) + "}");
+    /**
+     * One synchronous OpenAI-compatible chat completion.
+     *
+     * <p>{@code requestJson} is the OpenAI request body, e.g.
+     * {@code {"messages":[{"role":"user","content":"hi"}]}}. The result is a
+     * {@code chat.completion} object, not a task descriptor.
+     */
+    public String generate(String requestJson) throws IOException {
+        return call("ai.generate", requestJson);
     }
 
     public String task(String taskId) throws IOException {
@@ -133,6 +139,7 @@ public final class AiosClient {
     public PlatformServices.Agents agents() { return new PlatformServices.Agents(this); }
     public PlatformServices.Teams teams() { return new PlatformServices.Teams(this); }
     public PlatformServices.Workflows workflows() { return new PlatformServices.Workflows(this); }
+    public PlatformServices.Orchestrators orchestrators() { return new PlatformServices.Orchestrators(this); }
     public PlatformServices.Sessions sessions() { return new PlatformServices.Sessions(this); }
     public PlatformServices.Runs runs() { return new PlatformServices.Runs(this); }
     public PlatformServices.MCP mcp() { return new PlatformServices.MCP(this); }

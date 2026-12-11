@@ -21,7 +21,7 @@ from ..agent.tools.registry import Tools
 from ..infra.errors import AiosError, require
 from ..models.context import build_context
 from ..models.gateway import InProcessModelGateway
-from ..policy import Assets, permit
+from ..policy import Assets, permit, uid
 from .evaluation.evaluation import Evaluations
 from .extensions.extensions import Extensions
 from .isolate.code import CodeSandbox
@@ -113,7 +113,7 @@ class Bus:
 
     @staticmethod
     def handles(method):
-        return method.startswith(("run.", "schedule.", "memory.", "rag.", "tool.", "callable.", "skill.", "agent.", "team.", "mcp.", "context.", "evaluation.", "learning.", "dataset.", "knowledge.collection.", "knowledge.document.")) or method in (
+        return method.startswith(("run.", "schedule.", "memory.", "rag.", "tool.", "callable.", "skill.", "agent.", "team.", "orchestrator.", "mcp.", "context.", "evaluation.", "learning.", "dataset.", "knowledge.collection.", "knowledge.document.")) or method in (
             "knowledge.ingest", "knowledge.index_document", "knowledge.retrieve", "workflow.register", "workflow.list", "workflow.definition", "workflow.share", "workflow.revoke", "workflow.run")
 
     def dispatch(self, app, method, params):
@@ -149,6 +149,8 @@ class Bus:
             return self._tool(app, method, params)
         if method in ("skill.execute", "agent.run", "team.run", "workflow.run"):
             return self._asset_run(app, method, params)
+        if method == "orchestrator.run":
+            return self._orchestrator_run(app, params)
         if method == "evaluation.run":
             permit(app, "agent.run")
             # A dataset is resolved here rather than inside the run, so an unreadable or
@@ -243,6 +245,41 @@ class Bus:
             require(kind == "workflow" and isinstance(params.get("definition"), dict), "INVALID_ARGUMENT", "registered asset ID required")
             self.workflow_validator(params["definition"])
         return self.runs.submit(app, kind, params)
+
+    def _orchestrator_run(self, app, params):
+        """Validate an inline orchestration before handing it to the run engine.
+
+        The engine is still the authoritative door (a caller can use generic `run.submit`
+        with `kind=orchestrator`), but resolving the referenced agents here means an
+        unreadable, revoked or tool-bearing planner fails the submission instead of
+        spending a run and queuing children that cannot execute.
+        """
+        require(params.get("orchestrator_id") is None, "NOT_SUPPORTED",
+                "orchestration definitions are inline; registered orchestrator assets are not supported")
+        if not params.get("idempotency_key"):
+            # The method's key is optional. An omitted key means "this call is a new
+            # orchestration", so the platform supplies a unique one; a caller that wants a
+            # replay-safe submission passes its own.
+            params = {**params, "idempotency_key": "orchestrator." + uid()}
+        require("session_id" not in params, "NOT_SUPPORTED",
+                "orchestration does not accept a session")
+        definition = params.get("definition")
+        definitions.orchestrator(definition)
+        agents = {}
+        for agent_id in [definition["planner_agent_id"], *definition["worker_agent_ids"],
+                         definition["reviewer_agent_id"],
+                         definition.get("synthesizer_agent_id")]:
+            if agent_id and agent_id not in agents:
+                agents[agent_id] = json.loads(
+                    self.assets.row(app, "agent", agent_id)["definition"])
+        # Planner and Reviewer reason over text only. A tool-bearing reviewer could act
+        # during "review", and a tool-bearing planner could bypass the worker allowlist.
+        for agent_id in (definition["planner_agent_id"], definition["reviewer_agent_id"]):
+            agent = agents[agent_id]
+            require(not any(agent.get(field) for field in ("tools", "skills", "workflows")),
+                    "INVALID_ARGUMENT",
+                    "planner and reviewer agents must not declare tools, skills or workflows")
+        return self.runs.submit(app, "orchestrator", params)
 
     def _mcp(self, app, method, params):
         if method == "mcp.servers":

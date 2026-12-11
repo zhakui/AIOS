@@ -130,6 +130,10 @@ public final class PlatformServices {
         Context(AiosClient client) { super(client, "context"); }
         public String build(String paramsJson) throws IOException { return call("build", paramsJson); }
     }
+    public static final class Orchestrators extends Service {
+        Orchestrators(AiosClient client) { super(client, "orchestrator"); }
+        public String run(String paramsJson) throws IOException { return call("run", paramsJson); }
+    }
     public static final class Evaluation extends Service {
         Evaluation(AiosClient client) { super(client, "evaluation"); }
         public String run(String paramsJson) throws IOException { return call("run", paramsJson); }

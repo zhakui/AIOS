@@ -11,8 +11,12 @@ public final class JavaSmoke {
         if (!result.contains("battery_percent") || !result.contains("simulated")) {
             throw new AssertionError("Unexpected vehicle result: " + result);
         }
-        String task = client.generate("Hello \"AIOS\"\n你好 🚘", "java-smoke");
-        if (!task.contains("\"result\"")) throw new AssertionError(task);
+        String completion = client.generate(
+            "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello \\\"AIOS\\\"\\n你好 🚘\"}],"
+            + "\"idempotency_key\":\"java-smoke\"}");
+        if (!completion.contains("\"result\"") || !completion.contains("chat.completion")) {
+            throw new AssertionError(completion);
+        }
         try {
             client.call("admin.apps.list", "{}");
             throw new AssertionError("App acquired administrator access");

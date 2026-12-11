@@ -20,8 +20,7 @@ from tests.test_core import ADMIN, manifest, wait_settled
 class VocabularyTests(unittest.TestCase):
     def test_every_event_emitted_in_the_tree_is_in_the_vocabulary(self):
         import re
-        from pathlib import Path as P
-        root = P("D:/owner/AIOS/aios")
+        root = Path(__file__).resolve().parents[1] / "aios"
         emitted = set()
         for path in root.rglob("*.py"):
             if "__pycache__" in str(path):

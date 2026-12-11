@@ -12,6 +12,7 @@ from ..infra.manifest import INFERENCE_CAPACITY
 from ..infra.schema import check_schema, validate
 from ..infra.trace import trace
 from ..policy import state_budget
+from . import chat
 from .naming import DEFAULT_MAX_TOKENS
 
 
@@ -94,7 +95,12 @@ class AIRuntime:
     # like success. `media` is the one multimodal field: a list of media_id references.
     SUBMIT_FIELDS = {"prompt", "input", "max_tokens", "timeout_ms", "session_id",
                      "stream", "output_schema", "idempotency_key", "model_profile", "media",
-                     "reasoning_effort", "max_resume"}
+                     "reasoning_effort",
+                     # OpenAI-compatible chat options. The public wire fields are
+                     # normalized by `chat.parse_chat`; these are the subset `submit`
+                     # forwards to the backend.
+                     "temperature", "top_p", "stop", "seed", "response_format",
+                     "tool_choice", "parallel_tool_calls", "stream_options"}
     MAX_MEDIA_PARTS = 8
     # What a profile may ask for when it declares no ceiling of its own. This is the
     # pre-existing platform-wide limit, kept exactly so that a profile which has not opted
@@ -145,16 +151,23 @@ class AIRuntime:
         return effort
 
     @staticmethod
-    def _invoke(backend, method, effort, *args):
-        """Call a backend, forwarding `reasoning_effort` only to backends that take it.
+    def _invoke(backend, method, effort, *args, options=None):
+        """Call a backend, forwarding optional knobs only to backends that take them.
 
-        Backends predate this knob, so requiring it everywhere would break every existing
-        one. A backend that does not accept it gets the request unchanged rather than an
-        error - the field is an optimisation, not a requirement.
+        Backends predate these knobs, so requiring them everywhere would break every
+        existing one. A backend that does not accept a knob gets the request unchanged
+        rather than an error. The public chat path does not rely on that leniency: it
+        refuses a setting unless the selected profile declares the matching capability,
+        so an unsupported knob is a visible `NOT_SUPPORTED`, not a silent drop.
         """
-        if effort is not None and "reasoning_effort" in inspect.signature(method).parameters:
-            return method(*args, reasoning_effort=effort)
-        return method(*args)
+        parameters = inspect.signature(method).parameters
+        kwargs = {}
+        if effort is not None and "reasoning_effort" in parameters:
+            kwargs["reasoning_effort"] = effort
+        for name, value in (options or {}).items():
+            if value is not None and name in parameters:
+                kwargs[name] = value
+        return method(*args, **kwargs)
 
     def _media_parts(self, app, media_ids):
         """Turn media blob references into OpenAI-style content parts.
@@ -186,7 +199,18 @@ class AIRuntime:
         unknown = set(params) - self.SUBMIT_FIELDS
         require(not unknown, "UNSUPPORTED_FIELD",
                 "unsupported model request fields: " + ",".join(sorted(unknown)))
-        prompt = text(params.get("input" if operation == "embed" else "prompt"), "model input", 32768)
+        if messages_override is None:
+            prompt = text(params.get("input" if operation == "embed" else "prompt"),
+                          "model input", 32768)
+        else:
+            # A chat request carries its content in `messages`; `prompt` is only the
+            # flattened text used for the session turn and traces. An image-only turn
+            # legitimately has none, so emptiness is allowed - but the value is still
+            # bounded so a caller cannot smuggle an unbounded string past the messages
+            # budget through this side channel.
+            prompt = params.get("prompt", "")
+            require(isinstance(prompt, str) and len(prompt) <= 262144,
+                    "INVALID_ARGUMENT", "model input must be a string (max 262144)")
         category = "embedding" if operation == "embed" else "generation"
         profile_name = self.resolve_profile(app, category, params.get("model_profile"))
         backend = self.select_backend(profile_name)
@@ -204,9 +228,43 @@ class AIRuntime:
         require(not stream or (operation == "generate" and hasattr(backend, "stream_generate")),
                 "NOT_SUPPORTED", "streaming is unavailable for this operation/backend")
         output_schema = params.get("output_schema")
-        if output_schema is not None:
+        response_format = params.get("response_format")
+        if response_format is not None:
+            require(output_schema is None, "INVALID_ARGUMENT",
+                    "send either response_format or output_schema, not both")
+            # The provider sees the OpenAI object; the platform validates against the
+            # schema it maps to. A provider that ignores `response_format` therefore
+            # cannot turn the contract into an unvalidated answer.
+            response_format, output_schema = chat.parse_response_format(response_format)
+        elif output_schema is not None:
             check_schema(output_schema)
-        require(operation == "generate" or (session_id is None and output_schema is None), "INVALID_ARGUMENT", "embedding cannot use session/output schema")
+        sampling = chat.parse_sampling(params)
+        tool_choice = params.get("tool_choice")
+        parallel_tool_calls = params.get("parallel_tool_calls")
+        if tool_choice is not None:
+            require(tools, "INVALID_ARGUMENT", "tool_choice requires tool definitions")
+            tool_choice = chat.parse_tool_choice(tool_choice, tools)
+        if parallel_tool_calls is not None:
+            require(tools, "INVALID_ARGUMENT",
+                    "parallel_tool_calls requires tool definitions")
+            require(type(parallel_tool_calls) is bool, "INVALID_ARGUMENT",
+                    "parallel_tool_calls must be boolean")
+        stream_options = params.get("stream_options")
+        if stream_options is not None:
+            require(isinstance(stream_options, dict) and
+                    set(stream_options) <= {"include_usage"} and
+                    type(stream_options.get("include_usage", False)) is bool,
+                    "INVALID_ARGUMENT", "invalid stream_options")
+            require(stream, "INVALID_ARGUMENT", "stream_options requires stream=true")
+        # Embeddings take a string, not a turn: session history and structured output
+        # were already refused for them, and the chat options join that list. The agent
+        # operation is different - tools are its whole point - so the restriction is on
+        # `embed`, not on every operation that is not `generate`.
+        require(operation != "embed" or
+                (session_id is None and output_schema is None and response_format is None
+                 and not sampling and not tools and tool_choice is None
+                 and parallel_tool_calls is None),
+                "INVALID_ARGUMENT", "embedding cannot use chat options")
         media_ids = params.get("media")
         media_parts = None
         if media_ids is not None:
@@ -224,11 +282,26 @@ class AIRuntime:
         # so including it made the fingerprint change between two attempts of the *same*
         # step and refused a replay that should have reused the task. What still separates
         # two requests is the content: prompt, messages, tools, media, limits and profile.
-        fingerprint_parts = [prompt, max_tokens, session_id, output_schema, operation, stream, profile_name, messages_override, tools, media_ids]
+        # Inline image bytes are digested rather than hashed verbatim: the fingerprint
+        # must distinguish two different images on the same idempotency key, but keeping
+        # megabytes of base64 in the task table would double-count state that is already
+        # bounded by the request. Message lists without images keep their old material,
+        # so fingerprints written before this change still match on replay.
+        fingerprint_input = messages_override
+        if messages_override is not None and chat.has_image_parts(messages_override):
+            fingerprint_input = chat.fingerprint_messages(messages_override)
+        fingerprint_parts = [prompt, max_tokens, session_id, output_schema, operation,
+                             stream, profile_name, fingerprint_input, tools, media_ids]
         if reasoning_effort is not None:
             # Appended only when set, so a request that does not use the knob keeps the
             # fingerprint it had before the knob existed.
             fingerprint_parts.append(reasoning_effort)
+        # Same rule for the chat options: a request that does not use them keeps the
+        # fingerprint it had before they existed.
+        for name in ("temperature", "top_p", "stop", "seed", "response_format",
+                     "tool_choice", "parallel_tool_calls"):
+            if params.get(name) is not None:
+                fingerprint_parts.append([name, params[name]])
         fingerprint = hashlib.sha256(encode(fingerprint_parts).encode()).hexdigest()
         existing = self.store.db.execute(
             "SELECT * FROM tasks WHERE app_id=? AND user_id=? AND request_key=?",
@@ -250,17 +323,30 @@ class AIRuntime:
         count = self.store.db.execute("SELECT COUNT(*) FROM tasks WHERE app_id=?", (app["id"],)).fetchone()[0]
         require(count < 1000, "QUOTA_EXCEEDED", "task history full; forget terminal tasks")
         messages = messages_override or [{"role": "user", "content": prompt}]
-        if media_parts:
-            # Attach to the final user turn only. Parts stay out of the session history and
-            # the idempotency fingerprint: they are a bounded, inlined view of blobs that
-            # already have their own digest, so persisting them would double the state cost.
-            messages = [dict(m) for m in messages]
-            messages[-1]["content"] = [{"type": "text", "text": prompt}] + media_parts
+        # Inline image parts already live in the message they arrived in. They need to be
+        # carried separately only when a session rebuilds the list below.
+        inline_images = []
+        if messages_override and isinstance(messages_override[-1].get("content"), list):
+            inline_images = [part for part in messages_override[-1]["content"]
+                             if part.get("type") == "image_url"]
+        history_messages = None
         if session_id:
             require("ai.session" in app["grants"], "PERMISSION_DENIED", "ai.session grant required")
             require(self.sessions is not None and hasattr(backend, "generate_messages"),
                     "NOT_SUPPORTED", "backend does not support conversation history")
-            messages = self.sessions.prepare(app, session_id, prompt)
+            # The history the session commits is text-only: content-part bytes must not be
+            # persisted in the transcript (contract 13 §4.4). The backend still receives
+            # the current turn's images below.
+            history_messages = self.sessions.prepare(app, session_id, prompt)
+            messages = history_messages
+        attach = media_parts or (inline_images if session_id else None)
+        if attach:
+            # Attach to the final user turn only. Parts stay out of the session history and
+            # the idempotency fingerprint: they are a bounded, inlined view of blobs that
+            # already have their own digest, so persisting them would double the state cost.
+            messages = [dict(m) for m in messages]
+            messages[-1] = dict(messages[-1])
+            messages[-1]["content"] = [{"type": "text", "text": prompt}] + attach
         require(self.sources_valid(app, [ref for message in messages for ref in message.get("refs", [])]),
                 "SOURCE_REVOKED", "model input contains unauthorized context")
         profile = "background" if app["state"] == "background" else app["manifest"]["resources"].get("inference", {}).get("profile", "foreground")
@@ -319,9 +405,18 @@ class AIRuntime:
                     "refs": [ref for message in messages for ref in message.get("refs", [])]})))
                 self.active[task_id] = {"app_id": app["id"], "user_id": app["user_id"],
                                         "lease_id": lease["id"], "deadline": self.broker.deadlines[lease["id"]],
-                                        "session_id": session_id, "messages": messages, "output_schema": output_schema, "operation": operation, "stream": stream,
-                                        "backend": backend, "override": messages_override is not None, "tools": tools or [],
-                    "reasoning_effort": reasoning_effort}
+                                        "session_id": session_id, "messages": messages,
+                                        "history_messages": history_messages,
+                                        "output_schema": output_schema, "operation": operation,
+                                        "stream": stream, "backend": backend,
+                                        "override": messages_override is not None,
+                                        "tools": tools or [],
+                                        "reasoning_effort": reasoning_effort,
+                                        "sampling": sampling,
+                                        "response_format": response_format,
+                                        "tool_choice": tool_choice,
+                                        "parallel_tool_calls": parallel_tool_calls,
+                                        "stream_options": stream_options}
         except Exception:
             self.broker.release(app, lease["id"])
             raise
@@ -334,6 +429,57 @@ class AIRuntime:
             self._finish(task_id, "interrupted", error={"code": "RUNTIME_SHUTDOWN"})
             self.active.pop(task_id, None)
         return self.get(app, task_id)
+
+    def submit_chat(self, app, params):
+        """Admit one OpenAI Chat Completions request as a model task.
+
+        The task stays internal. It buys the request the same admission, idempotency,
+        cancellation, deadline and audit path as every other model call; the caller
+        receives a shaped `chat.completion` instead of the task descriptor, and waits
+        for it *outside* the store lock (the lock is what the worker needs to finish).
+        """
+        request = chat.parse_chat(self, app, params)
+        internal = {
+            "prompt": request["prompt"],
+            "idempotency_key": request["idempotency_key"] or uuid.uuid4().hex,
+            "model_profile": request["model_profile"],
+            "timeout_ms": request["timeout_ms"],
+            "stream": request["stream"],
+            "reasoning_effort": request["reasoning_effort"],
+            "media": request["media"],
+            "response_format": request["response_format"],
+            "tool_choice": request["tool_choice"],
+            "parallel_tool_calls": request["parallel_tool_calls"],
+            "stream_options": request["stream_options"],
+            "session_id": request["session_id"],
+            **request["sampling"],
+        }
+        if request["max_tokens"] is not None:
+            internal["max_tokens"] = request["max_tokens"]
+        if request["response_format"] is None and request["output_schema"] is not None:
+            internal["output_schema"] = request["output_schema"]
+        # Absent means absent. Passing an explicit None would make `params.get(name,
+        # default)` see null instead of the default in every consumer below.
+        internal = {key: value for key, value in internal.items() if value is not None}
+        view = self.submit(app, internal, "generate",
+                           messages_override=request["messages"],
+                           tools=request["tools"])
+        # The stream adapter needs the serving model for its very first chunk, before
+        # the result exists. It is not a task column: the resolved profile already
+        # names the backend, so this is a derived field on the returned view only.
+        backend = self.select_backend(request["model_profile"])
+        view["model"] = getattr(backend, "model", request["model_profile"])
+        return view
+
+    def chat_completion(self, app, task_id, requested_model=None):
+        """Shape a terminal task, re-raising its failure in the caller's frame."""
+        task = self.get(app, task_id)
+        if task["state"] != "succeeded":
+            error = task.get("error") or {}
+            raise AiosError(error.get("code", "INVALID_STATE"),
+                            error.get("message", "model call did not succeed"),
+                            error.get("details"))
+        return chat.completion(task, requested_model)
 
     @staticmethod
     def _view(row):
@@ -413,7 +559,12 @@ class AIRuntime:
                 (state, result_json, error_json, time.time(), task_id)).rowcount
             if changed and info:
                 if info.get("session_id"):
-                    self.sessions.finish(info["session_id"], task_id, info["messages"], result if state == "succeeded" else None)
+                    # `history_messages` is the text-only prepared list; `messages` may
+                    # additionally carry the current turn's inlined images, which must
+                    # not enter the transcript.
+                    self.sessions.finish(info["session_id"], task_id,
+                                         info.get("history_messages") or info["messages"],
+                                         result if state == "succeeded" else None)
                 self.store.event("task." + state, {"task_id": task_id}, info["app_id"], info["user_id"])
         if changed and info:
             lease = self.broker.leases.get(info["lease_id"])
@@ -457,10 +608,14 @@ class AIRuntime:
         Returns None when there is nothing in flight, so the caller may sleep for its
         usual interval.
         """
-        if not self.active:
+        # Read the deadlines once, then test. `active` is mutated by workers outside this
+        # call, so `if not self.active` followed by a second pass over the values could
+        # observe the last entry disappear in between - and `min([])` raised inside the
+        # scheduler pass, logging a failure that looked like a platform fault.
+        deadlines = [info["deadline"] for info in list(self.active.values())]
+        if not deadlines:
             return None
         now = time.monotonic()
-        deadlines = [info["deadline"] for info in self.active.values()]
         soonest = min(deadlines) - now
         return max(0.0, soonest)
 
@@ -476,6 +631,14 @@ class AIRuntime:
                 timeout = max(0.001, self.active[task_id]["deadline"] - time.monotonic())
                 info = dict(self.active[task_id])
             effort = info["reasoning_effort"]
+            # Only the knobs actually provided are collected. Each is forwarded by
+            # `_invoke` only when the backend signature declares it; the public chat
+            # path has already refused a profile that does not declare the capability.
+            options = {}
+            if info.get("sampling"):
+                options["sampling"] = info["sampling"]
+            if info.get("response_format") is not None:
+                options["response_format"] = info["response_format"]
             # The message list the model actually receives: the platform's own fields
             # stripped, so a provider is never handed a `refs` list it does not know.
             #
@@ -496,15 +659,25 @@ class AIRuntime:
                 return cached[0]
             if info["operation"] == "embed":
                 result = info["backend"].embed(prompt, timeout)
-            elif info["operation"] == "agent":
+            elif info["operation"] == "agent" or info["tools"]:
                 require(hasattr(info["backend"], "agent_step"), "NOT_SUPPORTED", "backend has no agent tool-call protocol")
+                tool_options = dict(options)
+                if info.get("tool_choice") is not None:
+                    tool_options["tool_choice"] = info["tool_choice"]
+                if info.get("parallel_tool_calls") is not None:
+                    tool_options["parallel_tool_calls"] = info["parallel_tool_calls"]
                 result = self._invoke(info["backend"], info["backend"].agent_step, effort,
-                                      model_messages(), info["tools"], max_tokens, timeout)
+                                      model_messages(), info["tools"], max_tokens, timeout,
+                                      options=tool_options)
             elif info["stream"]:
                 chunks = []
                 size = 0
+                stream_options = dict(options)
+                if (info.get("stream_options") or {}).get("include_usage"):
+                    stream_options["include_usage"] = True
                 generator = self._invoke(info["backend"], info["backend"].stream_generate, effort,
-                                         model_messages(), max_tokens, timeout)
+                                         model_messages(), max_tokens, timeout,
+                                         options=stream_options)
                 finish_reason = None
                 stream_usage = {}
                 try:
@@ -554,13 +727,19 @@ class AIRuntime:
                 # Compared by name, not by identity: each attribute access builds a fresh
                 # bound method, so `is` would never hold and the wrong argument list would
                 # be chosen - a prompt string passed where a message list was expected.
-                use_messages = info["session_id"] or info["override"] or multimodal
+                # Sampling and response_format only exist on the message-list call; the
+                # single-prompt path is kept for internal callers that asked for none.
+                use_messages = (info["session_id"] or info["override"] or multimodal
+                                or bool(options))
                 call = (info["backend"].generate_messages if use_messages
                         else info["backend"].generate)
                 arguments = ([model_messages(), max_tokens, timeout] if use_messages
                              else [prompt, max_tokens, timeout])
-                result = self._invoke(info["backend"], call, effort, *arguments)
-            if info["output_schema"] is not None:
+                result = self._invoke(info["backend"], call, effort, *arguments,
+                                      options=options if use_messages else None)
+            if info["output_schema"] is not None and not result.get("tool_calls"):
+                # A tool-call turn has no content by design; the schema describes the
+                # answer the client asks for after it executes the calls.
                 try:
                     structured = json.loads(result["text"])
                 except (ValueError, TypeError) as error:

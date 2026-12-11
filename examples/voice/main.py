@@ -18,13 +18,12 @@ def main():
         recognized = client.call("audio.recognize", {"lease_id": lease["id"]})
     finally:
         client.call("resource.release", {"lease_id": lease["id"]})
-    result = client.wait(client.generate("请回应以下模拟语音指令，只解释意图，不宣称已经播放媒体：" + recognized["text"])["id"])
-    if result["state"] != "succeeded":
-        print(json.dumps(result, ensure_ascii=False))
-        raise SystemExit(1)
+    completion = client.generate([{"role": "user", "content":
+        "请回应以下模拟语音指令，只解释意图，不宣称已经播放媒体：" + recognized["text"]}])
+    answer = completion["choices"][0]["message"]["content"]
     lease = client.call("resource.acquire", {"resource": "audio.output"})
     try:
-        output = client.call("audio.speak", {"lease_id": lease["id"], "text": result["result"]["text"][:4096]})
+        output = client.call("audio.speak", {"lease_id": lease["id"], "text": answer[:4096]})
         print(json.dumps(output, ensure_ascii=False, indent=2))
     finally:
         client.call("resource.release", {"lease_id": lease["id"]})

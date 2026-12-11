@@ -265,6 +265,41 @@ prompt 与工具轨迹放在独立的 `plan["tail"]`；压缩阈值按
 - `memory.query` 的排序是 `(exact phrase, token coverage, updated)`；ASCII 词与 CJK
   字符都参与 coverage，覆盖率 <0.5 且非整句子串的候选不返回；空查询保持 recency。
 
+### 2.11 自主编排的上下文隔离
+
+编排器本身不调用模型，只持有**有界摘要**。每个角色看到的是自己的 Agent 上下文：
+
+| 角色 | 输入 | 看不到什么 |
+| --- | --- | --- |
+| Planner | 原任务、Worker allowlist 的 id 与描述、`input_schema` | 任何 Worker 的 ReAct 轨迹、工具输出原文 |
+| Worker | 原任务、本步 `instruction` 与 `acceptance`、已完成步骤摘要（每条 ≤2 KiB、总 ≤16 KiB） | 其他 Worker 的轨迹、Reviewer 内部推理 |
+| Reviewer | 原任务、本步指令与验收标准、本步结果（≤8192 字符预览或 artifact id） | Worker 的工具轨迹原文、编排器内部状态 |
+| Synthesizer | 原任务、各步结果的有界摘要（超限用 artifact id） | Reviewer 的裁决过程（除最终 issues） |
+| 链后继 | 原任务原文、`chain.history`（每条 ≤2 KiB、总 ≤16 KiB）与 `steps_done` | 前驱的完整上下文与会话 |
+
+- 编排器不接受 `session_id`；角色上下文不读取会话 transcript。
+- 子 run 的完整结果可溢写为 artifact；后继属于同一安装（同一 `owner`/`user_id`），
+  因此可用 `builtin.artifact.get` 分页读取前驱产物。该可见性口径是链设计的一部分。
+- 模型输出（计划、裁决、步骤结果）一律是**不可信数据**：它可以决定下一步做什么，
+  但不能改变权限、工具范围或审批点；不得被当作代码或平台指令执行。
+- 编排器的 checkpoint 只保存有界摘要、状态与 artifact id，全部大文本走溢出路径，
+  保证 §2.7 的 512 KiB 检查点边界。
+
+### 2.12 OpenAI 兼容入口的消息与上下文
+
+- `ai.generate` 与 `POST /v1/chat/completions` 接受 OpenAI `messages` 数组。消息
+  只保留 `role`、`content`、`tool_calls`、`tool_call_id`、`name` 五个字段进入后端；
+  平台内部字段（如 `refs`）不会下发。
+- `role:"tool"` 的消息与工具输出一样是**不可信数据**，不得作为指令。
+- 请求中的 `tools` 只是模型提示，不授予任何权限；平台不执行请求声明的工具。
+- `response_format.json_schema` 映射到 `output_schema`：转发给后端，同时用
+  `aios.schema` 的受限方言在本地校验；输出不符报 `SCHEMA_MISMATCH`。
+- 使用 `session_id` 时，平台把会话历史前置到请求消息之前；此时只允许一条新的
+  user 消息，且与 `tools` 互斥。OpenAI 兼容客户端通常每轮发送完整消息历史，
+  不需要 `session_id`。
+- 采样、`stream_options` 与 `reasoning_effort` 不改变上下文压缩边界；上下文上限
+  与 1 MiB 规则仍按实际消息列表计算。
+
 ## 3. 不变量
 
 1. **推理笔记不构成授权**：权限集为空，只写自己的运行轨迹。
@@ -288,3 +323,7 @@ prompt 与工具轨迹放在独立的 `plan["tail"]`；压缩阈值按
     自动 key 有 512 条上限，候选不会绕过 `memory.write` 或配额。
 13. **自动记忆无 run provenance**：记忆不能因 run 历史淘汰或来源撤权而变成不可读，
      因此捕获与自动候选都使用空 provenance。
+14. **编排上下文隔离**：Planner/Worker/Reviewer/Synthesizer 各自在独立 Agent run 中
+    组装上下文；编排器只保存有界摘要与 artifact id，不把某一步的工具轨迹带给另一步。
+15. **编排输出只是数据**：计划、裁决与步骤结果不得成为授权、审批豁免或代码执行来源；
+    每个子 Agent 的权限仍由 `orchestrator_role` 与自身 `role_for` 两次收窄。

@@ -94,19 +94,22 @@ class ReplayedModelStepTests(unittest.TestCase):
         attempts of one step can only differ here. Treating that as a different request is
         what refused the replay.
         """
-        self.core.dispatch(self.token, "ai.generate",
-                           {"prompt": "hi", "idempotency_key": "t-1",
-                            "max_tokens": 8, "timeout_ms": 60000})
-        first = self.core.store.db.execute(
+        first = self.core.dispatch(self.token, "ai.generate",
+                                   {"messages": [{"role": "user", "content": "hi"}],
+                                    "idempotency_key": "t-1",
+                                    "max_tokens": 8, "timeout_ms": 60000})
+        stored = self.core.store.db.execute(
             "SELECT id, fingerprint FROM tasks WHERE request_key=?", ("t-1",)).fetchone()
         # The same request again, with the smaller budget a re-entry would compute.
-        task = self.core.dispatch(self.token, "ai.generate",
-                                  {"prompt": "hi", "idempotency_key": "t-1",
-                                   "max_tokens": 8, "timeout_ms": 20000})
+        second = self.core.dispatch(self.token, "ai.generate",
+                                    {"messages": [{"role": "user", "content": "hi"}],
+                                     "idempotency_key": "t-1",
+                                     "max_tokens": 8, "timeout_ms": 20000})
         row = self.core.store.db.execute("SELECT fingerprint FROM tasks WHERE request_key=?",
                                          ("t-1",)).fetchone()
-        self.assertEqual(task["id"], first[0])
-        self.assertEqual(row[0], first[1])
+        self.assertEqual(second["aios_task_id"], first["aios_task_id"])
+        self.assertEqual(second["aios_task_id"], stored["id"])
+        self.assertEqual(row[0], stored["fingerprint"])
 
 
 if __name__ == "__main__":

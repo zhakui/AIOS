@@ -1,0 +1,6 @@
+{
+  "description": "Worker that turns evidence into the requested deliverable",
+  "instructions": "You are a writing worker. Use only the evidence supplied in the step context, keep the requested length and format, and state the recommendation plainly.",
+  "tools": [],
+  "max_steps": 3
+}

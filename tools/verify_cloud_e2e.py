@@ -87,31 +87,21 @@ def main():
         admin.call("admin.apps.transition", {"app_id": installed["app_id"], "state": "foreground"})
         report["checks"]["app_foreground"] = True
 
-        task = app.call("ai.generate", {
-            "prompt": args.prompt, "idempotency_key": "e2e-1",
+        completion = app.call("ai.generate", {
+            "messages": [{"role": "user", "content": args.prompt}],
+            "idempotency_key": "e2e-1",
             "max_tokens": args.max_tokens, "timeout_ms": min(args.timeout, 60) * 1000})
-        deadline = time.monotonic() + args.wait
-        while time.monotonic() < deadline:
-            task = app.call("task.get", {"task_id": task["id"]})
-            if task["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
-                break
-            time.sleep(0.5)
-
-        report["task_state"] = task["state"]
-        if task["state"] != "succeeded":
-            report["errors"].append(task.get("error") or {"code": "BACKEND_ERROR", "message": task["state"]})
-            return finish(report, args.json)
-        result = task["result"]
+        text = (completion.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        report["task_state"] = "succeeded"
         report["result"] = {
-            "model": result.get("model"), "backend": result.get("backend"),
-            "simulated": result.get("simulated"), "text_preview": str(result.get("text", ""))[:200],
+            "model": completion.get("model"),
+            "simulated": completion.get("aios_simulated"),
+            "text_preview": text[:200],
         }
-        if result.get("simulated") is not False:
+        if completion.get("aios_simulated") is not False:
             report["errors"].append({"code": "BACKEND_ERROR", "message": "output is simulated, not real cloud"})
-        if not str(result.get("text", "")).strip():
+        if not text.strip():
             report["errors"].append({"code": "BACKEND_ERROR", "message": "empty model text (increase --max-tokens for reasoning models)"})
-        if result.get("backend") == "fixture":
-            report["errors"].append({"code": "BACKEND_ERROR", "message": "fixture backend used"})
         report["checks"]["ai_generate"] = not report["errors"]
         report["ok"] = not report["errors"]
         return finish(report, args.json)

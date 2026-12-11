@@ -92,7 +92,10 @@ def main():
                 time.sleep(0.5)
         if not result or not result.get("success"):
             raise RuntimeError("Android demo failed: " + json.dumps(result))
-        if result["android_sdk"] != 34 or result["package"] != PACKAGE or result["task"]["state"] != "succeeded":
+        completion = result.get("completion") or {}
+        if (result["android_sdk"] != 34 or result["package"] != PACKAGE
+                or completion.get("object") != "chat.completion"
+                or not completion.get("choices")):
             raise RuntimeError("unexpected Android acceptance result")
         if source_manifest["runtime"]["android"]["version_code"] >= 2 and not all(result.get("platform_services", {}).get(name) for name in ("memory", "knowledge", "rag", "tool_registry", "tool_invoke", "skill", "session")):
             raise RuntimeError("independent platform SDK services were not all verified")

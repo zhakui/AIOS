@@ -22,6 +22,15 @@ from aios.infra.errors import AiosError, require
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_INFO = {"name": "aios", "version": "0.4.0"}
 
+def _generate_params(args):
+    """The OpenAI chat body, plus a fresh idempotency key for retry safety."""
+    params = {"messages": args.get("messages"),
+              "idempotency_key": f"mcp-{os.urandom(8).hex()}"}
+    if args.get("model"):
+        params["model"] = args["model"]
+    return params
+
+
 # The exposed surface. Fixed: new platform methods do not silently become MCP tools -
 # they are added here deliberately, with their own permission story.
 TOOLS = {
@@ -54,16 +63,13 @@ TOOLS = {
         "params": lambda args: {"signal": args.get("signal")},
     },
     "ai_generate": {
-        "description": "Start a generation task (task_id in the result), or poll one with task_id.",
+        "description": "Run a synchronous OpenAI-compatible chat completion; returns chat.completion.",
         "inputSchema": {"type": "object",
-                        "properties": {"prompt": {"type": "string"},
-                                       "task_id": {"type": "string",
-                                                   "description": "poll an existing task instead"}},
-                        "additionalProperties": False},
-        "method": "ai.generate",
-        "params": lambda args: (
-            {"task_id": args.get("task_id")} if args.get("task_id") else
-            {"prompt": args.get("prompt"), "idempotency_key": f"mcp-{os.urandom(8).hex()}"}),
+                        "properties": {"messages": {"type": "array",
+                                                    "items": {"type": "object"}},
+                                       "model": {"type": "string"}},
+                        "required": ["messages"], "additionalProperties": False},
+        "method": "ai.generate", "params": _generate_params,
     },
 }
 
@@ -115,11 +121,8 @@ class StdioSession:
                 name = params.get("name")
                 spec = TOOLS.get(name) if isinstance(name, str) else None
                 require(spec is not None, "METHOD_NOT_FOUND", f"unknown tool: {name}")
-                # ai_generate doubles as the task poll: task_id present means task.get,
-                # because "start a task" and "read a task" are different platform methods.
-                method_name = "task.get" if name == "ai_generate" and (params.get("arguments") or {}).get("task_id") \
-                    else spec["method"]
-                result = self.core.dispatch(self.token, method_name, spec["params"](params.get("arguments") or {}))
+                result = self.core.dispatch(self.token, spec["method"],
+                                            spec["params"](params.get("arguments") or {}))
                 self.write({"jsonrpc": "2.0", "id": request_id, "result": {
                     "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
                     "isError": False}})

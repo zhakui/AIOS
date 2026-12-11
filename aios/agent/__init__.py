@@ -13,7 +13,7 @@ single largest readability cost in the tree: to follow one agent you read `asset
     tools         the Callable registry and implementation resolution
     sessions      conversation state
 """
-from .definitions import agent, dag, dataset, team
+from .definitions import agent, dag, dataset, orchestrator, team
 from .prompts import PromptDocuments
 from .runs import Runs, TERMINAL
 from .runs.loop import event, guard, record_progress, terminate
@@ -21,6 +21,6 @@ from .skills import Skills
 from .tools import Tools
 from .workflow import WorkflowRoot, resolve
 
-__all__ = ["agent", "dag", "dataset", "team", "PromptDocuments", "Runs", "TERMINAL",
+__all__ = ["agent", "dag", "dataset", "orchestrator", "team", "PromptDocuments", "Runs", "TERMINAL",
            "event", "guard", "record_progress", "terminate", "Skills", "Tools",
            "WorkflowRoot", "resolve"]

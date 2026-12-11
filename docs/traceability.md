@@ -405,3 +405,42 @@ P2 明确未实施。
 | 需求 | ARC | DDS | 状态 | 计划代码位置 | 计划验证 |
 |---|---|---|---|---|---|
 | NFR-038 | ARC-030 | DDS-069 | 计划 P7 | `aios/hal` 延迟指标 | `tests/test_hardware_latency.py`（计划） |
+
+---
+
+## 自主编排批次（2026-10-28，DDS-078..081）
+
+**实现状态**：已实现（执行器、审批、链续跑、四语言 SDK 投影与示例）。以下测试名均
+已落地并通过。
+
+设计文档：`docs/design/orchestrator.md`；架构元素：ARC-031..033；决策：ADR-011。
+范围：`orchestrator` run kind、三处审批、链式续跑与四语言 SDK 投影。
+
+| 需求 | 架构元素 | 详细设计 | 状态 | 代码位置 | 验证 |
+|---|---|---|---|---|---|
+| SYS-055 | ARC-031/032/033 | DDS-078..081 | 已实现 | `aios/agent/runs/executors/orchestrator.py` | `tests/test_orchestrator.py` |
+| SFR-057 | ARC-031 | DDS-078 | 已实现 | `aios/agent/definitions.py`、`aios/services/bus.py` | `tests/test_orchestration_definitions.py::test_the_definition_is_closed` |
+| SFR-058 | ARC-031 | DDS-081 | 已实现 | `aios/agent/runs/executors/orchestrator.py::_validate_plan` | `tests/test_orchestrator.py::test_a_worker_outside_the_allowlist_is_refused` |
+| SFR-059 | ARC-032 | DDS-079 | 已实现 | `aios/policy/approvals.py`、`aios/agent/runs/engine.py` | `tests/test_governance.py::test_a_resume_cannot_release_an_unapproved_gate` |
+| SFR-060 | ARC-033 | DDS-080 | 已实现 | `aios/agent/runs/executors/orchestrator.py::_build_handoff`、`::_handoff_phase` | `tests/test_orchestrator.py::test_a_chain_hands_off_a_successor_root` |
+| NFR-045 | ARC-031 | DDS-078 | 已实现 | `aios/agent/runs/executors/orchestrator.py` | `tests/test_orchestrator.py::test_a_large_step_result_spills_to_an_artifact` |
+| NFR-046 | ARC-033 | DDS-080 | 已实现 | `aios/agent/runs/executors/orchestrator.py::_handoff_due`、`::_build_handoff` | `tests/test_orchestrator.py::test_the_chain_stops_at_its_limits` |
+| NFR-047 | ARC-032 | DDS-079 | 已实现 | `aios/policy/approvals.py`、`aios/control/admin.py` | `tests/test_governance.py::test_a_rejection_cancels_with_approval_rejected` |
+
+## OpenAI 兼容模型调用（2026-10-28）
+
+**实现状态**：已实现（2026-10-29）；以下测试已落地并通过。
+
+| 需求 | 架构元素 | 详细设计 | 状态 | 代码位置 | 测试 |
+| --- | --- | --- | --- | --- | --- |
+| SYS-056 | ARC-034、ARC-035、ARC-036 | DDS-082..086 | 已实现 | `aios/interface/openai.py`、`aios/models/chat.py` | `tests/test_openai_compat.py`、`tests/test_openai_generate_rpc.py` |
+| SFR-061 | ARC-034 | DDS-082 | 已实现 | `aios/interface/openai.py` | `tests/test_openai_compat.py` |
+| SFR-062 | ARC-035 | DDS-083 | 已实现 | `aios/control/router/ai.py`、`aios/control/core.py` | `tests/test_openai_generate_rpc.py` |
+| SFR-063 | ARC-036 | DDS-085 | 已实现 | `aios/models/backends.py` | `tests/test_openai_chat_model.py` |
+| SFR-064 | ARC-036 | DDS-084、DDS-085 | 已实现 | `aios/models/chat.py` | `tests/test_openai_chat_model.py` |
+| SFR-065 | ARC-036 | DDS-085 | 已实现 | `aios/models/backends.py` | `tests/test_openai_chat_model.py` |
+| SFR-066 | ARC-036 | DDS-084 | 已实现 | `aios/models/chat.py` | `tests/test_openai_chat_model.py` |
+| NFR-048 | ARC-034 | DDS-082 | 已实现 | `aios/interface/openai.py` | `tests/test_openai_compat.py` |
+| NFR-049 | ARC-035 | DDS-083 | 已实现 | `aios/control/core.py` | `tests/test_openai_generate_rpc.py` |
+| NFR-050 | ARC-034 | DDS-082、DDS-086 | 已实现 | `aios/interface/openai.py` | `tests/test_openai_sdk.py` |
+| NFR-051 | ARC-036 | DDS-085 | 已实现 | `aios/models/chat.py` | `tests/test_openai_chat_model.py` |

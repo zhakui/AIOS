@@ -39,7 +39,8 @@ RUN_KIND_PERMISSIONS = {
     "model": "ai.generate", "embedding": "ai.embed", "tool": "tool.invoke",
     "retrieve": "rag.read", "rag": "rag.read", "index": "knowledge.write",
     "skill": "skill.run", "agent": "agent.run", "workflow": "workflow.execute",
-    "team": "team.run", "evaluation": "evaluation.run", "value": None,
+    "team": "team.run", "orchestrator": "orchestrator.run",
+    "evaluation": "evaluation.run", "value": None,
     "wait": "workflow.execute", "ingest": "knowledge.write", "mcp": "mcp.call",
     "memory_extract": "memory.write",
 }
@@ -61,8 +62,8 @@ METHODS = [
     method("resource.release", "resource", ("lease_id",), "releases one of the caller's own leases", "03"),
 
     # --- model calls and their tasks ---
-    method("ai.generate", "ai.generate", ("prompt", "idempotency_key"),
-           "consumes inference budget; creates a persistent task"),
+    method("ai.generate", "ai.generate", ("messages",),
+           "synchronous OpenAI-compatible chat completion; consumes inference budget"),
     method("ai.embed", "ai.embed", ("input", "idempotency_key"),
            "consumes inference budget; creates a persistent task", "05"),
     method("task.get", "ai.generate", ("task_id",), "reading an old task needs its original operation permission"),
@@ -266,6 +267,8 @@ METHODS = [
            "runs a multi-agent role DAG under one parent budget", "06"),
     method("team.send", "team.run", ("run_id", "content"), "posts a message into a team run", "06"),
     method("team.messages", "team.read", ("run_id",), NONE, "06"),
+    method("orchestrator.run", "orchestrator.run", ("definition", "input", "idempotency_key"),
+           "runs planner/worker/reviewer agents with per-step review and approval gates", "06"),
 
     method("workflow.register", "workflow.register", ("name", "definition"), "registers a DAG workflow", "06"),
     method("workflow.list", "workflow.read", (), NONE, "06"),

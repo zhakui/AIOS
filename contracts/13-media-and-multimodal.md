@@ -83,12 +83,21 @@ blob 计入 `state_budget`（`policy/rules.py`）与 `resources.media.quota_byte
 
 ---
 
-## 4. 多模态生成（`ai.generate` 的 `media` 字段）
+## 4. 多模态生成（`ai.generate`）
 
-### 4.1 参数
+多模态有两条入口，字节都不经过客户端二次解析：
+
+1. **AIOS 扩展 `media`**：引用平台已存储的 blob（`media_id`）。
+2. **OpenAI content parts**：请求 `messages[].content` 直接携带
+   `data:image/*;base64,...`。
+
+两条入口最终都变成相同的 OpenAI content-parts 线格式。
+
+### 4.1 `media` 扩展字段
 
 ```json
-{"prompt": "描述这张图", "media": ["media.abc..."], "max_tokens": 256}
+{"messages": [{"role": "user", "content": "描述这张图"}],
+ "media": ["media.abc..."], "max_tokens": 256}
 ```
 
 | 约束 | 值 | 错误码 |
@@ -99,17 +108,25 @@ blob 计入 `state_budget`（`policy/rules.py`）与 `resources.media.quota_byte
 | 模型 profile 须声明 `vision` 能力 | — | `NOT_SUPPORTED` |
 | blob 须属于调用方 installation | — | `NOT_FOUND` |
 
-### 4.2 线格式
-
-平台把 `media` 解析为 OpenAI 兼容的 content-parts，挂到**最后一个 user 轮次**：
+### 4.2 OpenAI content parts
 
 ```json
-[{"type": "text", "text": "描述这张图"},
- {"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}]
+{"messages": [{"role": "user", "content": [
+  {"type": "text", "text": "描述这张图"},
+  {"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}]}]}
 ```
 
-带 media 的调用走 `generate_messages`；纯文本仍走单 prompt 的 `generate`，
-**不改变原有线格式**（`ai_runtime.py::_execute` 按 content 是否为 list 分支）。
+| 约束 | 值 | 错误码 |
+| --- | --- | --- |
+| 图片数量 | ≤8 | `QUOTA_EXCEEDED` |
+| 单张 data URL | ≤4 MiB | `QUOTA_EXCEEDED` |
+| 单次图片总字节 | ≤8 MiB | `QUOTA_EXCEEDED` |
+| MIME | 仅 `image/*` | `INVALID_ARGUMENT` |
+| URL 形态 | 仅 data URL；不接受 http(s) | `INVALID_ARGUMENT` |
+| 模型 profile 须声明 `vision` 能力 | — | `NOT_SUPPORTED` |
+
+平台**不抓取**远程 URL；图片直接内联到后端请求。带图片的调用走
+`generate_messages`，纯文本仍可走单 prompt 的 `generate`。
 
 ### 4.3 失败关闭
 
@@ -119,9 +136,10 @@ blob 计入 `state_budget`（`policy/rules.py`）与 `resources.media.quota_byte
 
 ### 4.4 不进会话与指纹的字节
 
-content-parts 只在本次模型请求内存在：它们不进会话历史，也不进幂等指纹
-（指纹含 `media_id` 列表）。字节本身已有 digest 且受配额约束，再存一份只会
-double 计数 `state_bytes`。陈旧捕获的判定发生在解析时刻（§3），与历史无关。
+content-parts 只在本次模型请求内存在，不进会话历史。幂等指纹也不含原始字节：
+`media` 路径记录 `media_id` 列表；内联 `image_url` 路径只把每张图的 SHA-256 摘要
+放进指纹，足以区分两幅不同的图，又不会把数 MB base64 复制进任务表（原始
+base64 只受请求体与图片配额约束）。陈旧捕获的判定发生在解析时刻（§3），与历史无关。
 
 ---
 

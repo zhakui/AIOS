@@ -57,6 +57,7 @@ service!(Skills, "skill", {register=>"register", list=>"list", get=>"get", catal
 service!(Agents, "agent", {register=>"register", list=>"list", get=>"get", share=>"share", revoke=>"revoke"}, {run=>"run"});
 service!(Teams, "team", {register=>"register", list=>"list", get=>"get", share=>"share", revoke=>"revoke", send=>"send", messages=>"messages"}, {run=>"run"});
 service!(Workflows, "workflow", {register=>"register", list=>"list", get=>"definition", share=>"share", revoke=>"revoke"}, {run=>"run"});
+service!(Orchestrators, "orchestrator", {}, {run=>"run"});
 service!(Sessions, "session", {create=>"create", list=>"list", get=>"get", attach=>"attach", detach=>"detach", compact=>"compact", fork=>"fork", suspend=>"suspend", resume=>"resume", close=>"close"}, {});
 service!(Mcp, "mcp", {servers=>"servers", close=>"close"}, {discover=>"discover", request=>"request"});
 service!(Context, "context", {build=>"build"}, {});
@@ -89,7 +90,8 @@ service!(Motion, "motion", {snapshot=>"snapshot", subscribe=>"subscribe", unsubs
 service!(Streams, "stream", {stats=>"stats"}, {});
 service!(Resources, "resource", {acquire=>"acquire", renew=>"renew", release=>"release"}, {});
 service!(Objects, "object", {search=>"search", derive=>"derive", vector_search=>"vector_search"}, {index=>"index"});
-service!(Ai, "ai", {}, {generate=>"generate", embed=>"embed"});
+// `generate` is synchronous now; only `embed` still returns a Run.
+service!(Ai, "ai", {generate=>"generate"}, {embed=>"embed"});
 service!(Tasks, "task", {get=>"get", cancel=>"cancel", forget=>"forget"}, {});
 service!(Storage, "storage", {}, {put=>"put", get=>"get", delete=>"delete"});
 service!(Events, "events", {poll=>"poll"}, {});

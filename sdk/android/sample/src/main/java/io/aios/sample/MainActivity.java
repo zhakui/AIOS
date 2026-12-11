@@ -8,8 +8,8 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import io.aios.sdk.AiosClient;
+import org.json.JSONArray;
 import org.json.JSONObject;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -43,20 +43,15 @@ public final class MainActivity extends Activity {
                     JSONObject self = new JSONObject(client.call("app.self", "{}")).getJSONObject("result");
                     if (!"foreground".equals(self.getString("state"))) client.transition("foreground");
                     String energy = client.vehicleRead("vehicle.energy.battery_percent");
-                    JSONObject task = new JSONObject(client.generate("Explain this battery reading: " + energy,
-                            UUID.randomUUID().toString())).getJSONObject("result");
-                    String id = task.getString("id");
-                    long deadline = System.nanoTime() + 65000000000L;
-                    while ("queued".equals(task.getString("state")) || "running".equals(task.getString("state"))) {
-                        if (System.nanoTime() >= deadline || Thread.currentThread().isInterrupted()) {
-                            client.cancel(id);
-                            throw new java.io.IOException("Task wait cancelled");
-                        }
-                        Thread.sleep(100);
-                        task = new JSONObject(client.task(id)).getJSONObject("result");
-                    }
-                    String result = task.toString(2);
-                    runOnUiThread(() -> output.setText(result));
+                    JSONObject request = new JSONObject();
+                    request.put("messages", new JSONArray().put(new JSONObject()
+                            .put("role", "user")
+                            .put("content", "Explain this battery reading: " + energy)));
+                    JSONObject completion = new JSONObject(client.generate(request.toString()))
+                            .getJSONObject("result");
+                    String answer = completion.getJSONArray("choices").getJSONObject(0)
+                            .getJSONObject("message").optString("content");
+                    runOnUiThread(() -> output.setText(answer));
                 } catch (Exception error) {
                     String message = error instanceof AiosClient.RpcException
                             ? ((AiosClient.RpcException)error).responseJson : error.toString();

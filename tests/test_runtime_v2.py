@@ -41,8 +41,11 @@ class RuntimeV2Tests(unittest.TestCase):
     def test_multi_turn_session_history_survives_restart(self):
         session = self.call("session.create", seat="front_passenger", device="rear-screen")
         for i in range(2):
-            task = self.call("ai.generate", prompt="turn " + str(i), session_id=session["id"], idempotency_key="turn-" + str(i))
-            result = self.wait(task["id"])
+            completion = self.call("ai.generate",
+                                   messages=[{"role": "user", "content": "turn " + str(i)}],
+                                   session_id=session["id"],
+                                   idempotency_key="turn-" + str(i))
+            result = self.wait(completion["aios_task_id"])
             self.assertEqual(result["state"], "succeeded")
             self.assertEqual(result["result"]["usage"]["conversation_messages"], 1 + i * 2)
         self.core.close()
@@ -65,20 +68,25 @@ untime.active,
         suite fail intermittently rather than deterministically.
         """
         for i in range(6):
-            task = self.call("ai.generate", prompt="slot-" + str(i),
-                             idempotency_key="slot-" + str(i))
-            result = self.wait(task["id"])
+            completion = self.call("ai.generate",
+                                   messages=[{"role": "user", "content": "slot-" + str(i)}],
+                                   idempotency_key="slot-" + str(i))
+            task_id = completion["aios_task_id"]
+            result = self.wait(task_id)
             self.assertEqual(result["state"], "succeeded")
             # Observed terminal state and a free slot, checked in the same breath: this is
             # the pair that has to agree.
-            self.assertNotIn(task["id"], self.core.runtime.active)
+            self.assertNotIn(task_id, self.core.runtime.active)
 
     def test_cancelled_session_turn_is_not_committed(self):
         backend = BlockingBackend()
         backend.generate_messages = lambda messages, max_tokens, timeout: backend.generate(messages[-1]["content"], max_tokens, timeout)
         self.core.runtime.backend = backend
         session = self.call("session.create")
-        task = self.call("ai.generate", prompt="cancel me", session_id=session["id"], idempotency_key="cancel-session")
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": [{"role": "user", "content": "cancel me"}],
+                         "session_id": session["id"],
+                         "idempotency_key": "cancel-session"})
         self.assertTrue(backend.entered.wait(1))
         self.call("task.cancel", task_id=task["id"])
         backend.release.set()
@@ -90,14 +98,19 @@ untime.active,
     def test_output_schema_rejects_invalid_model_output(self):
         class Backend:
             name = "schema-test"
-            def generate(self, prompt, max_tokens, timeout):
+            capabilities = frozenset({"generation", "structured_output"})
+
+            def generate_messages(self, messages, max_tokens=None, timeout=60.0,
+                                  reasoning_effort=None, sampling=None,
+                                  response_format=None):
                 return {"text": '{"temperature": 99}'}
         self.core.runtime.backend = Backend()
         schema = {"type": "object", "properties": {"temperature": {"type": "number", "minimum": 16, "maximum": 30}}, "required": ["temperature"]}
-        task = self.call("ai.generate", prompt="set temperature", output_schema=schema, idempotency_key="schema")
-        result = self.wait(task["id"])
-        self.assertEqual(result["state"], "failed")
-        self.assertEqual(result["error"]["code"], "SCHEMA_MISMATCH")
+        with self.assertRaises(AiosError) as caught:
+            self.call("ai.generate",
+                      messages=[{"role": "user", "content": "set temperature"}],
+                      output_schema=schema, idempotency_key="schema")
+        self.assertEqual(caught.exception.code, "SCHEMA_MISMATCH")
 
     def test_workflow_checkpoint_resumes_after_restart_without_replaying_completed_step(self):
         """A paused run resumes where it stopped and never re-runs a finished node.
@@ -179,17 +192,24 @@ untime.active,
         self.assertFalse(any(e["type"] == "vehicle.signal" for e in self.call("events.poll")["events"]))
 
     def test_unknown_model_parameters_are_rejected_not_silently_dropped(self):
-        # A caller sending `messages`/`images` used to get a successful run whose payload
-        # was discarded, which is data loss that looks like success.
-        for extra in ({"messages": [{"role": "user", "content": "hi"}]},
-                      {"images": ["data:image/png;base64,AAAA"]},
-                      {"body": {"x": 1}}):
+        # A caller sending an unsupported field used to get a successful run whose
+        # payload was discarded, which is data loss that looks like success. `prompt`
+        # itself is now one of those fields: the public surface is `messages`.
+        for request in ({"prompt": "hello"},
+                        {"images": ["data:image/png;base64,AAAA"]},
+                        {"body": {"x": 1}},
+                        {"presence_penalty": 0.5}):
+            params = {"messages": [{"role": "user", "content": "hi"}],
+                      "idempotency_key": "k", **request}
             with self.assertRaises(AiosError) as caught:
-                self.call("ai.generate", prompt="hello", idempotency_key="k", **extra)
+                self.call("ai.generate", **params)
             self.assertEqual(caught.exception.code, "UNSUPPORTED_FIELD")
 
     def test_streamed_deltas_match_result_and_follow_revoked_grants(self):
-        task = self.call("ai.generate", prompt="stream this response in several chunks", stream=True, idempotency_key="stream")
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": [{"role": "user",
+                                       "content": "stream this response in several chunks"}],
+                         "stream": True, "idempotency_key": "stream"})
         result = self.wait(task["id"])
         events = self.call("events.poll")["events"]
         deltas = [event["data"]["text"] for event in events if event["type"] == "task.delta" and event["data"]["task_id"] == task["id"]]
@@ -201,8 +221,40 @@ untime.active,
     def test_foreground_background_change_preserves_inflight_work(self):
         backend = BlockingBackend()
         self.core.runtime.backend = backend
-        task = self.call("ai.generate", prompt="continue", idempotency_key="background")
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": [{"role": "user", "content": "continue"}],
+                         "idempotency_key": "background"})
         self.assertTrue(backend.entered.wait(1))
         self.call("app.transition", state="background")
         backend.release.set()
         self.assertEqual(self.wait(task["id"])["state"], "succeeded")
+
+    def test_a_task_finishing_between_the_two_reads_does_not_break_the_deadline(self):
+        """The scheduler asks for the next deadline every pass, beside live workers.
+
+        `next_deadline` used to test `if not self.active` and then iterate the values a
+        second time. A worker finishing in between emptied the dict, and `min([])` raised
+        inside the scheduler pass - logged as a platform failure for what is ordinary
+        completion. The deadlines are now read once and the empty case is decided from
+        that one read.
+        """
+        runtime = self.core.runtime
+
+        class Vanishing(dict):
+            """Yields its entries once, then nothing - the race, made certain."""
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.reads = 0
+
+            def values(self):
+                self.reads += 1
+                return super().values() if self.reads == 1 else iter(())
+
+        runtime.active = Vanishing({"task.x": {"deadline": time.monotonic() + 5}})
+        self.assertGreaterEqual(runtime.next_deadline(), 0)
+        self.assertEqual(runtime.active.reads, 1,
+                         "the deadline must be computed from a single read of active")
+
+        runtime.active = {}
+        self.assertIsNone(runtime.next_deadline())

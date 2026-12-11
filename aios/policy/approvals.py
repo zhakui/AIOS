@@ -8,6 +8,7 @@ survives credential rotation.
 from request parameters - a decision that took its identity from the request would be
 self-attributable. Statements live in `infra.database.repos`.
 """
+import hashlib
 import json
 
 from ..infra.database import repos
@@ -28,11 +29,18 @@ class Approvals:
                                              default=str)[:200])
 
     def request(self, run, subject, reason, payload=None):
-        """Open a gate. Idempotent per (run_id, subject) so a resumed loop cannot stack gates."""
-        existing = repos.pending_approval_for(self.store, run["id"], subject)
+        """Open a gate. Idempotent per (run_id, subject) so a resumed loop cannot stack gates.
+
+        The id hashes the whole subject. Prefixing with the method name alone gave every
+        gate of one run the same primary key, so a replanned plan gate or a retried step
+        gate collided with the first one - and pending-only dedupe made the collision
+        reachable even for a repeated identical request.
+        """
+        existing = repos.approval_for(self.store, run["id"], subject)
         if existing is not None:
             return self._view(existing)
-        approval_id = "appr." + run["id"] + "." + subject.split(":", 1)[0][:24]
+        approval_id = "appr." + run["id"] + "." + hashlib.sha256(
+            subject.encode("utf-8")).hexdigest()[:24]
         repos.insert_approval(self.store, approval_id, run["id"], run["root_id"], run["owner"],
                               subject, reason, encode(payload or {}), repos.now())
         return self.get(approval_id)

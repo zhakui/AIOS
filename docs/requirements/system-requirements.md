@@ -583,3 +583,61 @@ P2（结果卡片、MCP OAuth/sampling、动态 Team、具体生态工具、向�
   - C/Rust/Java 实际编译；parity 测试不再只做文本匹配
   - 不破坏现有通用 `call`/`rpc` 入口
 - **优先级**：必须
+
+## 批次说明：自主编排（Orchestrator，2026-10-28）
+
+现状：Agent 已有 ReAct（`strategy=react`）与单 run 内的 Plan-and-Execute
+（`strategy=plan_execute`），Team 角色图只能静态声明、没有步骤级反思，也没有
+跨 run 的持续循环。用户要求的融合形态是：**Planner 出大纲、Worker 在每一步内部走
+ReAct、Reviewer 在每步与终稿后反思、拒绝则重试或重规划**，最外层由**自主循环**
+不断推进，并受总预算、总时限与人工审批点约束。
+
+本批新增独立 run kind `orchestrator`。编排器自身不调用模型，只校验、落盘、开闸门与
+提交子 run；Planner / Worker / Reviewer 都是已注册的 Agent 资产，各自占用独立子 run。
+
+### SYS-055 系统需求：Agent 系统必须能以独立角色自主循环执行并可受控停止
+- **来源**：现有 ReAct / Plan-and-Execute 都是单 run 内的提示词阶段，Team 无步骤级
+  反思与续跑；没有一种形态能让多个已注册 Agent 以 Planner/Worker/Reviewer 分工持续工作
+- **描述**：平台必须提供 `orchestrator` 运行类型：Planner 产出线性计划，Worker 逐步
+  以 ReAct 执行，Reviewer 对每步与终稿给出 pass/revise/replan；编排器按计划顺序提交
+  子 run，在计划、每步与终稿三处可配置人工审批，并在预算或时限耗尽前自动续跑后继
+  root run；整条链可随时取消并停止
+- **验收要点**：
+  - Planner / Worker / Reviewer 都是注册 Agent，各自独立 run；Worker 内部完整 ReAct；
+    编排器自身零模型调用
+  - Planner 只能在编排定义显式声明的 Worker allowlist 内选择；Planner 与 Reviewer
+    必须无工具
+  - 计划、每步、终稿三处审批可分别启用；审批身份只来自管理员凭据；拒绝以
+    `APPROVAL_REJECTED` 结束且可审计；应用不能用自己的 RPC 释放待批闸门
+  - 近预算/时限阈值时可自动续跑后继 root；后继不继承父子关系与会话；链有 root 数、
+    总时长与递减预算上限
+  - 嵌套编排、`session_id` 与 `schedule.create` 首期一律显式拒绝，不静默降级
+- **优先级**：必须
+
+## 批次说明：OpenAI 兼容模型调用（2026-10-28）
+
+现状：`ai.generate` 是 AIOS 自有 RPC 信封下的异步任务接口，返回 task 描述符，客户端
+用 `task.get` 轮询、用 `/v1/stream` 取增量。OpenAI 客户端只会请求
+`POST /v1/chat/completions`，因此任何只改参数名、不提供该端点的方案都无法让标准
+OpenAI SDK 直连。
+
+本批把模型文本生成切换为 OpenAI Chat Completions 线协议：新增 HTTP 端点，
+`ai.generate` RPC 改为同一请求/响应形状并同步返回；内部 run 引擎仍使用异步 task，
+不受影响。
+
+### SYS-056 系统需求：OpenAI 兼容客户端必须能直接调用模型生成
+- **来源**：2026-10-28 用户要求「ai.generate 接口修改为与 OpenAI 兼容」，并确认
+  验收标准为 OpenAI SDK 可仅改 `base_url` 与凭据直连
+- **描述**：平台必须提供 OpenAI Chat Completions 线协议入口，支持同步与 SSE 流式
+  文本生成、采样参数、结构化输出、客户端侧工具调用与图片 content-parts；`ai.generate`
+  RPC 返回同一形状，不再返回 task 描述符
+- **验收要点**：
+  - `openai` Python SDK 2.x 的 `client.chat.completions.create` 非流式与
+    `stream=True` 均成功，分别得到 `chat.completion` 与 `chat.completion.chunk` +
+    `[DONE]`
+  - 未知/不支持参数返回 OpenAI 形状错误与 `unsupported_parameter`，不静默丢弃
+  - 工具调用以 `tool_calls` 返回给调用方，平台不执行请求声明的工具；图片只接受
+    data URL
+  - 身份只来自 Bearer 凭据；管理员凭据不能调用应用生成入口
+  - 同步实现对并发调用无死锁，且不因等待模型而长期占用平台唯一数据库锁
+- **优先级**：必须

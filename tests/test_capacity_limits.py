@@ -91,11 +91,13 @@ class BusySlotTests(unittest.TestCase):
         self.core.dispatch(self.token, "app.transition", {"state": "foreground"})
 
     def test_a_busy_slot_is_a_wait_and_not_a_verdict(self):
-        first = self.core.dispatch(self.token, "ai.generate",
-                                   {"prompt": "one", "idempotency_key": "one"})
+        _app, first = self.core.submit_chat(
+            self.token, {"messages": [{"role": "user", "content": "one"}],
+                         "idempotency_key": "one"})
         with self.assertRaises(AiosError) as caught:
-            self.core.dispatch(self.token, "ai.generate",
-                               {"prompt": "two", "idempotency_key": "two"})
+            self.core.submit_chat(
+                self.token, {"messages": [{"role": "user", "content": "two"}],
+                             "idempotency_key": "two"})
         self.assertEqual(caught.exception.code, "RESOURCE_BUSY",
                          "a busy slot clears by itself; a quota code would tell the "
                          "caller to give up on work that becomes possible a moment later")

@@ -72,7 +72,45 @@ RULES = (
 )
 
 
-def schema_for_param(name):
+# Method-specific schemas. The name heuristic cannot know that `ai.generate`'s
+# `temperature` is a sampling knob (0..2) rather than the cabin's 16..30, or that its
+# `messages` is a list of objects. The override wins over `schema_for_param` for the
+# named method only; everything else keeps the closed heuristic.
+METHOD_SCHEMAS = {
+    "ai.generate": {
+        "messages": {"type": "array", "minItems": 1, "maxItems": 128,
+                     "items": {"type": "object"}},
+        "model": {"type": "string", "minLength": 1, "maxLength": 128},
+        "model_profile": {"type": "string", "minLength": 1, "maxLength": 128},
+        "max_tokens": {"type": "integer", "minimum": 1},
+        "max_completion_tokens": {"type": "integer", "minimum": 1},
+        "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+        "top_p": {"type": "number", "minimum": 0, "maximum": 1},
+        "stop": {"oneOf": [{"type": "string"}, {"type": "array",
+                                                "maxItems": 4,
+                                                "items": {"type": "string"}}]},
+        "seed": {"type": "integer"},
+        "reasoning_effort": {"type": "string", "enum": ["low", "medium", "high"]},
+        "response_format": {"type": "object"},
+        "output_schema": {"type": "object"},
+        "tools": {"type": "array", "maxItems": 64, "items": {"type": "object"}},
+        "tool_choice": {},
+        "parallel_tool_calls": {"type": "boolean"},
+        "stream": {"type": "boolean"},
+        "stream_options": {"type": "object"},
+        "session_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "media": {"type": "array", "minItems": 1, "maxItems": 8,
+                  "items": {"type": "string"}},
+        "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128},
+        "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000},
+    },
+}
+
+
+def schema_for_param(name, method=None):
+    override = METHOD_SCHEMAS.get(method or "", {})
+    if name in override:
+        return dict(override[name])
     for suffix, schema in RULES:
         if name == suffix or name.endswith(suffix):
             return dict(schema)
@@ -92,7 +130,12 @@ def build_idl(methods=None):
         params = entry["params"]
         properties = {}
         for param in params:
-            properties[param] = schema_for_param(param)
+            properties[param] = schema_for_param(param, name)
+        # Method overrides may also describe accepted *optional* fields. They are
+        # advertised as properties but never as required: the catalog tuple remains the
+        # single source for "must be present".
+        for param, schema in METHOD_SCHEMAS.get(name, {}).items():
+            properties.setdefault(param, dict(schema))
         # 'idempotency_key' style params are the ones marked required by convention:
         # the catalog tuple is the required list (contracts/02: params are the required
         # argument names; optional ones are documented in the contract text).

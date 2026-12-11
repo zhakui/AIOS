@@ -612,3 +612,159 @@
   投影、`tests/test_hardware_routes.py`);P4 已实现(`aios/control/streams.py`、
   `/v1/hardware/stream`、`aios/hal/protocol.py`、`tests/test_hardware_stream.py`、
   `tests/test_external_provider.py`)。P5 起按设计文档任务计划实施
+
+### 自主编排（Orchestrator，2026-10-28）
+
+**实现状态**：批次 1–4 已实现（定义/入口、审批闸门、执行器与链续跑、四语言 SDK
+投影与示例）。
+
+### ARC-031 架构元素:编排器执行器与线性计划
+- **覆盖需求**:SYS-055、SFR-057、SFR-058、NFR-045
+- **职责**:新增 `orchestrator` run kind。Planner、Worker、Reviewer 是独立注册 Agent,
+  各自以普通子 run 执行;编排器自身不调用模型、不持有工具,只解析结构化输出、校验、
+  落盘、打开闸门与提交子 run。计划是**线性步骤表**而非 DAG,一次只跑一个子 run
+- **分层落点**:
+  - `aios/agent/definitions.py`:编排定义校验(字段封闭、allowlist、无工具角色、
+    chain 完整性、64 KiB 上限)
+  - `aios/agent/runs/executors/orchestrator.py`:状态机 `plan / plan_gate / step /
+    review / step_gate / synthesize / final_review / final_gate / handoff / done`,
+    每 tick 一个动作
+  - `aios/agent/runs/router.py`、`aios/agent/runs/executors/__init__.py`:分发与导出
+  - `aios/services/bus.py`:内联 `orchestrator.run` 入口,解析并校验被引用的 Agent,
+    拒绝 session / orchestrator_id
+  - `aios/agent/runs/engine.py`:结构、预算下界与链初始化的主检查点
+- **接口**:
+  - 子 run 经既有 `Router._children(..., tolerate=True)` 提交,失败作为数据进入重试/
+    重规划,而非 `CHILD_FAILED`
+  - 子 run 的 authority 来自 `orchestrator_role` 收窄后的 grants;每个子 Agent 再走
+    自己的 `role_for` 取交集
+  - 计划/评审输出有严格 schema 与一次 repair;`plan`、`results`、`issues`、`attempts`
+    落 `checkpoint["orchestration"]`,大文本溢写 artifact
+  - 事件:`orchestrator.planned`、`orchestrator.plan_revised`、`orchestrator.step`、
+    `orchestrator.reviewed`、`orchestrator.awaiting_approval`、
+    `orchestrator.decided`、`orchestrator.handoff`
+- **异常处理**:
+  - 定义非法 / allowlist 违规 / 最坏子 run 数超出 `child_runs` → 提交期 `INVALID_ARGUMENT`
+  - Planner/Reviewer 带工具、嵌套编排、`session_id`、`orchestrator_id` → `NOT_SUPPORTED`
+    或 `INVALID_ARGUMENT`,不静默忽略
+  - 计划连续非法:无任何结果 → `PLAN_FAILED`;已有结果 → 以部分结果降级收尾
+  - 单步尝试耗尽 → 重规划;重规划耗尽且已有结果 → `degraded`;无结果 → `PLAN_FAILED`
+- **非功能落点**:可靠性(每 tick 单动作、检查点 ≤512 KiB)、成本(最坏子 run 数在入口
+  一次算清)、可维护性(角色仍是既有 Agent,不引入第二套提示词运行时)
+- **取舍**:不做动态 Agent 创建、不做 orchestrator 资产注册、不做 DAG 依赖语义;
+  需要并行/依赖图仍用 `team` 或 `workflow`
+
+### ARC-032 架构元素:静止点审批闸门
+- **覆盖需求**:SYS-055、SFR-059、NFR-047
+- **职责**:把编排的三处人工审批统一到既有 `Approvals` / `waiting_approval` 机制,
+  并修复两个既有缺陷:审批 ID 主键冲突、应用可用 `run.resume` 绕过待批闸门
+- **接口**:
+  - 闸门 subject:`orchestrator.plan:r{revision}`、
+    `orchestrator.step:r{revision}:s{id}:a{attempt}`、`orchestrator.final:r{revision}`
+  - 审批 ID:`appr.<run_id>.<sha256(subject)[:24]>`;`(run_id, subject)` 任意状态幂等
+  - 执行器把闸门 id 同时写入 `checkpoint["orchestration"]["gates"][phase]` 与
+    `checkpoint["approval"]`,再 `save(..., "waiting_approval")`;恢复后读
+    `gates[phase]` 的最终状态
+  - `Runs.resume` 只要 checkpoint 带 `approval` 就要求该闸门已批准;`pause` 拒绝
+    `waiting_approval`;`suspend_owner` 跳过 `waiting_approval`
+  - `admin.approvals.decide` 拒绝时以 `APPROVAL_REJECTED` 取消
+- **异常处理**:
+  - 闸门不存在 `NOT_FOUND`;已决策再决策 `INVALID_STATE`;应用令牌审批 `PERMISSION_DENIED`
+  - 凭据轮换后释放仍按 `Runs.context()` 校验,审批不替代身份
+  - 拒绝后管理员取消运行;执行器不会再被调度
+- **非功能落点**:安全(应用无法自批或绕过)、可审计(决策人/角色/时间/note 保留)、
+  幂等(同 subject 不产生第二行)
+- **取舍**:闸门只在静止点打开,因此不存在"子 run 在途时被放行"的竞态;策略上不为
+  审批增加新的 RPC,复用既有三个管理员方法
+
+### ARC-033 架构元素:链式自主续跑
+- **覆盖需求**:SYS-055、SFR-060、NFR-046
+- **职责**:在单 run 时限内无法完成时,把剩余工作交给**后继 root run**,形成有上限、
+  预算单调递减的自主循环;后继以 `history` 预置已完成步骤并重新规划剩余工作,而不是
+  重跑整张计划或沿用前驱的计划
+- **接口**:
+  - `chain`:`{chain_id, index, max_runs, deadline_at, budget_cap, spent, replans,
+    steps_done, history, definition_digest}`;`chain_id` 由平台生成
+  - 触发:`should_degrade(row)` 或剩余 deadline <60 s,且 `index+1 < max_runs`、
+    `now < deadline_at`、剩余 `child_runs` >0
+  - 交接:组装后继请求 → 完整写入 `checkpoint["orchestration"]["handoff"]` 并
+    `save()` → 以固定幂等键 `orchestrator:<chain_id>:<index>` 提交 → 前驱 `finish`
+    为 `continued:true`
+  - 预算:`budget[k] = max(1, budget_cap[k] - spent[k])`;`timeout_ms` 取剩余时间与
+    清单上限的较小者;后继定义摘要不一致 → `CONFLICT`
+  - 记忆:`capture_run` 对 `continued` 的根 run 提前返回
+- **异常处理**:
+  - 重复提交由固定幂等键收敛;崩溃后按已落盘请求重放,fingerprint 稳定
+  - `max_runs` / `deadline_at` / 预算耗尽 → 停止续跑,按正常或 degraded 结果结束
+  - 取消当前 root 即停止链:同一链同一时刻至多一个非终态 root
+- **非功能落点**:成本(≤8 root、≤24 h、预算只减不增)、正确性(步骤完成度与历史跨节
+  传递)、可审计(`orchestrator.handoff` + `run.tree`)
+- **取舍**:后继是新 root 而不是 child(不继承父 deadline、可携带独立会话边界与幂等键);
+  首期不接 session;不引入跨链全局预算对象,链结束即消失
+
+### OpenAI 兼容模型调用（2026-10-28）
+
+### ARC-034 架构元素:OpenAI Chat Completions 协议适配器
+- **覆盖需求**:SYS-056、SFR-061、NFR-048、NFR-050
+- **职责**:在 `interface/` 层把 OpenAI Chat Completions 线协议翻译为 AIOS 内部模型
+  提交；只做协议适配（认证、字段解析、错误形状、SSE 帧），不含权限、预算或模型选择
+  规则。RPC 与 HTTP 两个入口共用同一套解析/整形实现
+- **接口**:
+  - `POST /v1/chat/completions`；`Authorization: Bearer <应用凭据>`
+  - 非流式：提交任务后在锁外等待终态，返回 `chat.completion`
+  - 流式：`text/event-stream`，输出 `chat.completion.chunk`，最后 `data: [DONE]`
+  - 错误：`{"error":{"message","type","param","code"}}` 与状态码映射
+  - 上限：body 10 MiB（图片 data URL 合计仍 ≤8 MiB）；messages ≤128；图片 ≤8 张、
+    单张 data URL ≤4 MiB；tools ≤64。未消费 body 就拒绝时关闭连接，避免请求错位
+- **异常处理**:
+  - 输入非法 / 未知字段 → 400 `invalid_request_error` / `unsupported_parameter`
+  - 未认证 / 管理员凭据 → 401 `authentication_error`
+  - 模型 profile 不存在 → 404 `not_found_error` / `model_not_found`
+  - 同步或流式槽位耗尽 → 429 `rate_limit_error`
+  - 任务超时 / 后端不可用 → 504 / 503；客户端断开时 best-effort 取消任务
+- **非功能落点**:兼容性（OpenAI 2.x 响应可反序列化）、安全（身份只来自 Bearer）、
+  资源（独立同步/流式 semaphore，避免占满请求线程）
+- **取舍**:不做 `/v1/embeddings`、`/v1/responses`、`/v1/models`、Assistants；
+  不做远程图片抓取
+
+### ARC-035 架构元素:同步模型调用边界
+- **覆盖需求**:SYS-056、SFR-062、NFR-049
+- **职责**:让 `ai.generate` 同步返回完成结果，同时不改变内部异步 task 模型，也不在
+  持有平台唯一数据库锁时等待模型；用 `Deferred` 把"提交"与"等待"拆到锁释放之后
+- **接口**:
+  - `aios/control/router/ai.py`：提交后返回
+    `Deferred(core, app, task_id, requested_model, timeout_ms)`
+  - `aios/control/core.py::dispatch`：`_dispatch` 返回且锁释放后解析 `Deferred`
+  - `wait_chat`：短临界区读取任务状态，`sleep(0.01)` 在锁外；终态返回 completion 或抛错
+  - 内部 run 引擎继续走 `ModelGateway.submit` + 异步 task，不受影响
+- **异常处理**:
+  - `Deferred` 解析失败按原 `AiosError` 抛出；任务 `timed_out` →
+    `DEADLINE_EXCEEDED`
+  - 调用方或嵌套 dispatch 已持有 `store.lock` 时拒绝解析（`INVALID_STATE`），
+    而不是等待一个需要该锁的 worker
+  - `stream=true` 在 RPC 上 `NOT_SUPPORTED`，不静默降级为同步整包
+- **非功能落点**:可靠性（无死锁、等待不持锁）、兼容性（返回 OpenAI 形状）、
+  可观测性（`aios_task_id` 保留任务身份）
+- **取舍**:不把 `task.cancel` 扩展为跨连接取消 UI；需要流式请走 HTTP 端点
+
+### ARC-036 架构元素:聊天参数规范化与后端透传
+- **覆盖需求**:SYS-056、SFR-063、SFR-064、SFR-065、SFR-066、NFR-051
+- **职责**:把 OpenAI 请求规范化为内部模型调用（messages、采样、结构化、工具、
+  图片），并把支持的字段原样下发到 OpenAI 兼容后端；响应统一整形为 chat completion
+- **接口**:
+  - 模型层新增聊天参数规范化模块（`parse_chat`/`completion`/`chunk`）
+  - `AIRuntime.submit_chat`；`SUBMIT_FIELDS` 扩展；fingerprint 纳入 messages/tools/
+    采样/response_format；内联图片只以 SHA-256 摘要进入 fingerprint
+  - 后端 `generate_messages/stream_generate/agent_step` 的可选字段仅在提供时写入
+    payload；工具调用以 `tool_calls` 返回，不执行
+  - 图片只接受 `data:image/*;base64,...`；`json_schema` 映射为 `output_schema`
+- **异常处理**:
+  - 字段越界/互斥（`max_tokens` 与 `max_completion_tokens`、`output_schema` 与
+    `response_format`）→ `INVALID_ARGUMENT`
+  - 图片数量/大小超限 → `QUOTA_EXCEEDED`；非 image/远程 URL → `INVALID_ARGUMENT`
+  - 工具定义非法 → `INVALID_ARGUMENT`；上游返回非 function 调用 → `BACKEND_ERROR`
+  - 模型输出不满足 schema → `SCHEMA_MISMATCH`
+- **非功能落点**:兼容性（字段语义与 OpenAI 对齐）、安全（工具不授予权限）、
+  成本（仍受 profile ceiling 与 AI 预算约束）
+- **取舍**:不支持 `n>1`、`logprobs`、`presence_penalty`、`frequency_penalty`、
+  `logit_bias`、`store`、`metadata` 等长尾字段，全部显式拒绝

@@ -163,7 +163,10 @@ class ModelPackageTests(unittest.TestCase):
         self.install(self.bundle())
         self.core.dispatch(ADMIN, "admin.model.instance.load", {"model": "qwen3b", "level": "background"})
         # Point the boot backend at the resident instance so the task's calls ride it.
-        task = self.core.dispatch(token, "ai.generate", {"prompt": "hi", "idempotency_key": "u1"})
+        completion = self.core.dispatch(token, "ai.generate", {
+            "messages": [{"role": "user", "content": "hi"}],
+            "idempotency_key": "u1"})
+        task_id = completion["aios_task_id"]
         self.core.model_manager.in_flight = lambda model: 1 if model == "qwen3b" else 0
         with self.assertRaises(AiosError) as caught:
             self.core.dispatch(ADMIN, "admin.model.instance.unload", {"model": "qwen3b"})
@@ -171,7 +174,7 @@ class ModelPackageTests(unittest.TestCase):
         self.assertIn("1 active task", caught.exception.message)
         self.core.dispatch(ADMIN, "admin.model.instance.unload", {"model": "qwen3b", "force": True})
         self.assertEqual(self.core.model_manager.status("qwen3b")["state"], "unloaded")
-        self.core.dispatch(token, "task.cancel", {"task_id": task["id"]})
+        self.core.dispatch(token, "task.cancel", {"task_id": task_id})
 
     def test_model_package_limit_is_not_the_app_limit(self):
         # App packages and model packages share a format, not a size class (DDS-059):

@@ -83,9 +83,16 @@ def state_bytes(store, owner):
 
 # ---- approvals -------------------------------------------------------------
 
-def pending_approval_for(store, run_id, subject):
+def approval_for(store, run_id, subject):
+    """The gate for one (run, subject), whatever its decision.
+
+    Pending-only lookup looked right until a loop could ask for the same subject twice:
+    after the first gate was approved, the second request inserted a row with the same
+    primary key. The subject already carries revision/step/attempt, so an existing row is
+    the same gate - a decision does not make it a different question.
+    """
     return store.db.execute(
-        "SELECT * FROM approvals WHERE run_id=? AND subject=? AND state='pending'",
+        "SELECT * FROM approvals WHERE run_id=? AND subject=?",
         (run_id, subject)).fetchone()
 
 

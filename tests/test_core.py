@@ -73,6 +73,11 @@ class BlockingBackend:
         self.release.wait(3)
         return {"text": "late output"}
 
+    def generate_messages(self, messages, max_tokens=None, timeout=60.0,
+                          reasoning_effort=None, sampling=None, response_format=None):
+        # Chat requests always take the message-list path.
+        return self.generate(messages[-1]["content"], max_tokens, timeout)
+
 
 class CoreTests(unittest.TestCase):
     def setUp(self):
@@ -189,9 +194,13 @@ class CoreTests(unittest.TestCase):
         from aios.infra.catalog import METHOD_INDEX
         self.assertEqual(set(idl), set(METHOD_INDEX))
         generate = idl["ai.generate"]
-        self.assertEqual(generate["properties"]["prompt"]["type"], "string")
+        self.assertEqual(generate["properties"]["messages"]["type"], "array")
         self.assertEqual(generate["properties"]["idempotency_key"]["type"], "string")
-        self.assertIn("prompt", generate["required"])
+        self.assertIn("messages", generate["required"])
+        # The method-specific schema wins over the vehicle heuristic: this is a
+        # sampling temperature, not a cabin setpoint.
+        self.assertEqual(generate["properties"]["temperature"],
+                         {"type": "number", "minimum": 0, "maximum": 2})
         # A param the heuristics cannot name stays {} - unknown, never guessed.
         self.assertEqual(idl["vehicle.climate.submit"]["properties"]["temperature"],
                          {"type": "number", "minimum": 16, "maximum": 30})
@@ -205,20 +214,32 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.call("vehicle.read", signal="vehicle.climate.target_celsius")["value"], 25)
         self.error("METHOD_NOT_FOUND", lambda: self.call("vehicle.motion.steer", angle=30))
 
+    @staticmethod
+    def user(content="hello"):
+        return [{"role": "user", "content": content}]
+
     def test_task_idempotency_conflicts_and_isolation(self):
-        task = self.call("ai.generate", prompt="hello", idempotency_key="same")
-        finished = self.wait_task(task["id"])
+        completion = self.call("ai.generate", messages=self.user("hello"),
+                               idempotency_key="same")
+        task_id = completion["aios_task_id"]
+        finished = self.wait_task(task_id)
         self.assertEqual(finished["state"], "succeeded")
         self.assertTrue(finished["result"]["simulated"])
-        self.assertEqual(self.call("ai.generate", prompt="hello", idempotency_key="same")["id"], task["id"])
-        self.error("CONFLICT", lambda: self.call("ai.generate", prompt="different", idempotency_key="same"))
+        self.assertEqual(self.call("ai.generate", messages=self.user("hello"),
+                                   idempotency_key="same")["aios_task_id"], task_id)
+        self.error("CONFLICT", lambda: self.call(
+            "ai.generate", messages=self.user("different"), idempotency_key="same"))
         other = self.install("com.example.other")
-        self.error("NOT_FOUND", lambda: self.core.dispatch(other, "task.get", {"task_id": task["id"]}))
+        self.error("NOT_FOUND", lambda: self.core.dispatch(other, "task.get", {"task_id": task_id}))
 
     def test_cancellation_discards_late_output_and_retains_physical_accounting(self):
         backend = BlockingBackend()
         self.core.runtime.backend = backend
-        task = self.call("ai.generate", prompt="hi", idempotency_key="cancel")
+        # The task is submitted directly because a synchronous `ai.generate` would wait
+        # on a backend that is deliberately blocked. The task id is what this test is
+        # about; the synchronous path is covered by the completion tests.
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": self.user("hi"), "idempotency_key": "cancel"})
         self.assertTrue(backend.entered.wait(1))
         self.call("task.cancel", task_id=task["id"])
         # The refusal is RESOURCE_BUSY, not QUOTA_EXCEEDED: the app's inference slot is
@@ -226,7 +247,8 @@ class CoreTests(unittest.TestCase):
         # request is not allowed", and a caller obeying that would give up on work that
         # becomes possible a moment later. What is under test here is that the cancelled
         # task still holds its physical slot, and the refusal is what proves it.
-        self.error("RESOURCE_BUSY", lambda: self.call("ai.generate", prompt="again", idempotency_key="next"))
+        self.error("RESOURCE_BUSY", lambda: self.core.submit_chat(
+            self.token, {"messages": self.user("again"), "idempotency_key": "next"}))
         backend.release.set()
         self.core.runtime.pool.shutdown(wait=True)
         result = self.call("task.get", task_id=task["id"])
@@ -236,7 +258,9 @@ class CoreTests(unittest.TestCase):
     def test_deadline_survives_late_backend(self):
         backend = BlockingBackend()
         self.core.runtime.backend = backend
-        task = self.call("ai.generate", prompt="hi", idempotency_key="timeout", timeout_ms=100)
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": self.user("hi"), "idempotency_key": "timeout",
+                         "timeout_ms": 100})
         self.assertTrue(backend.entered.wait(1))
         time.sleep(0.12)
         self.assertEqual(self.call("task.get", task_id=task["id"])["state"], "timed_out")
@@ -247,7 +271,8 @@ class CoreTests(unittest.TestCase):
     def test_grant_revocation_cancels_work(self):
         backend = BlockingBackend()
         self.core.runtime.backend = backend
-        task = self.call("ai.generate", prompt="hi", idempotency_key="revoke")
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": self.user("hi"), "idempotency_key": "revoke"})
         self.assertTrue(backend.entered.wait(1))
         self.core.dispatch(ADMIN, "admin.apps.grant", {"app_id": "com.example.test", "grants": ["storage.private"]})
         self.error("PERMISSION_DENIED", lambda: self.call("task.get", task_id=task["id"]))
@@ -285,8 +310,10 @@ class CoreTests(unittest.TestCase):
 
     def test_restart_preserves_storage_and_terminal_tasks_but_stops_apps(self):
         self.call("storage.put", key="persistent", value=42)
-        task = self.call("ai.generate", prompt="hello", idempotency_key="restart")
-        self.wait_task(task["id"])
+        completion = self.call("ai.generate", messages=self.user("hello"),
+                               idempotency_key="restart")
+        task_id = completion["aios_task_id"]
+        self.wait_task(task_id)
         self.call("resource.acquire", resource="audio.input")
         self.core.close()
         self.core = Core(self.path, ADMIN, simulate_vehicle=True)
@@ -294,7 +321,7 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(self.core.broker.leases)
         self.call("app.transition", state="foreground")
         self.assertEqual(self.call("storage.get", key="persistent")["value"], 42)
-        self.assertEqual(self.call("task.get", task_id=task["id"])["state"], "succeeded")
+        self.assertEqual(self.call("task.get", task_id=task_id)["state"], "succeeded")
 
     def test_recovery_marks_unfinished_tasks_interrupted(self):
         self.core.store.db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -357,12 +384,15 @@ class CoreTests(unittest.TestCase):
         self.error("INVALID_ARGUMENT", lambda: self.call("vehicle.climate.submit", temperature=float("nan")))
 
     def test_forget_terminal_task_ends_idempotency_window(self):
-        task = self.call("ai.generate", prompt="first", idempotency_key="forget")
-        self.wait_task(task["id"])
-        self.call("task.forget", task_id=task["id"])
-        self.error("NOT_FOUND", lambda: self.call("task.get", task_id=task["id"]))
-        next_task = self.call("ai.generate", prompt="second", idempotency_key="forget")
-        self.assertNotEqual(task["id"], next_task["id"])
+        first = self.call("ai.generate", messages=self.user("first"),
+                          idempotency_key="forget")
+        task_id = first["aios_task_id"]
+        self.wait_task(task_id)
+        self.call("task.forget", task_id=task_id)
+        self.error("NOT_FOUND", lambda: self.call("task.get", task_id=task_id))
+        second = self.call("ai.generate", messages=self.user("second"),
+                           idempotency_key="forget")
+        self.assertNotEqual(task_id, second["aios_task_id"])
 
     def test_wall_clock_adjustment_does_not_expire_lease(self):
         from unittest.mock import patch

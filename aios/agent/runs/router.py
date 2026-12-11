@@ -13,7 +13,7 @@ engine still owns the checkpoint and the budget.
 import json
 import time
 
-from ..definitions import dag
+from ..definitions import dag, orchestrator as validate_orchestrator
 from ...infra.database.store import encode
 from ...infra.errors import AiosError, integer, require, text
 from ...infra.trace import trace
@@ -149,6 +149,10 @@ class Router:
             return self.step_team(app, row, request, checkpoint, self._asset_definition(app, row, request, checkpoint, "team"))
         if kind == "evaluation":
             return self.step_evaluation(app, row, request, checkpoint)
+        if kind == "orchestrator":
+            definition = request.get("definition")
+            validate_orchestrator(definition)
+            return self.step_orchestrator(app, row, request, checkpoint, definition)
         raise AiosError("NOT_SUPPORTED", "run kind unavailable")
 
 
@@ -735,3 +739,9 @@ class Router:
     def step_evaluation(self, app, row, request, checkpoint):
         """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
         return executors.evaluation.step_evaluation(self, app, row, request, checkpoint)
+
+
+    def step_orchestrator(self, app, row, request, checkpoint, definition):
+        """Delegate to the run executor for this kind (see `agent/runs/executors/`)."""
+        return executors.orchestrator.step_orchestrator(self, app, row, request, checkpoint,
+                                                        definition)

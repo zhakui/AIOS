@@ -59,6 +59,12 @@ token_hash 与 grants** 提交运行。因此：
 | `interval_s` | 60 ~ 2592000 | `INVALID_ARGUMENT` |
 | 单 installation 活跃调度数 | `resources.ai.max_schedules`，默认 16 | `QUOTA_EXCEEDED` |
 | `request` 中禁止 `idempotency_key` | — | `INVALID_ARGUMENT` |
+| `kind` 不得为 `orchestrator` | 自主编排不走周期触发 | `NOT_SUPPORTED` |
+
+**为什么拒绝 `orchestrator`**：调度器每次触发都是一条**全新的链**，与前驱没有共享
+`steps_done`、预算与历史；而自主编排的持续运行是"在预算/时限耗尽前把未完成步骤交给
+后继"，这是状态交接，不是定时器。首期不把 `orchestrator` 暴露给 schedule；需要周期
+编排的应用应自行创建带 `chain` 的新链，并接受每次都是新任务。
 
 ### 2.4 幂等键：每一次发生都必须不同
 

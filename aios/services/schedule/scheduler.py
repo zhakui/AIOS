@@ -59,6 +59,12 @@ class Scheduler:
     def create(self, app, params):
         """Create a periodic schedule. The permission is the target run's own permission."""
         kind = text(params.get("kind"), "kind", 32)
+        # Orchestration continues through a successor run that carries the predecessor's
+        # spent budget, completed steps and bounded history - the successor then replans
+        # the remaining work. A timer starts a new chain with none of that state, so
+        # scheduling it would silently mean "a fresh orchestration every tick".
+        require(kind != "orchestrator", "NOT_SUPPORTED",
+                "orchestrator runs continue through a chain, not a schedule")
         require(kind in RUN_KIND_PERMISSIONS and RUN_KIND_PERMISSIONS[kind],
                 "NOT_SUPPORTED", "a schedule needs a run kind with its own permission")
         # Authorisation happens here, with the caller's credential, at create time...

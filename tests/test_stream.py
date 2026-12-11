@@ -116,8 +116,9 @@ class StreamTests(unittest.TestCase):
         return frames
 
     def test_sse_stream_ordered_frames_and_done(self):
-        task = self.core.dispatch(self.token, "ai.generate",
-                                  {"prompt": "hello", "idempotency_key": "s1", "stream": True})
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": [{"role": "user", "content": "hello"}],
+                         "idempotency_key": "s1", "stream": True})
         connection = self.open_stream({"task_id": task["id"]})
         # The backend holds its first chunk until the stream is open, so the task cannot
         # settle (and degrade to an immediate done) before any delta was streamed.
@@ -131,8 +132,9 @@ class StreamTests(unittest.TestCase):
         self.assertEqual("".join(deltas), done["result"]["text"])
 
     def test_stream_frames_match_the_polled_stream(self):
-        task = self.core.dispatch(self.token, "ai.generate",
-                                  {"prompt": "hello", "idempotency_key": "s2", "stream": True})
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": [{"role": "user", "content": "hello"}],
+                         "idempotency_key": "s2", "stream": True})
         connection = self.open_stream({"task_id": task["id"]})
         self.backend.gate.set()
         frames = self.frames(connection)
@@ -147,8 +149,9 @@ class StreamTests(unittest.TestCase):
         # answer with the terminal frame alone - a streaming caller that arrives late saw
         # less than a polling caller did. The replay makes "one frame sequence, two
         # transports" hold regardless of when the stream opened.
-        task = self.core.dispatch(self.token, "ai.generate",
-                                  {"prompt": "hello", "idempotency_key": "s4", "stream": True})
+        _app, task = self.core.submit_chat(
+            self.token, {"messages": [{"role": "user", "content": "hello"}],
+                         "idempotency_key": "s4", "stream": True})
         self.backend.gate.set()
         for _ in wait_settled(self.core, lambda: self.core.dispatch(
                 self.token, "task.get", {"task_id": task["id"]}), what="streamed task"):
@@ -165,8 +168,9 @@ class StreamTests(unittest.TestCase):
                                    {"manifest": manifest("com.example.other"),
                                     "grants": manifest()["permissions"], "user_id": "driver"})["token"]
         self.core.dispatch(other, "app.transition", {"state": "foreground"})
-        foreign = self.core.dispatch(other, "ai.generate",
-                                     {"prompt": "secret", "idempotency_key": "s3"})
+        _app, foreign = self.core.submit_chat(
+            other, {"messages": [{"role": "user", "content": "secret"}],
+                    "idempotency_key": "s3"})
         connection = self.open_stream({"task_id": foreign["id"]})
         response = connection.getresponse()
         body = json.loads(response.read(65536))
@@ -187,9 +191,14 @@ class StreamTests(unittest.TestCase):
         connection.close()
 
     def test_stream_of_a_terminal_task_returns_done_immediately(self):
-        task = self.core.dispatch(self.token, "ai.generate", {"prompt": "hi", "idempotency_key": "s4"})
-        wait_settled(self.core, lambda: self.core.dispatch(self.token, "task.get", {"task_id": task["id"]}))
-        frames = self.frames(self.open_stream({"task_id": task["id"]}))
+        completion = self.core.dispatch(
+            self.token, "ai.generate",
+            {"messages": [{"role": "user", "content": "hi"}],
+             "idempotency_key": "s4"})
+        task_id = completion["aios_task_id"]
+        wait_settled(self.core, lambda: self.core.dispatch(
+            self.token, "task.get", {"task_id": task_id}))
+        frames = self.frames(self.open_stream({"task_id": task_id}))
         self.assertEqual([name for name, _data in frames], ["done"])
         self.assertEqual(frames[0][1]["state"], "succeeded")
 

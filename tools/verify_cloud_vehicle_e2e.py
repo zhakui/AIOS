@@ -169,24 +169,22 @@ def main():
             "android_sdk": result.get("android_sdk"),
             "package": result.get("package"),
             "platform_services": result.get("platform_services"),
-            "task_state": (result.get("task") or {}).get("state"),
-            "task_model": ((result.get("task") or {}).get("result") or {}).get("model"),
-            "task_backend": ((result.get("task") or {}).get("result") or {}).get("backend"),
-            "task_simulated": ((result.get("task") or {}).get("result") or {}).get("simulated"),
-            "task_text_preview": str(((result.get("task") or {}).get("result") or {}).get("text", ""))[:200],
+            "completion_object": (result.get("completion") or {}).get("object"),
+            "completion_model": (result.get("completion") or {}).get("model"),
+            "completion_simulated": (result.get("completion") or {}).get("aios_simulated"),
+            "completion_text_preview": str((((result.get("completion") or {}).get("choices") or [{}])[0]
+                                            .get("message") or {}).get("content", ""))[:200],
         }
         if result.get("success") is not True:
             report["errors"].append({"code": "APP_CHECK_FAILED", "message": str(result.get("error") or result.get("platform_services"))})
-        task = result.get("task") or {}
-        if task.get("state") != "succeeded":
-            report["errors"].append({"code": "TASK_FAILED", "message": str(task.get("error") or task.get("state"))})
-        tr = task.get("result") or {}
-        if tr.get("simulated") is not False:
-            report["errors"].append({"code": "NOT_REAL_CLOUD", "message": "task output is simulated; expected real cloud"})
-        if not str(tr.get("text", "")).strip():
+        completion = result.get("completion") or {}
+        if completion.get("object") != "chat.completion":
+            report["errors"].append({"code": "NOT_A_COMPLETION", "message": str(completion.get("object"))})
+        if completion.get("aios_simulated") is not False:
+            report["errors"].append({"code": "NOT_REAL_CLOUD", "message": "completion is simulated; expected real cloud"})
+        text = (((completion.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+        if not str(text).strip():
             report["errors"].append({"code": "EMPTY_TEXT", "message": "empty cloud text"})
-        if tr.get("backend") not in (None, "openai-compatible"):
-            report["errors"].append({"code": "WRONG_BACKEND", "message": f"backend={tr.get('backend')}"})
         services = result.get("platform_services") or {}
         if services and not all(services.values()):
             report["errors"].append({"code": "PLATFORM_SERVICES", "message": str(services)})

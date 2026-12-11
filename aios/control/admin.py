@@ -311,7 +311,12 @@ class Admin:
             if decision == "approved":
                 self.core.platform.runs.resume(owner, gate["id"])
             else:
-                self.core.platform.runs.cancel(owner, gate["id"])
+                # A cancelled run still has to say *why*: the operator's rejection is the
+                # reason, and an SDK caller reading only run.error must be able to tell it
+                # from a client-side cancel.
+                self.core.platform.runs.cancel(
+                    owner, gate["id"], error={"code": "APPROVAL_REJECTED",
+                                              "message": "the approval gate was rejected"})
         return approval
 
     # ------------------------------------------------------------------- android

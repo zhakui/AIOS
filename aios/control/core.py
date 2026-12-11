@@ -31,9 +31,9 @@ from ..hal import HardwareManager
 from ..infra.perception import Perception
 from ..infra.trace import enable as trace_enable, environment_sink, trace
 from ..simulator.vehicle import SimulatedVehicle, UnavailableVehicle
-from .router import (AIRouter, ArtifactsRouter, CapabilitiesRouter, EventsRouter,
-                     HardwareRouter, NetworkRouter, ObjectsRouter, ResourceRouter,
-                     SensingRouter, SessionRouter, VehicleRouter)
+from .router import (AIRouter, Deferred, ArtifactsRouter, CapabilitiesRouter,
+                     EventsRouter, HardwareRouter, NetworkRouter, ObjectsRouter,
+                     ResourceRouter, SensingRouter, SessionRouter, VehicleRouter)
 from .streams import StreamRegistry
 from .lifecycle import Lifecycle
 from .admin import Admin
@@ -41,6 +41,8 @@ from .broker import ResourceBroker
 from ..infra.errors import AiosError, require
 from ..models import FixtureBackend, backend_from_profile_config
 from ..models import AIRuntime
+from ..models.chat import (chunk as chat_chunk, completion as chat_completion,
+                           usage_object)
 from ..models.manager import ModelManager
 from ..infra.database.store import Store, token_hash
 from .supervisor import Supervisor
@@ -110,6 +112,11 @@ class Core:
         self._wake_count = 0
         self._wake_lock = threading.Lock()
         self._scheduler = None
+        # Dispatch depth for this thread. A synchronous model call may only be resolved
+        # from the outermost dispatch: an inner dispatch still holds the lock (the RLock
+        # is re-entrant), and waiting there would wait for the model worker that needs
+        # the same lock.
+        self._dispatch_local = threading.local()
         self.closing = False
         self.admin_hash = token_hash(admin_token)
         self.broker = ResourceBroker(self.store.event, store=self.store)
@@ -362,14 +369,111 @@ class Core:
     def dispatch(self, token, method, params):
         trace("dispatch", "dispatch.enter", method=method,
               param_names=sorted(params)[:12])
+        depth = getattr(self._dispatch_local, "depth", 0)
+        self._dispatch_local.depth = depth + 1
         try:
-            return self._dispatch(token, method, params)
+            result = self._dispatch(token, method, params)
+            if isinstance(result, Deferred):
+                # `_dispatch` has returned, so its `with self.store.lock` block has
+                # exited and the model worker can take the lock. Resolving here is what
+                # makes the sync call possible without changing the lock discipline.
+                result = self._resolve_deferred(result)
+            return result
         except BaseException as error:
             # Every failure is traced, with the code and not the message: a message may
             # quote a caller's input, and the code is what a caller branches on.
             trace("error", "dispatch.failed", method=method,
                   code=getattr(error, "code", type(error).__name__))
             raise
+        finally:
+            self._dispatch_local.depth = depth
+
+    def _resolve_deferred(self, deferred):
+        """Wait for a model task with the store lock released.
+
+        The `_is_owned` check is the belt to the depth check's braces: a host may wrap
+        `dispatch` in `with core.store.lock` itself, in which case no nested dispatch
+        depth is recorded but the RLock is still held. CPython's RLock exposes the
+        owner; when it does not, the depth check still covers the dispatch-in-dispatch
+        case.
+        """
+        owned = getattr(self.store.lock, "_is_owned", None)
+        held = bool(owned()) if owned is not None else False
+        require(not held, "INVALID_STATE",
+                "synchronous model calls cannot be resolved while the store lock is "
+                "held; call dispatch from a thread that does not hold it")
+        return deferred.resolve()
+
+    def submit_chat(self, token, params):
+        """Authenticate and admit a chat request, returning `(app, task)`.
+
+        This is the submit half of the synchronous path, exposed for the HTTP adapter
+        (which must follow `task.delta` events for `stream=true`) and for tests that
+        need the task id for cancellation or deadline assertions. It deliberately does
+        not wait: the caller owns the waiting policy.
+        """
+        with self.store.lock:
+            app = self._authenticate(token)
+            require(app is not None, "PERMISSION_DENIED",
+                    "application credential required")
+            require(app["state"] in ("foreground", "background"), "INVALID_STATE",
+                    "application is not running")
+            task = self.router["ai"].submit_chat(app, params)
+        return app, task
+
+    CHAT_POLL_SECONDS = 0.01
+
+    def wait_chat(self, app, task_id, requested_model=None, timeout_ms=30000):
+        """Poll a model task outside the store lock and return a chat completion.
+
+        Each poll takes and releases the lock, so the model worker is never blocked by
+        the waiting caller. The task's own deadline (enforced by the scheduler) is the
+        normal exit for a slow call; the local deadline below is the backstop for a
+        scheduler that is not running, and cancels the task rather than leaking its
+        slot.
+        """
+        give_up = time.monotonic() + max(1.0, timeout_ms / 1000.0) + 1.0
+        while not self.closing:
+            with self.store.lock:
+                task = self.runtime.get(app, task_id)
+            state = task["state"]
+            if state == "succeeded":
+                return chat_completion(task, requested_model)
+            if state == "failed":
+                error = task.get("error") or {}
+                raise AiosError(error.get("code", "BACKEND_ERROR"),
+                                error.get("message", "model call failed"),
+                                error.get("details"))
+            if state in ("cancelled", "timed_out", "interrupted"):
+                error = task.get("error") or {}
+                code = {"cancelled": "CANCELLED",
+                        "timed_out": "DEADLINE_EXCEEDED",
+                        "interrupted": "RUNTIME_SHUTDOWN"}[state]
+                raise AiosError(code,
+                                error.get("message") or "model call " + state,
+                                error.get("details"))
+            if time.monotonic() >= give_up:
+                try:
+                    self.runtime.cancel(app, task_id)
+                except AiosError:
+                    pass
+                raise AiosError("DEADLINE_EXCEEDED",
+                                "model call did not finish before its deadline")
+            time.sleep(self.CHAT_POLL_SECONDS)
+        raise AiosError("RUNTIME_SHUTDOWN", "platform is shutting down")
+
+    def chat_chunk(self, task_id, model, created, **fields):
+        """One OpenAI SSE chunk, shaped by the model layer.
+
+        The interface package is a protocol adapter: the layering test forbids it from
+        importing `models`, so the two shapers it needs are exposed here instead of
+        being duplicated in the adapter, where they would drift.
+        """
+        return chat_chunk(task_id, model, created, **fields)
+
+    @staticmethod
+    def chat_usage(value):
+        return usage_object(value)
 
     def _forwarder(self, method):
         """Which subsystem answers a method, named for the trace only.
@@ -430,7 +534,7 @@ class Core:
                         "service_level": "best_effort"}
             if method == "system.support":
                 return {"api_versions": ["1"], "schema_version": 3,
-                        "platform_services": ["memory", "knowledge", "rag", "tool", "skill", "agent", "team", "workflow", "mcp", "run", "context"],
+                        "platform_services": ["memory", "knowledge", "rag", "tool", "skill", "agent", "team", "workflow", "orchestrator", "mcp", "run", "context"],
                         "process_host": self.supervisor.mode, "process_budgets": self.supervisor.mode == "systemd",
                         "android_apk_host": "existing-guest-adb" if self.supervisor.android else None,
                         "package_signing": "Ed25519", "sessions": "text-history",

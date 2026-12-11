@@ -213,6 +213,32 @@ python -m aios --home /var/lib/aios call admin.model.remove '{"profile":"edge-lo
 <p>真端点验证工具：<code>python tools/verify_cloud_model.py --stream --embed</code>、
 <code>python tools/verify_cloud_e2e.py</code>、<code>python tools/verify_model_tools.py</code>。
 未配置端点时它们会跳过而不是伪装通过。</p>
+
+<h3>OpenAI 兼容入口</h3>
+<p>应用可以不改用 AIOS RPC，直接用任意 OpenAI SDK 访问
+<code>POST /v1/chat/completions</code>。base_url 是 <code>http://127.0.0.1:8765/v1</code>，
+api_key 是安装时签发的<strong>应用凭据</strong>；管理员凭据会被 403 拒绝。</p>
+<pre><code>from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8765/v1", api_key=app_token)
+completion = client.chat.completions.create(
+    model="default",
+    messages=[{"role": "user", "content": "总结当前车辆状态"}])
+for chunk in client.chat.completions.create(model="default", stream=True,
+        messages=[{"role": "user", "content": "你好"}]):
+    pass</code></pre>
+<ul>
+<li>支持文本、采样参数、<code>response_format</code>、<code>tools</code>/<code>tool_choice</code>
+和 <code>image_url</code> data URL；不支持远程图片 URL、<code>n&gt;1</code>、logprobs 等字段，
+未知字段返回 400 <code>unsupported_parameter</code>。</li>
+<li>请求体上限 10 MiB；图片单张 data URL ≤4 MiB、合计 ≤8 MiB。</li>
+<li><code>tools</code> 只是给模型的提示，平台<strong>不执行</strong>；返回的
+<code>tool_calls</code> 由客户端处理。AIOS 应用执行工具必须回到 <code>tool.invoke</code>，
+逐次重新校验权限并留审计。</li>
+<li>并发上限：同步等待 16、SSE 流 8；超限返回 429。客户端断开时 best-effort 取消任务。</li>
+<li>RPC <code>ai.generate</code> 同步返回同一 <code>chat.completion</code> 形状；
+RPC 传 <code>stream=true</code> 会被拒绝并提示改用 HTTP 端点。
+<code>aios_task_id</code> 保留审计能力，<code>aios_simulated</code> 标识 fixture 输出。</li>
+</ul>
 </section><section id="hardware" class="manual-section"><h2>6. 车辆与硬件 Provider</h2>
 <p>硬件访问有两条边界：应用只能调用 <code>camera.*</code>、<code>audio.*</code>、<code>gnss.*</code>、
 <code>map.*</code>、<code>motion.*</code>、<code>network.link*</code> 和 <code>vehicle.*</code>
@@ -555,6 +581,21 @@ systemctl show aios-core -p MemoryCurrent -p TasksCurrent</code></pre>
 <tr><td>硬件健康</td><td><code>hardware.health</code>（管理员）、<code>hardware.capabilities</code></td></tr>
 </tbody>
 </table>
+
+<h3>自主编排（orchestrator）</h3>
+<ul>
+<li>编排器把 Planner、Worker、Reviewer 作为独立子 run 提交；用
+<code>run.tree</code> 查看 <code>plan-r*</code>、<code>s*-a*</code>、
+<code>s*-a*-rv</code>、<code>syn-r*</code>、<code>fin-r*</code> 标签，用
+<code>run.events</code> 查看 <code>orchestrator.*</code> 事件。编排器自身不调用模型。</li>
+<li>三处审批闸门通过 <code>admin.approvals.list</code> 查看、<code>admin.approvals.decide</code>
+释放。应用令牌不能自批；拒绝会取消运行并返回 <code>APPROVAL_REJECTED</code>。</li>
+<li>链续跑由平台自动创建后继 root，不需要管理员介入；取消当前 root 即停止该链。
+不要为 <code>kind="orchestrator"</code> 建周期调度，调度会在每次触发时重开新链。</li>
+<li>入口按最坏子 run 数校验 <code>child_runs</code>。计划变大时同时提高预算或缩小
+<code>max_steps</code>/<code>max_step_attempts</code>，否则提交期就会返回
+<code>INVALID_ARGUMENT</code>。</li>
+</ul>
 </section><section id="verification" class="manual-section"><h2>15. 部署验证清单</h2>
 <h3>主机</h3>
 <pre><code>python3.11 --version                 # >= 3.11

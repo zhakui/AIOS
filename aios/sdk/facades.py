@@ -234,6 +234,13 @@ class Workflows(Registry):
         return self.start("workflow.run", {**({"workflow_id": workflow_id} if workflow_id else {"definition": definition}), "input": input, **options})
 
 
+class Orchestrators(Service):
+    namespace = "orchestrator"
+    def run(self, definition, input, **options):
+        return self.start("orchestrator.run",
+                          {"definition": definition, "input": input, **options})
+
+
 class Sessions(Service):
     namespace = "session"
     def create(self, **options): return self.call("create", **options)
@@ -568,7 +575,8 @@ class Vehicles(Service):
 
 def attach_services(client):
     for name, service in {"memory": Memory, "knowledge": Knowledge, "rag": RAG, "tools": Tools,
-        "skills": Skills, "agents": Agents, "teams": Teams, "workflows": Workflows, "sessions": Sessions,
+        "skills": Skills, "agents": Agents, "teams": Teams, "workflows": Workflows,
+        "orchestrators": Orchestrators, "sessions": Sessions,
         "runs": RunService, "mcp": MCP, "context": Context, "datasets": Datasets,
         "media": Media, "evaluation": Evaluation, "admin": Admin,
         "capabilities": CapabilityCatalog, "callables": Tools,

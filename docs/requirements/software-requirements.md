@@ -834,3 +834,202 @@ Provider 实现、catalog 投影和 SDK 生成按 P2–P6 分期验收。
   时 simulated 结果数 0；模拟结果 100% 带 `simulated=true`
 - **测量方式**：`tests/test_hardware_contracts.py`、`tests/test_core.py`、
   `tests/test_vehicle_optional.py`，P3 起增加硬件 Provider 回归
+
+## 批次：自主编排（SYS-055）
+
+**实现状态**：已实现（定义/入口、审批与链续跑、执行器、四语言 SDK 投影与示例）。
+
+设计见 `docs/architecture/architecture.md` 的 ARC-031..033 与
+`docs/design/orchestrator.md` 的 DDS-078..081；契约见 `contracts/06`、`08`、`09`、
+`10`、`11`。Planner / Worker / Reviewer 是**独立子 run**，不是同一 run 内换提示词。
+
+### SFR-057 功能需求：orchestrator run kind 与编排定义
+- **来源**：SYS-055
+- **描述**：新增 `orchestrator.run`（权限 `orchestrator.run`）。定义声明
+  `planner_agent_id`、`worker_agent_ids[1..8]`、`reviewer_agent_id`、可选
+  `synthesizer_agent_id`（默认 planner）、`max_steps(1..16)`、`max_replans(0..4)`、
+  `max_step_attempts(1..3)`、`approval_points ⊆ {plan,step,final}`、可选
+  `input_schema`/`output_schema`/`permissions`/`chain`。只接受内联定义；`orchestrator_id`、
+  `session_id`、嵌套编排与 `schedule.create` 首期拒绝
+- **接口**：`aios/agent/definitions.py::orchestrator`、
+  `aios/agent/runs/executors/orchestrator.py::step_orchestrator`、`aios/services/bus.py`
+- **验收要点**：未知字段、重复 worker、planner/reviewer 出现在 worker allowlist、
+  planner/reviewer 声明 `tools`/`skills`/`workflows`、`chain` 缺项、定义 >64 KiB
+  全部在提交期拒绝；合法定义产生 planner 子 run
+- **异常处理**：结构错误 `INVALID_ARGUMENT`；生成期间计划非法且有部分结果时降级收尾，
+  无结果时 `PLAN_FAILED`
+
+### SFR-058 功能需求：Planner 只能在 allowlist 内选择 Worker
+- **来源**：SYS-055
+- **描述**：计划是线性步骤表 `{steps:[{id, agent_id, instruction, acceptance}]}`，按数组
+  顺序执行；`agent_id` 必须属于 `worker_agent_ids`，id 唯一、步数 ≤ `max_steps`。
+  Planner 与 Reviewer 的定义必须无工具；每个子 Agent 仍走自己的 `role_for` 收窄，
+  编排定义声明的 `permissions` 是整棵子树的授权上限
+- **接口**：`orchestrator._validate_plan`、`orchestrator_role`、`Router._children`
+- **验收要点**：allowlist 之外、重复 id、超步数、缺失验收标准的计划被拒；一次修复
+  后仍非法按 SFR-057 的异常路径处理；Worker 只能拿到定义声明的工具
+- **异常处理**：模型输出视为不可信数据，解析失败只触发一次修复，不让计划文本成为指令
+
+### SFR-059 功能需求：计划 / 每步 / 终稿三处人工审批
+- **来源**：SYS-055
+- **描述**：`approval_points` 可选择启用三处闸门：计划 `orchestrator.plan:r{revision}`、
+  每步 `orchestrator.step:r{revision}:s{id}:a{attempt}`、终稿
+  `orchestrator.final:r{revision}`。闸门只在没有在途子 run 的静止点打开；执行器把闸门
+  id 落盘并置 `waiting_approval`。审批 ID 为完整 subject 的哈希，同一 subject 任意状态
+  幂等
+- **接口**：`Approvals.request/decide/get`、`aios/control/admin.py::_approvals_decide`、
+  `Runs.pause/resume/suspend_owner`
+- **验收要点**：三处闸门分别挂起、批准后继续；拒绝将 run 置 `cancelled` 且
+  `error.code == "APPROVAL_REJECTED"`；同一 subject 二次请求返回原闸门而非主键冲突；
+  `run.resume` 不能释放未批准的闸门，`run.pause` 拒绝 `waiting_approval`，
+  应用挂起不把闸门洗成 `paused`
+- **异常处理**：闸门不存在 `NOT_FOUND`、重复决策 `INVALID_STATE`、应用令牌审批
+  `PERMISSION_DENIED`；决策人只来自认证凭据
+
+### SFR-060 功能需求：近预算/时限时自动续跑后继 root
+- **来源**：SYS-055
+- **描述**：`chain.enabled` 时，首个 root 以平台生成 `chain_id`、`index=0`、
+  `budget_cap` 与 `deadline_at` 建立链。步骤入口在 `should_degrade` 或剩余 <60 s 时
+  交接：把完整后继请求落盘，再以固定幂等键 `orchestrator:<chain_id>:<index>` 提交
+  **新 root**；前驱以 `continued:true` 结束。后继用 `history` 预置已完成步骤的
+  `results`，重新规划剩余工作，不重跑已完成步骤且不使用超出 `max_steps` 的槽位；
+  定义摘要必须与前驱逐字节一致
+- **接口**：`orchestrator._build_handoff`、`orchestrator._handoff_phase`、
+  `Runs.submit`、`Runs.finish`
+- **验收要点**：预算/时限不足产生后继且前驱 `continued:true`；崩溃重放不重复创建；
+  `max_runs`、`deadline_at` 或剩余预算耗尽即停止；链预算单调递减；同一链同一时刻
+  至多一个非终态 root；取消当前 root 即终止链；定义不一致 `CONFLICT`；`continued`
+  的前驱不触发自动记忆沉淀
+- **异常处理**：后继请求在提交前已完整落盘，重试按原样重放；`artifact.get` 的
+  owner/user 口径使同一安装的后继仍可读前驱产物，该依赖写入契约
+
+### NFR-045 非功能需求：每 tick 一个动作且检查点有界
+- **来源**：SYS-055
+- **类别**：可靠性
+- **量化指标**：每个 tick 最多提交一个子 run 或打开一个闸门，返回前状态已落盘；
+  `checkpoint["orchestration"]` ≤512 KiB；计划、步骤结果、评审意见与链历史均有字符上限，
+  超限部分溢写 artifact 且只保留 id 与摘要
+- **测量方式**：`tests/test_orchestrator.py::test_a_large_step_result_spills_to_an_artifact`
+  与 `tests/test_catalog.py` 的既有检查点上限断言
+
+### NFR-046 非功能需求：链上限与预算单调性
+- **来源**：SYS-055
+- **类别**：成本
+- **量化指标**：单链 ≤8 个 root、总时长 ≤24 h（`chain.deadline_ms`
+  60000..86400000）；每个后继的预算维度 ≤ `budget_cap[k] - spent[k]` 且 ≥1；
+  `spent` 跨链节累加；入口按最坏子 run 数
+  `(max_steps × max_step_attempts × 2) + (max_replans × max_steps) + 4`
+  与有效 `child_runs` 比较，装不下即拒绝
+- **测量方式**：`tests/test_orchestrator.py::test_the_chain_stops_at_its_limits`、
+  `::test_the_budget_is_monotonic_across_the_chain`
+
+### NFR-047 非功能需求：审批不可绕过且拒绝可审计
+- **来源**：SYS-055
+- **类别**：安全
+- **量化指标**：`waiting_approval` 只能经 `admin.approvals.decide` 释放；
+  `run.resume` 对未批准闸门 0 放行；`run.pause` 对 `waiting_approval` 0 成功；
+  应用令牌审批 0 成功；拒绝 100% 带 `APPROVAL_REJECTED` 并保留决策人、角色、时间与 note
+- **测量方式**：`tests/test_governance.py::test_a_resume_cannot_release_an_unapproved_gate`、
+  `::test_a_rejection_cancels_with_approval_rejected`
+
+## 批次说明：OpenAI 兼容模型调用（2026-10-28）
+
+### SFR-061 功能需求：OpenAI Chat Completions HTTP 端点
+- **来源**：SYS-056
+- **描述**：新增 `POST /v1/chat/completions`。Bearer 应用凭据认证；接受
+  `model`、`messages`、`stream`、`stream_options`、`max_tokens` 或
+  `max_completion_tokens`、`temperature`、`top_p`、`stop`、`seed`、
+  `reasoning_effort`、`response_format`、`tools`、`tool_choice`、
+  `parallel_tool_calls` 与图片 content-parts；返回 `chat.completion`，`stream=true`
+  时返回 `chat.completion.chunk` 帧并以 `[DONE]` 结束
+- **接口**：`POST /v1/chat/completions`
+- **验收要点**：OpenAI SDK 直连成功；非流式与流式响应字段符合 OpenAI 2.x；错误为
+  OpenAI `error` 对象且状态码映射正确；管理员凭据 `401`/`403` 拒绝
+- **异常处理**：未知字段 `400 unsupported_parameter`；模型不存在 `404
+  model_not_found`；鉴权失败 `401 authentication_error`；并发满 `429
+  rate_limit_error`；后端不可用 `503`；超时 `504`
+
+### SFR-062 功能需求：`ai.generate` 同步化并采用 OpenAI 形状
+- **来源**：SYS-056
+- **描述**：`ai.generate` RPC 接受与 HTTP 端点相同的请求字段，同步等待任务终态后
+  返回同一个 `chat.completion` 对象；不再返回 task 描述符；公开参数不再接受
+  `prompt`。内部 run 引擎继续使用异步 task 与 `ModelGateway`
+- **接口**：`ai.generate`
+- **验收要点**：`core.dispatch(app_token, "ai.generate", {model, messages})` 直接返回
+  completion；`aios_task_id` 可用于审计/取消；相同幂等键与相同请求返回同一
+  `aios_task_id`，不同请求 `CONFLICT`；8 个并发同步调用全部完成且无死锁
+- **异常处理**：`stream=true` 返回 `NOT_SUPPORTED` 并提示使用 HTTP 端点；任务失败以
+  原错误码抛出；等待超时 `DEADLINE_EXCEEDED`
+
+### SFR-063 功能需求：采样参数透传到模型后端
+- **来源**：SYS-056
+- **描述**：`temperature`（0..2）、`top_p`（0..1）、`stop`（字符串或 ≤4 字符串）、
+  `seed`（整数）在存在时写入 OpenAI 兼容请求体；未提供时不发送，保持既有请求形状
+- **接口**：`OpenAICompatibleBackend.generate_messages/stream_generate/agent_step`
+- **验收要点**：桩后端记录到的 payload 与请求逐字段一致；未提供的字段不出现在
+  payload；`max_tokens` 仍受 profile ceiling 约束
+- **异常处理**：越界值 `INVALID_ARGUMENT`；后端拒绝字段 `BACKEND_ERROR`
+
+### SFR-064 功能需求：结构化输出
+- **来源**：SYS-056
+- **描述**：`response_format` 支持 `text`、`json_object` 与 `json_schema`；
+  `json_schema` 的 schema 映射为 AIOS `output_schema`，既转发给后端也由平台用受限
+  方言本地校验；`json_object` 只要求输出可解析为 JSON 对象
+- **接口**：`aios/models/chat.py`、`aios/infra/schema.py::validate`
+- **验收要点**：合法 schema 透传并在输出不符时 `SCHEMA_MISMATCH`；超出受限方言的
+  关键字 `INVALID_ARGUMENT`；`output_schema` 与 `response_format` 同时出现拒绝
+- **异常处理**：schema 非法 `INVALID_ARGUMENT`；模型输出非法 `SCHEMA_MISMATCH`
+
+### SFR-065 功能需求：工具调用返回给客户端
+- **来源**：SYS-056
+- **描述**：接受 `tools`、`tool_choice`、`parallel_tool_calls` 并原样下发；模型返回的
+  工具调用以 `tool_calls` 放入 assistant 消息，`finish_reason="tool_calls"`。平台
+  **不执行**这些工具定义，也不因它们授予任何权限
+- **接口**：`aios/models/backends.py::agent_step`、响应整形
+- **验收要点**：桩后端返回 tool_calls 时响应含 `id/type/function.name/arguments`；
+  请求中的工具定义不触发任何 `tool.invoke` 或车辆访问；`tool_choice` 原样下发
+- **异常处理**：工具定义非法 `INVALID_ARGUMENT`；工具名或数量超限 `QUOTA_EXCEEDED`；
+  上游返回非 function 调用 `BACKEND_ERROR`
+
+### SFR-066 功能需求：图片 content-parts 只接受 data URL
+- **来源**：SYS-056
+- **描述**：`messages[].content` 可为 parts 数组，支持 `text` 与 `image_url`；图片
+  只接受 `data:image/*;base64,...`，最多 8 张、单张 ≤4 MiB、总 ≤8 MiB；
+  `http(s)` 远程 URL 显式拒绝
+- **接口**：`aios/models/chat.py`、`/v1/chat/completions`
+- **验收要点**：合法图片原样进入后端 messages；超过数量/大小 `QUOTA_EXCEEDED`；
+  非 image MIME 或远程 URL `INVALID_ARGUMENT`；不发起任何网络抓取
+- **异常处理**：data URL 结构非法 `INVALID_ARGUMENT`；profile 未声明 `vision`
+  `NOT_SUPPORTED`
+
+### NFR-048 非功能需求：参数封闭与 OpenAI 错误形状
+- **来源**：SYS-056
+- **类别**：兼容性
+- **量化指标**：请求字段集合封闭；未支持字段 100% 返回 400 且 `error.code ==
+  "unsupported_parameter"`、`error.param` 指向具体字段；0 个未知字段被静默丢弃；
+  错误体只含 `message/type/param/code` 四个键
+- **测量方式**：新增 OpenAI 兼容性用例覆盖每个支持字段与一组不支持字段
+
+### NFR-049 非功能需求：同步等待不持有平台锁且并发有界
+- **来源**：SYS-056
+- **类别**：可靠性
+- **量化指标**：同步模型调用在等待期间 0 次持有 `store.lock`；8 个并发同步
+  `ai.generate` 在 10 s 内全部完成（fixture 后端）；同步等待并发上限 16、流式 8，
+  超限返回 429；等待受任务 `timeout_ms`（≤300000 ms）约束
+- **测量方式**：并发死锁回归用例与等待/流式槽位用例
+
+### NFR-050 非功能需求：OpenAI SDK 一致性
+- **来源**：SYS-056
+- **类别**：兼容性
+- **量化指标**：`openai` Python SDK 2.x 在未修改 SDK 代码的前提下完成非流式与流式
+  chat completion；响应可被 SDK 反序列化为 `ChatCompletion` /
+  `ChatCompletionChunk`；安装包缺失时该用例 skip 而非失败
+- **测量方式**：新增 SDK 集成用例（urllib 线协议用例始终运行）
+
+### NFR-051 非功能需求：工具定义不授予权限
+- **来源**：SYS-056
+- **类别**：安全
+- **量化指标**：请求携带任意 `tools` 时，平台产生的 `tool.invoke` 子 run 数为 0；
+  模型返回的 `tool_calls` 只出现在响应中，不写入任何执行队列；`role:"tool"` 内容
+  只作为不可信数据进入消息列表
+- **测量方式**：用例在携带工具定义的请求前后比对工具调用计数与审计事件

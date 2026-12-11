@@ -34,8 +34,8 @@
 | resource.acquire | `resource, ttl_ms?, profile?` | 见资源契约 |
 | resource.renew | `lease_id, ttl_ms?` | 必须是本人租约 |
 | resource.release | `lease_id` | 释放租约；失效租约报 LEASE_INVALID |
-| ai.generate | `prompt, idempotency_key, max_tokens?, timeout_ms?` | ai.generate；返回任务 |
-| task.get / task.cancel / task.forget | `task_id` | ai.generate；仅本应用/用户 |
+| ai.generate | `messages, model?, idempotency_key?, max_tokens?, timeout_ms?, ...` | ai.generate；同步返回 `chat.completion`（见 contracts/14） |
+| task.get / task.cancel / task.forget | `task_id` | ai.generate / ai.embed；仅本应用/用户 |
 | vehicle.read | `signal` | 每个信号单独校验权限 |
 | vehicle.climate.submit | `temperature` | vehicle.climate.write；16–30 °C；返回 accepted |
 | vehicle.command.get | `command_id` | 本人命令与 vehicle.climate.write |

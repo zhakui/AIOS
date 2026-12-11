@@ -36,6 +36,7 @@ python examples/trip_demo/main.py --token-file D:/owner/AIOS/.aios/trip-demo.tok
 | `skills_demo` | 注册并执行 workflow 型 Skill | 无 |
 | `extensions_demo` | 加载外部 SDK 模块（`AIOS_SKILLS` / `AIOS_TOOLS`） | 把 `examples/extensions/acme_sdk.py` 放进 `<home>/extensions/` |
 | `orchestration_demo` | Team / Workflow（DAG、条件、补偿、旧式 steps、角色消息） | 无 |
+| `orchestrator_demo` | 自主编排（独立 Planner/Worker/Reviewer、逐步评审、`--short-chain` 演示链续跑） | 无 |
 | `rag_demo` | RAG 检索：建集合 → 摄入 → 建索引 → `rag.retrieve` / `rag.answer`；可索引本仓库文档并自检索 | 无（`hybrid` 模式需要 `embedding` 类模型，见下） |
 | `android-demo` | Android Guest APK（`build/android-demo/package/demo.apk`） | `adb` + 设备 |
 

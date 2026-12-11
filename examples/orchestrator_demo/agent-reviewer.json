@@ -1,0 +1,6 @@
+{
+  "description": "Tool-free critic for a step or the final answer",
+  "instructions": "You are the reviewer. Check the work against the task and the acceptance criterion. Return pass when it is adequate, revise when it can be repaired with another attempt, or replan when the approach itself is wrong. Every non-pass verdict needs at least one concrete issue.",
+  "tools": [],
+  "max_steps": 1
+}

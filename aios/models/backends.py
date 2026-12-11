@@ -34,6 +34,9 @@ CLOUD_PROVIDERS = {
 class FixtureBackend:
     """Deterministic development fixture, not a language model."""
     name = "fixture"
+    # So an OpenAI client that names the fixture can be resolved to the default
+    # profile without inventing a profile registration for the boot backend.
+    model = "fixture"
     revision = "fixture-1"
     # The fixture is a text echo. It deliberately does NOT declare "vision": a bootstrap
     # backend that claimed image support would let a real app send media to a backend
@@ -109,7 +112,10 @@ class FixtureBackend:
         return {"embedding": [(b - 127.5) / 127.5 for b in digest[:16]],
                 "model": "fixture", "simulated": True, "backend": self.name}
 
-    def stream_generate(self, messages, max_tokens, timeout, reasoning_effort=None):
+    def stream_generate(self, messages, max_tokens, timeout, reasoning_effort=None,
+                        include_usage=False):
+        # `include_usage` is accepted rather than dropped: the fixture always reports
+        # usage, so the knob changes nothing here but the request is still honoured.
         output = self.generate_messages(messages, max_tokens, timeout)
         text, reason = output["text"], output.get("finish_reason")
         for offset in range(0, len(text), 24):
@@ -161,9 +167,26 @@ def open_with_retry(request, timeout, attempts=RETRY_ATTEMPTS):
     raise failure
 
 
+def _apply_chat_options(payload, sampling=None, response_format=None):
+    """Write only the chat options the caller actually supplied.
+
+    An unset field must leave the body untouched: a provider that has never heard of
+    `seed` or `response_format` rejects the whole request rather than ignoring it.
+    """
+    for name, value in (sampling or {}).items():
+        if value is not None:
+            payload[name] = value
+    if response_format is not None:
+        payload["response_format"] = response_format
+
+
 class OpenAICompatibleBackend:
     name = "openai-compatible"
-    capabilities = frozenset({"generation"})
+    # These are protocol capabilities, not a promise about a particular provider's
+    # implementation: the OpenAI wire format defines them, and an endpoint that
+    # rejects one says so at request time. A profile may narrow the set explicitly
+    # (`capabilities` in its config) when its provider is known not to support them.
+    capabilities = frozenset({"generation", "sampling", "structured_output", "tool_calling"})
 
     def __init__(self, base_url, model, api_key="", revision="unversioned", capabilities=None,
                  max_output_tokens=None):
@@ -219,11 +242,14 @@ class OpenAICompatibleBackend:
                          f"(endpoint={self.base_url} model={self.model}); expected "
                          "choices[0].message")
 
-    def generate(self, prompt, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None):
+    def generate(self, prompt, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None,
+                 sampling=None, response_format=None):
         return self.generate_messages([{"role": "user", "content": prompt}], max_tokens,
-                                      timeout, reasoning_effort=reasoning_effort)
+                                      timeout, reasoning_effort=reasoning_effort,
+                                      sampling=sampling, response_format=response_format)
 
-    def generate_messages(self, messages, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None):
+    def generate_messages(self, messages, max_tokens=None, timeout=DEFAULT_TIMEOUT,
+                          reasoning_effort=None, sampling=None, response_format=None):
         max_tokens = self.output_limit(max_tokens)
         payload = {"model": self.model, "messages": messages,
                    "max_tokens": max_tokens, "stream": False}
@@ -231,6 +257,7 @@ class OpenAICompatibleBackend:
         # reject a request containing it, so an unset value must leave the body untouched.
         if reasoning_effort is not None:
             payload["reasoning_effort"] = reasoning_effort
+        _apply_chat_options(payload, sampling, response_format)
         body = json.dumps(payload).encode()
         request = urllib.request.Request(self.url, data=body, headers={
             "Content-Type": "application/json", "Authorization": "Bearer " + self.api_key})
@@ -308,11 +335,16 @@ class OpenAICompatibleBackend:
         except (TimeoutError, ValueError, KeyError, IndexError, TypeError) as error:
             raise self._unparseable("embedding", error) from error
 
-    def stream_generate(self, messages, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None):
+    def stream_generate(self, messages, max_tokens=None, timeout=DEFAULT_TIMEOUT,
+                        reasoning_effort=None, sampling=None, response_format=None,
+                        include_usage=False):
         max_tokens = self.output_limit(max_tokens)
         payload = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "stream": True}
         if reasoning_effort is not None:
             payload["reasoning_effort"] = reasoning_effort
+        _apply_chat_options(payload, sampling, response_format)
+        if include_usage:
+            payload["stream_options"] = {"include_usage": True}
         request = urllib.request.Request(self.url,
             data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.api_key})
@@ -388,13 +420,20 @@ class OpenAICompatibleBackend:
                 " - raise max_tokens, shorten the prompt, set reasoning_effort=low to spend"
                 " less of the budget on thinking, or use a non-reasoning model")
 
-    def agent_step(self, messages, tools, max_tokens=None, timeout=DEFAULT_TIMEOUT, reasoning_effort=None):
+    def agent_step(self, messages, tools, max_tokens=None, timeout=DEFAULT_TIMEOUT,
+                   reasoning_effort=None, sampling=None, response_format=None,
+                   tool_choice=None, parallel_tool_calls=None):
         max_tokens = self.output_limit(max_tokens)
         body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "stream": False}
         if reasoning_effort is not None:
             body["reasoning_effort"] = reasoning_effort
+        _apply_chat_options(body, sampling, response_format)
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
+        if tool_choice is not None:
+            body["tool_choice"] = tool_choice
+        if parallel_tool_calls is not None:
+            body["parallel_tool_calls"] = parallel_tool_calls
         request = urllib.request.Request(self.url, data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.api_key})
         try:

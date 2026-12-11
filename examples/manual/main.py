@@ -15,13 +15,12 @@ def main():
         client.call("app.transition", {"state": "foreground"})
     client.call("storage.put", {"key": "manual", "value": "演示手册：充电前驻车，确认充电接口和线缆完好。具体操作应以真实车型手册为准。"})
     source = client.call("object.search", {"query": "充电"})
-    task = client.generate("仅依据以下演示手册回答充电前需要做什么，并注明这是模拟资料：" + json.dumps(source, ensure_ascii=False))
-    result = client.wait(task["id"])
-    if result["state"] == "succeeded":
-        client.call("object.derive", {"key": "answer", "source_key": "manual", "value": result["result"]["text"]})
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    if result["state"] != "succeeded":
-        raise SystemExit(1)
+    completion = client.generate([{"role": "user", "content":
+        "仅依据以下演示手册回答充电前需要做什么，并注明这是模拟资料："
+        + json.dumps(source, ensure_ascii=False)}])
+    answer = completion["choices"][0]["message"]["content"]
+    client.call("object.derive", {"key": "answer", "source_key": "manual", "value": answer})
+    print(json.dumps(completion, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

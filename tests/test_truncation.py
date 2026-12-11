@@ -249,12 +249,14 @@ class FinishReasonPassthroughTests(unittest.TestCase):
         worker being scheduled once, then fail as "task did not finish" for a healthy task -
         and pass on a rerun on an idle machine.
         """
-        task = self.core.dispatch(self.token, "ai.generate",
-                                  {"prompt": "hi", "idempotency_key": "k-1", "max_tokens": 64})
+        completion = self.core.dispatch(self.token, "ai.generate",
+                                        {"messages": [{"role": "user", "content": "hi"}],
+                                         "idempotency_key": "k-1", "max_tokens": 64})
+        task_id = completion["aios_task_id"]
         return wait_settled(
             self.core,
-            lambda: self.core.dispatch(self.token, "task.get", {"task_id": task["id"]}),
-            ("succeeded", "failed", "cancelled", "timed_out"), what=task["id"])
+            lambda: self.core.dispatch(self.token, "task.get", {"task_id": task_id}),
+            ("succeeded", "failed", "cancelled", "timed_out"), what=task_id)
 
     def test_finish_reason_reaches_the_task_result(self):
         self.backend.finish_reason = "length"
@@ -406,7 +408,8 @@ class ProfileCeilingTests(unittest.TestCase):
         core, token = self.platform(backend)
         with self.assertRaises(AiosError) as caught:
             core.dispatch(token, "ai.generate",
-                          {"prompt": "hi", "idempotency_key": "k", "max_tokens": 200000})
+                          {"messages": [{"role": "user", "content": "hi"}],
+                           "idempotency_key": "k", "max_tokens": 200000})
         # The message must name both numbers: "exceeded 4096" against a profile that
         # accepts 131072 is how an operator ends up debugging the wrong limit.
         self.assertEqual(caught.exception.code, "INVALID_ARGUMENT")
@@ -416,10 +419,12 @@ class ProfileCeilingTests(unittest.TestCase):
 
         # And the declared ceiling itself is accepted, so the profile's number is a real
         # limit rather than a value nothing may ever ask for.
-        task = core.dispatch(token, "ai.generate",
-                             {"prompt": "hi", "idempotency_key": "k2", "max_tokens": 131072})
-        done = wait_settled(core, lambda: core.dispatch(token, "task.get", {"task_id": task["id"]}),
-                            ("succeeded", "failed"), what=task["id"])
+        completion = core.dispatch(token, "ai.generate",
+                                   {"messages": [{"role": "user", "content": "hi"}],
+                                    "idempotency_key": "k2", "max_tokens": 131072})
+        task_id = completion["aios_task_id"]
+        done = wait_settled(core, lambda: core.dispatch(token, "task.get", {"task_id": task_id}),
+                            ("succeeded", "failed"), what=task_id)
         self.assertEqual(done["state"], "succeeded", done["error"])
 
     def test_an_undeclared_profile_keeps_the_platform_default(self):
@@ -432,9 +437,12 @@ class ProfileCeilingTests(unittest.TestCase):
         backend = StubBackend(text="ok")
         backend.max_output_tokens = None
         core, token = self.platform(backend)
-        task = core.dispatch(token, "ai.generate", {"prompt": "hi", "idempotency_key": "k3"})
-        done = wait_settled(core, lambda: core.dispatch(token, "task.get", {"task_id": task["id"]}),
-                            ("succeeded", "failed"), what=task["id"])
+        completion = core.dispatch(token, "ai.generate",
+                                   {"messages": [{"role": "user", "content": "hi"}],
+                                    "idempotency_key": "k3"})
+        task_id = completion["aios_task_id"]
+        done = wait_settled(core, lambda: core.dispatch(token, "task.get", {"task_id": task_id}),
+                            ("succeeded", "failed"), what=task_id)
         self.assertEqual(done["state"], "succeeded", done["error"])
         self.assertEqual(len(backend.requests), 1)
 
@@ -483,10 +491,12 @@ class ReasoningEffortTests(unittest.TestCase):
         return core, token
 
     def run_once(self, core, token, **extra):
-        task = core.dispatch(token, "ai.generate",
-                             {"prompt": "hi", "idempotency_key": "k", **extra})
-        return wait_settled(core, lambda: core.dispatch(token, "task.get", {"task_id": task["id"]}),
-                            ("succeeded", "failed"), what=task["id"])
+        completion = core.dispatch(token, "ai.generate",
+                                   {"messages": [{"role": "user", "content": "hi"}],
+                                    "idempotency_key": "k", **extra})
+        task_id = completion["aios_task_id"]
+        return wait_settled(core, lambda: core.dispatch(token, "task.get", {"task_id": task_id}),
+                            ("succeeded", "failed"), what=task_id)
 
     def test_reasoning_effort_is_validated_and_forwarded(self):
         backend = EffortBackend(text="ok")

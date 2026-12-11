@@ -22,6 +22,12 @@ class Server(ThreadingHTTPServer):
         # enough for the console and leaves the other 28 slots for ordinary RPC, instead
         # of letting four stalled clients turn into 32.
         self.streams = threading.BoundedSemaphore(4)
+        # OpenAI-compatible calls wait on a model inside their HTTP slot. Separate caps
+        # keep a burst of synchronous chat calls (up to 16) or SSE completions (up to 8)
+        # from consuming every ordinary RPC slot. The excess is a 429, not a queue that
+        # silently outlives the client's patience.
+        self.chat_sync = threading.BoundedSemaphore(16)
+        self.chat_streams = threading.BoundedSemaphore(8)
         self.stopping = threading.Event()
         super().__init__(address, Handler)
         self.core.supervisor.endpoint = f"http://127.0.0.1:{self.server_port}"
@@ -85,6 +91,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         request_id = None
         try:
+            if urllib.parse.urlsplit(self.path).path == "/v1/chat/completions":
+                return self._chat_completions()
             if urllib.parse.urlsplit(self.path).path == "/v1/packages":
                 return self._upload_package()
             if urllib.parse.urlsplit(self.path).path == "/v1/stream":
@@ -135,6 +143,36 @@ class Handler(BaseHTTPRequestHandler):
             LOG.exception("Unhandled RPC failure")
             self._send(500, {"id": request_id, "api_version": "1",
                               "error": {"code": "INTERNAL", "message": "internal service error"}})
+
+    def _chat_completions(self):
+        """POST /v1/chat/completions: the OpenAI-compatible wire protocol.
+
+        Error mapping here is the OpenAI object, not the AIOS envelope: an SDK that
+        receives `{id, api_version, error}` cannot parse it as an API error at all.
+        `openai.handle` owns the rest, including the route-specific body limit.
+        """
+        from . import openai
+        try:
+            auth = self.headers.get_all("Authorization", [])
+            if len(auth) != 1 or not auth[0].startswith("Bearer "):
+                # Refused before the body is read: close, or the unread bytes become
+                # the next request on a kept-alive connection.
+                self.close_connection = True
+                raise AiosError("UNAUTHENTICATED", "Bearer credential required")
+            body = openai.read_body(self)
+        except AiosError as exc:
+            openai.send_json(self, openai.status_for(exc), openai.error_payload(exc))
+            return
+        except (ValueError, UnicodeError, RecursionError):
+            openai.send_json(self, 400, {
+                "error": {"message": "invalid JSON request",
+                          "type": "invalid_request_error", "param": None,
+                          "code": "invalid_json"}})
+            return
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+            return
+        openai.handle(self, self.server.core, auth[0][7:], body)
 
     def _stream(self):
         """POST /v1/stream: hand the connection to the SSE module (DDS-045).

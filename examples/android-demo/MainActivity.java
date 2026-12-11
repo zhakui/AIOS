@@ -52,18 +52,17 @@ public final class MainActivity extends Activity {
                 AiosClient client = new AiosClient(config.getString("endpoint"), config.getString("token"));
                 JSONObject info = new JSONObject(client.call("system.info", "{}")).getJSONObject("result");
                 JSONObject battery = new JSONObject(client.vehicleRead("vehicle.energy.battery_percent")).getJSONObject("result");
-                JSONObject task = new JSONObject(client.generate("Explain this simulated battery reading: " + battery.toString(),
-                    UUID.randomUUID().toString())).getJSONObject("result");
-                long deadline = System.nanoTime() + 65000000000L;
-                while ("queued".equals(task.getString("state")) || "running".equals(task.getString("state"))) {
-                    if (System.nanoTime() > deadline) throw new java.io.IOException("task wait timeout");
-                    Thread.sleep(100);
-                    task = new JSONObject(client.task(task.getString("id"))).getJSONObject("result");
-                }
-                output.put("success", "succeeded".equals(task.getString("state")));
+                JSONObject request = new JSONObject()
+                    .put("messages", new JSONArray().put(new JSONObject()
+                        .put("role", "user")
+                        .put("content", "Explain this simulated battery reading: " + battery.toString())))
+                    .put("idempotency_key", UUID.randomUUID().toString());
+                JSONObject completion = new JSONObject(client.generate(request.toString()))
+                    .getJSONObject("result");
+                output.put("success", true);
                 output.put("platform", info);
                 output.put("battery", battery);
-                output.put("task", task);
+                output.put("completion", completion);
                 JSONObject checks = new JSONObject();
                 JSONObject memory = result(client.memory().remember("demo." + UUID.randomUUID(), "prefers a quiet cabin"));
                 checks.put("memory", result(client.memory().get(memory.getString("id"))).getString("content").contains("quiet"));
