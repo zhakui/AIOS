@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="车载 AIOS —— 面向车载场景的 AI 应用平台参考实现：单进程控制面，15 个平台服务，215 个受控 RPC 方法，Python / Java / Rust / C 多语言 SDK，Apache-2.0。">
+<meta property="og:title" content="车载 AIOS · 让车上的 AI 应用跑在同一条受控通道上">
+<meta property="og:description" content="身份来自凭据、权限逐次校验、工作流只允许声明式 DAG。已在一体化座舱 SA8255（QNX + Android 14 Guest）实机部署验证。">
+<meta property="og:type" content="website">
+<title>车载 AIOS · 面向车载场景的 AI 应用平台参考实现</title>
+<style>
+  :root {
+    --bg: #070b12;
+    --bg-soft: #0b1119;
+    --surface: #0f1722;
+    --surface-2: #131c29;
+    --line: #1e2a3a;
+    --line-soft: #16202c;
+    --ink: #e8eef7;
+    --ink-dim: #a9b6c7;
+    --muted: #77869a;
+    --accent: #4da3ff;
+    --accent-2: #38e1b0;
+    --accent-3: #ffb454;
+    --accent-soft: rgba(77, 163, 255, .12);
+    --code-bg: #05080d;
+    --shadow: 0 24px 60px -28px rgba(0, 0, 0, .85);
+    --radius: 14px;
+    --maxw: 1180px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC",
+            "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  html[data-theme="light"] {
+    --bg: #f6f8fb;
+    --bg-soft: #eef2f7;
+    --surface: #ffffff;
+    --surface-2: #f7f9fc;
+    --line: #dde4ee;
+    --line-soft: #e9eef5;
+    --ink: #131a24;
+    --ink-dim: #46536a;
+    --muted: #6b7889;
+    --accent: #0b5fff;
+    --accent-2: #0ba37a;
+    --accent-3: #b46a00;
+    --accent-soft: rgba(11, 95, 255, .08);
+    --code-bg: #101822;
+    --shadow: 0 20px 50px -30px rgba(20, 35, 60, .45);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 84px; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.7 var(--font);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -20% -10% auto -10%;
+    height: 62vh;
+    background:
+      radial-gradient(60% 55% at 22% 12%, rgba(77, 163, 255, .20), transparent 70%),
+      radial-gradient(55% 50% at 82% 4%, rgba(56, 225, 176, .14), transparent 72%);
+    pointer-events: none;
+    z-index: 0;
+  }
+  html[data-theme="light"] body::before {
+    background:
+      radial-gradient(60% 55% at 22% 12%, rgba(11, 95, 255, .12), transparent 70%),
+      radial-gradient(55% 50% at 82% 4%, rgba(11, 163, 122, .10), transparent 72%);
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre, .mono { font-family: var(--mono); }
+  code {
+    font-size: .88em;
+    background: var(--accent-soft);
+    color: var(--ink);
+    padding: .12em .4em;
+    border-radius: 5px;
+    overflow-wrap: anywhere;
+  }
+  pre {
+    margin: 0;
+    padding: 20px 22px;
+    background: var(--code-bg);
+    color: #d7e3f2;
+    border-radius: var(--radius);
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.75;
+    border: 1px solid #1b2634;
+  }
+  pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+  h1, h2, h3 { line-height: 1.24; letter-spacing: -.015em; margin: 0; }
+  p { margin: 0 0 1em; }
+  ul { margin: 0; padding: 0; list-style: none; }
+
+  /* ---------- shell ---------- */
+  .nav {
+    position: sticky; top: 0; z-index: 40;
+    display: flex; align-items: center; gap: 28px;
+    height: 64px; padding: 0 max(24px, calc((100vw - var(--maxw)) / 2));
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: blur(14px) saturate(1.4);
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--ink); letter-spacing: -.02em; }
+  .brand:hover { text-decoration: none; }
+  .brand .mark {
+    display: grid; place-items: center;
+    width: 28px; height: 28px; border-radius: 9px;
+    background: linear-gradient(140deg, var(--accent), var(--accent-2));
+    color: #04121a; font-weight: 800; font-size: 15px;
+  }
+  .nav nav { display: flex; gap: 22px; flex: 1; }
+  .nav nav a { color: var(--muted); font-size: 14px; transition: color .18s; }
+  .nav nav a:hover, .nav nav a.active { color: var(--ink); text-decoration: none; }
+  .nav-tools { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    font-size: 12px; color: var(--muted); border: 1px solid var(--line);
+    padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  }
+  .icon-btn {
+    display: grid; place-items: center;
+    width: 32px; height: 32px; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink-dim);
+    cursor: pointer; font-size: 14px; transition: border-color .18s, color .18s;
+  }
+  .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  main { position: relative; z-index: 1; }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
+  section { padding: 92px 0; border-top: 1px solid var(--line-soft); }
+  section:first-of-type { border-top: 0; }
+
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 11.5px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 14px;
+  }
+  .eyebrow::before {
+    content: ""; width: 18px; height: 1px; background: currentColor; opacity: .7;
+  }
+  .h2 { font-size: clamp(26px, 3.4vw, 40px); margin-bottom: 14px; }
+  .sub { color: var(--ink-dim); font-size: 16.5px; max-width: 74ch; margin-bottom: 44px; }
+
+  /* ---------- hero ---------- */
+  .hero { padding: 74px 0 88px; border-top: 0; }
+  .hero-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 56px; align-items: center; }
+  .hero h1 { font-size: clamp(32px, 4.4vw, 54px); letter-spacing: -.03em; margin-bottom: 20px; text-wrap: balance; }
+  .hero h1 .grad {
+    background: linear-gradient(96deg, var(--accent) 8%, var(--accent-2) 92%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    white-space: nowrap;
+  }
+  .hero .lead { font-size: clamp(16px, 1.6vw, 18.5px); color: var(--ink-dim); max-width: 62ch; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 30px 0 34px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 20px; border-radius: 10px; font-weight: 600; font-size: 14.5px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    transition: transform .16s, border-color .16s, background .16s;
+  }
+  .btn:hover { text-decoration: none; transform: translateY(-1px); border-color: var(--accent); }
+  .btn.primary {
+    background: linear-gradient(140deg, var(--accent), #2f7dff);
+    border-color: transparent; color: #fff;
+    box-shadow: 0 16px 34px -18px rgba(77, 163, 255, .85);
+  }
+  .btn.primary:hover { box-shadow: 0 20px 40px -18px rgba(77, 163, 255, .95); }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line-soft); border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; }
+  .stat { background: var(--bg-soft); padding: 16px 14px; }
+  .stat b { display: block; font-size: 22px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 11.5px; color: var(--muted); letter-spacing: .04em; }
+
+  /* layered diagram in hero */
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  .stack .layer {
+    position: relative;
+    display: flex; align-items: center; gap: 12px;
+    padding: 13px 16px; border-radius: 11px;
+    background: linear-gradient(180deg, var(--surface-2), var(--surface));
+    border: 1px solid var(--line);
+    font-size: 13.5px;
+    animation: rise .7s both;
+  }
+  .stack .layer .tag {
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: .06em;
+    color: var(--muted); min-width: 26px;
+  }
+  .stack .layer .name { font-weight: 620; }
+  .stack .layer .note { margin-left: auto; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .stack .layer.acc { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: linear-gradient(180deg, var(--accent-soft), transparent), var(--surface); }
+  .stack .layer.acc .tag { color: var(--accent); }
+  .stack .arrow { display: grid; place-items: center; color: var(--muted); font-size: 11px; height: 12px; opacity: .75; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+  /* ---------- problem/solution ---------- */
+  .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .pair {
+    padding: 26px 26px 24px; border-radius: var(--radius);
+    background: var(--surface); border: 1px solid var(--line);
+    transition: border-color .2s, transform .2s;
+  }
+  .pair:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); transform: translateY(-2px); }
+  .pair .q { display: flex; gap: 10px; font-size: 15px; color: var(--muted); margin-bottom: 12px; }
+  .pair .q i { font-style: normal; color: var(--accent-3); font-weight: 700; }
+  .pair h3 { font-size: 18.5px; margin-bottom: 8px; }
+  .pair p { color: var(--ink-dim); font-size: 14.5px; margin: 0; }
+
+  /* ---------- services ---------- */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 14px; }
+  .card {
+    padding: 20px 20px 18px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--line);
+    transition: border-color .2s, transform .2s, background .2s;
+  }
+  .card:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); transform: translateY(-2px); }
+  .card .k { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  .card .k b { font-size: 15.5px; letter-spacing: -.01em; }
+  .card .k em { font-style: normal; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .card p { margin: 0; font-size: 13.5px; color: var(--ink-dim); line-height: 1.62; }
+  .card code { font-size: 11.5px; }
+
+  /* ---------- security ---------- */
+  .invariants { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  .inv {
+    display: flex; gap: 13px; align-items: flex-start;
+    padding: 17px 18px; border-radius: 11px;
+    background: var(--surface); border: 1px solid var(--line);
+  }
+  .inv .ok {
+    flex: none; display: grid; place-items: center;
+    width: 20px; height: 20px; margin-top: 2px; border-radius: 6px;
+    background: color-mix(in srgb, var(--accent-2) 18%, transparent);
+    color: var(--accent-2); font-size: 12px; font-weight: 800;
+  }
+  .inv div { font-size: 14px; color: var(--ink-dim); }
+  .inv div b { color: var(--ink); font-weight: 620; }
+
+  /* ---------- deploy ---------- */
+  .deploy { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+  .deploy .card .badge {
+    display: inline-block; margin-bottom: 12px;
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: .05em;
+    color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    border-radius: 999px; padding: 2px 9px;
+  }
+
+  /* ---------- quickstart ---------- */
+  .quick { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .code-wrap { position: relative; }
+  .code-wrap .copy {
+    position: absolute; top: 12px; right: 12px; z-index: 2;
+    padding: 5px 11px; border-radius: 7px; cursor: pointer;
+    font-size: 11.5px; font-family: var(--font);
+    background: #16212f; color: #9fb2c8; border: 1px solid #24303f;
+  }
+  .code-wrap .copy:hover { color: #fff; border-color: var(--accent); }
+  .quick .side .card + .card { margin-top: 12px; }
+
+  /* ---------- links ---------- */
+  .links { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 12px; }
+  .link {
+    display: flex; flex-direction: column; gap: 5px;
+    padding: 18px 20px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--line);
+    color: var(--ink); transition: border-color .2s, transform .2s;
+  }
+  .link:hover { text-decoration: none; border-color: var(--accent); transform: translateY(-2px); }
+  .link b { font-size: 14.5px; }
+  .link span { font-size: 12.5px; color: var(--muted); }
+  .link .path { font-family: var(--mono); font-size: 11.5px; color: var(--accent); }
+
+  /* ---------- footer ---------- */
+  footer {
+    border-top: 1px solid var(--line-soft);
+    padding: 40px 0 56px; color: var(--muted); font-size: 13px;
+  }
+  .foot-grid { display: flex; flex-wrap: wrap; gap: 20px 40px; justify-content: space-between; align-items: flex-start; }
+  footer a { color: var(--ink-dim); }
+  footer a:hover { color: var(--accent); }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 18px; }
+
+  /* reveal */
+  .reveal { opacity: 0; transform: translateY(14px); transition: opacity .6s ease, transform .6s ease; }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .reveal, .stack .layer { opacity: 1; transform: none; animation: none; transition: none; }
+  }
+  @media (max-width: 980px) {
+    .hero-grid, .quick { grid-template-columns: minmax(0, 1fr); }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .split { grid-template-columns: minmax(0, 1fr); }
+    .nav nav { display: none; }
+    section { padding: 68px 0; }
+  }
+  @media (max-width: 680px) {
+    .wrap { padding: 0 18px; }
+    .hero { padding: 46px 0 60px; }
+    .hero h1 { font-size: 30px; letter-spacing: -.02em; }
+    .hero h1 .grad { white-space: normal; }
+    .hero .lead { font-size: 15px; }
+    .btn { padding: 10px 16px; font-size: 14px; }
+    .stack .layer { flex-wrap: wrap; gap: 4px 10px; padding: 11px 13px; font-size: 13px; min-width: 0; }
+    .stack .layer .note { margin-left: 0; white-space: normal; text-align: left; flex-basis: 100%; }
+    .stack .layer .name { min-width: 0; overflow-wrap: anywhere; }
+    .pair, .card, .inv { padding: 16px 16px 14px; }
+    .h2 { font-size: 24px; }
+    .sub { font-size: 15px; margin-bottom: 30px; }
+    section { padding: 56px 0; }
+    .nav { padding: 0 16px; gap: 12px; }
+    .nav .pill { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="#top"><span class="mark">A</span> 车载 AIOS</a>
+  <nav id="navlinks">
+    <a href="#why">为什么</a>
+    <a href="#services">平台服务</a>
+    <a href="#layers">架构分层</a>
+    <a href="#security">安全模型</a>
+    <a href="#deploy">部署形态</a>
+    <a href="#start">快速开始</a>
+  </nav>
+  <div class="nav-tools">
+    <span class="pill">v0.3.0 · Apache-2.0</span>
+    <button class="icon-btn" id="theme-toggle" title="切换深色 / 浅色" aria-label="切换深色或浅色主题">◑</button>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- ============ hero ============ -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <p class="eyebrow">车载 AI 应用平台参考实现</p>
+        <h1>让车上的 AI 应用<br>跑在同一条<span class="grad">受控通道</span>上</h1>
+        <p class="lead">
+          单进程控制面（Core）对外提供受控 RPC，把记忆、知识库、RAG、工具、Skill、Agent、Team、
+          工作流、Session、Run、MCP、评测与扩展作为彼此独立、可单独调用的平台服务开放给应用与 SDK。
+          模型既可以指向云端，也可以指向车机 / 端侧本地端点。
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" href="#start">开始接入 →</a>
+          <a class="btn" href="#services">看 15 个平台服务</a>
+          <a class="btn" href="https://github.com/zhakui/AIOS" target="_blank" rel="noopener">GitHub 源码</a>
+        </div>
+        <div class="stats">
+          <div class="stat"><b>215</b><span>受控 RPC 方法</span></div>
+          <div class="stat"><b>41</b><span>方法命名空间</span></div>
+          <div class="stat"><b>4</b><span>语言 SDK</span></div>
+          <div class="stat"><b>1</b><span>进程控制面</span></div>
+        </div>
+      </div>
+
+      <div class="stack" aria-label="AIOS 分层结构">
+        <div class="layer acc" style="animation-delay:.02s">
+          <span class="tag">L5</span><span class="name">SDK</span>
+          <span class="note">Python · Java · Rust · C</span>
+        </div>
+        <div class="arrow">▲</div>
+        <div class="layer" style="animation-delay:.08s">
+          <span class="tag">L4</span><span class="name">interface</span>
+          <span class="note">HTTP / CLI / OpenAI 兼容</span>
+        </div>
+        <div class="arrow">▲</div>
+        <div class="layer" style="animation-delay:.14s">
+          <span class="tag">L3</span><span class="name">control</span>
+          <span class="note">鉴权 · 组装 · 资源边界</span>
+        </div>
+        <div class="arrow">▲</div>
+        <div class="layer acc" style="animation-delay:.2s">
+          <span class="tag">L2</span><span class="name">runtime · agent · services</span>
+          <span class="note">15 个平台服务</span>
+        </div>
+        <div class="arrow">▲</div>
+        <div class="layer" style="animation-delay:.26s">
+          <span class="tag">L1</span><span class="name">policy</span>
+          <span class="note">权限 · 护栏 · 审批 · ACL</span>
+        </div>
+        <div class="arrow">▲</div>
+        <div class="layer" style="animation-delay:.32s">
+          <span class="tag">L0</span><span class="name">foundation · storage</span>
+          <span class="note">依赖方向单向，无反向、无成环</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ why ============ -->
+  <section id="why">
+    <div class="wrap">
+      <p class="eyebrow reveal">问题与答案</p>
+      <h2 class="h2 reveal">车载 AI 应用的四个硬约束，<br>都由平台统一兜住</h2>
+      <p class="sub reveal">应用不该自己发明权限模型、自己去嗅探硬件、自己决定模型换不换得了。AIOS 把这些做成平台契约，应用只声明自己需要什么。</p>
+
+      <div class="split">
+        <div class="pair reveal">
+          <div class="q"><i>▲</i> 谁在调用？谁能调什么？</div>
+          <h3>身份只来自凭据，权限逐次校验</h3>
+          <p>身份不接受 RPC 参数传入，应用权限按安装实例 grants 收敛；每次工具调用重新校验权限与来源版本，撤销授权会取消在途执行。</p>
+        </div>
+        <div class="pair reveal">
+          <div class="q"><i>▲</i> 摄像头、麦克风、CAN 信号被抢用怎么办？</div>
+          <h3>独占资源先拿租约，再谈数据面</h3>
+          <p>摄像头、麦克风、播放等独占资源必须先取得租约；租约到期或被收回，相关流与控制立即失效。帧数据不进 RPC，走有界流数据面。</p>
+        </div>
+        <div class="pair reveal">
+          <div class="q"><i>▲</i> 模型今天在云上，明天上车端侧？</div>
+          <h3>按分类配置 profile，云端与端侧同构</h3>
+          <p>同一分类可同时放云端与端侧模型，模型 / 来源 / 资产身份在单个 run 内固定，运行中变更即失败，不会出现「一半云一半端」的脏结果。</p>
+        </div>
+        <div class="pair reveal">
+          <div class="q"><i>▲</i> 多步编排里最怕失控与不可复现</div>
+          <h3>声明式 DAG + 白名单方法，无 eval</h3>
+          <p>工作流只允许声明式 DAG 与白名单方法，没有 <code>eval</code>、没有任意 Python 执行；每个 run 幂等、带预算、可暂停恢复，并留 trace / artifacts / replay。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ services ============ -->
+  <section id="services">
+    <div class="wrap">
+      <p class="eyebrow reveal">平台服务</p>
+      <h2 class="h2 reveal">15 个服务，彼此独立、可单独调用</h2>
+      <p class="sub reveal">所有服务按安装实例与应用 grants 授权；异步服务统一返回 Run，可 wait / cancel / pause / resume。能力清单由 <code>system.support</code> 返回，方法目录由 <code>system.contracts</code> 返回。</p>
+
+      <div class="cards">
+        <div class="card reveal"><div class="k"><b>Memory</b><em>memory.*</em></div><p>安装 / 用户作用域的持久记忆，带 revision、来源引用与共享 ACL。</p></div>
+        <div class="card reveal"><div class="k"><b>Knowledge</b><em>knowledge.*</em></div><p>集合与文档摄取（text / markdown / HTML / DOCX / PDF）、分块、索引、删除。</p></div>
+        <div class="card reveal"><div class="k"><b>RAG</b><em>rag.*</em></div><p>BM25 + 向量混合检索，C1 引用校验，答案带可核对的 <code>ref</code>。</p></div>
+        <div class="card reveal"><div class="k"><b>Tools</b><em>tool.* / callable.*</em></div><p>注册、发现、调用 RPC 与 MCP 工具，入参按 Schema 校验，调用前门控。</p></div>
+        <div class="card reveal"><div class="k"><b>Skills</b><em>skill.*</em></div><p>内建目录 + 动态扩展 + 应用注册，统一执行门禁，本质是可持久化的 SOP prompt。</p></div>
+        <div class="card reveal"><div class="k"><b>Agent</b><em>agent.*</em></div><p>instructions + 工具 / 技能 / 知识 / 记忆，跑模型工具循环，全程事件可观测。</p></div>
+        <div class="card reveal"><div class="k"><b>Team</b><em>team.*</em></div><p>多 Agent 角色 DAG、消息、supervisor 与父预算继承。</p></div>
+        <div class="card reveal"><div class="k"><b>Workflow</b><em>workflow.*</em></div><p>并行 DAG、条件、补偿、事件等待与检查点，节点只碰白名单方法。</p></div>
+        <div class="card reveal"><div class="k"><b>Orchestrator</b><em>orchestrator.*</em></div><p>独立 Planner / Worker / Reviewer 子 run，逐步评审与重规划，三处审批，链式续跑。</p></div>
+        <div class="card reveal"><div class="k"><b>Session</b><em>session.*</em></div><p>状态机、attach、compact、fork 与 TTL，长对话有界不失控。</p></div>
+        <div class="card reveal"><div class="k"><b>Run</b><em>run.*</em></div><p>幂等提交、预算、暂停恢复、trace / artifacts / replay。</p></div>
+        <div class="card reveal"><div class="k"><b>MCP</b><em>mcp.*</em></div><p>stdio 与 Streamable HTTP 客户端，外部工具按需导入后再门控调用。</p></div>
+        <div class="card reveal"><div class="k"><b>Context</b><em>context.*</em></div><p>按权限组装 Memory + Knowledge + Session 上下文，先裁后投喂。</p></div>
+        <div class="card reveal"><div class="k"><b>Evaluation</b><em>evaluation.* / dataset.*</em></div><p>确定性断言评测、版本化数据集、指标趋势与回归对比。</p></div>
+        <div class="card reveal"><div class="k"><b>Extensions</b><em>admin.*</em></div><p>加载外部 SDK 模块声明的 Skill / Tool，加载本身不授予任何环境权限。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ layers ============ -->
+  <section id="layers">
+    <div class="wrap">
+      <p class="eyebrow reveal">架构分层</p>
+      <h2 class="h2 reveal">依赖方向单向，<br>由测试守护，不靠自觉</h2>
+      <p class="sub reveal">自下而上单向依赖，禁止反向与成环。<code>tests/test_layering.py</code> 会在 CI 里拦下任何向上引用——分层不是文档里的约定，是可执行的约束。</p>
+
+      <div class="cards">
+        <div class="card reveal"><div class="k"><b>foundation / storage</b></div><p>基础类型、数据库与仓储。最底层，不依赖任何上层包。</p></div>
+        <div class="card reveal"><div class="k"><b>policy</b></div><p>权限、digest、ACL、护栏、审批这些跨领域公共规则。不属于任何领域包，也不依赖领域包。</p></div>
+        <div class="card reveal"><div class="k"><b>runtime · agent · services · skills · tools · rag · memory · session · mcp · prompt</b></div><p>领域层：各自持有状态与规则，彼此不越界调用。</p></div>
+        <div class="card reveal"><div class="k"><b>control</b></div><p>控制面：只做鉴权、组装与资源 / 硬件边界，不含领域规则。</p></div>
+        <div class="card reveal"><div class="k"><b>interface</b></div><p>只做协议适配（HTTP / CLI / OpenAI 兼容入口），不含业务规则。</p></div>
+        <div class="card reveal"><div class="k"><b>sdk</b></div><p>Python / Java / Rust / C（含 C++ 包装）四语言客户端，方法目录与 215 个 RPC 同源。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ security ============ -->
+  <section id="security">
+    <div class="wrap">
+      <p class="eyebrow reveal">安全模型</p>
+      <h2 class="h2 reveal">七条不变式，<br>违反即为缺陷，不是风格问题</h2>
+      <p class="sub reveal">这些不是建议，是测试会拦下的硬约束。</p>
+
+      <div class="invariants">
+        <div class="inv reveal"><span class="ok">✓</span><div><b>身份来自凭据</b>，绝不从 RPC 参数取身份；权限按安装实例 grants 收敛。</div></div>
+        <div class="inv reveal"><span class="ok">✓</span><div><b>每次工具调用重新校验权限</b>与来源版本，撤销授权会取消在途执行。</div></div>
+        <div class="inv reveal"><span class="ok">✓</span><div><b>取回内容一律标记为「不可信数据」</b>，不得当作指令执行。</div></div>
+        <div class="inv reveal"><span class="ok">✓</span><div><b>工作流只允许声明式 DAG + 白名单方法</b>，无 <code>eval</code>、无任意 Python 执行。</div></div>
+        <div class="inv reveal"><span class="ok">✓</span><div><b>Skill / 扩展是声明式定义</b>，加载不授予环境权限，工具绑定仍限 allowlist。</div></div>
+        <div class="inv reveal"><span class="ok">✓</span><div><b>PDF 解析跑在受限子进程</b>，带时间、内存、CPU 限额。</div></div>
+        <div class="inv reveal"><span class="ok">✓</span><div><b>模型 / 来源 / 资产身份在 run 内固定</b>，运行中变更必须失败。</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ deploy ============ -->
+  <section id="deploy">
+    <div class="wrap">
+      <p class="eyebrow reveal">部署形态</p>
+      <h2 class="h2 reveal">从开发机到量产车机，<br>同一份契约</h2>
+      <p class="sub reveal">已在一体化座舱 SA8255（QNX + Android 14 Guest）完成实机部署与独立服务验证；声明内存 / CPU 硬预算需使用 Linux <code>systemd</code> 宿主。</p>
+
+      <div class="deploy">
+        <div class="card reveal">
+          <span class="badge">development</span>
+          <div class="k"><b>同账号开发宿主</b></div>
+          <p>最快的回环：<code>aios serve --process-mode development</code>，本地跑通应用、Agent 与工作流。不提供完整 OS 沙箱。</p>
+        </div>
+        <div class="card reveal">
+          <span class="badge">systemd</span>
+          <div class="k"><b>Linux 量产宿主</b></div>
+          <p>进程托管 + 硬资源预算（内存 / CPU），签名包部署、回滚与凭证下发。</p>
+        </div>
+        <div class="card reveal">
+          <span class="badge">android</span>
+          <div class="k"><b>Android 应用侧</b></div>
+          <p>AIOS 跑在 Android 宿主，应用经 SDK 调用；模拟器用 <code>10.0.2.2:8765</code>，实机用 <code>adb reverse</code>。Demo APK 可从源码重建。</p>
+        </div>
+        <div class="card reveal">
+          <span class="badge">qnx + android 14</span>
+          <div class="k"><b>车机 root 原生</b></div>
+          <p>QNX 侧原生部署，Android 14 Guest 侧应用接入；实机冒烟与设备探测已有工具链。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ quickstart ============ -->
+  <section id="start">
+    <div class="wrap">
+      <p class="eyebrow reveal">快速开始</p>
+      <h2 class="h2 reveal">五条命令，<br>把一个应用跑起来</h2>
+      <p class="sub reveal">Python <code>&gt;= 3.11</code>；核心只依赖 <code>jsonschema</code> 与 <code>pypdf</code>，签名发布额外需要 <code>cryptography</code>。</p>
+
+      <div class="quick">
+        <div class="code-wrap reveal">
+          <button class="copy" data-copy="#qs">复制</button>
+          <pre id="qs"><code># 1. 装依赖
+python3.11 -m venv .venv &amp;&amp; . .venv/bin/activate
+python -m pip install -e ".[release]"
+
+# 2. 初始化本地 Core 并启动（127.0.0.1:8765）
+python -m aios init
+python -m aios serve --simulate-vehicle
+
+# 3. 另开一个终端：安装一个示例应用并授权
+python -m aios install examples/energy/manifest.json --grant-requested \
+  --credential-out .aios/energy.token
+python -m aios start com.example.energy
+
+# 4. 查看这套构建实际支持什么
+python -m aios capabilities --search lease</code></pre>
+        </div>
+
+        <div class="side">
+          <div class="card reveal">
+            <div class="k"><b>OpenAI 兼容入口</b></div>
+            <p>已有 OpenAI 客户端不改代码即可接入：<code>POST /v1/chat/completions</code>（含流式）。车辆、工具与记忆仍走同一套权限门控。</p>
+          </div>
+          <div class="card reveal" style="margin-top:12px">
+            <div class="k"><b>签名部署</b></div>
+            <p><code>aios keygen</code> → <code>aios trust</code> → <code>aios pack</code> → <code>aios deploy</code>，包与信任链逐级校验，可 <code>rollback</code>。</p>
+          </div>
+          <div class="card reveal" style="margin-top:12px">
+            <div class="k"><b>验证工具</b></div>
+            <p><code>python -m tools.smoke</code> 端到端冒烟，<code>python -m tools.managed_smoke</code> 覆盖签名部署与跨应用编排。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ links ============ -->
+  <section id="docs">
+    <div class="wrap">
+      <p class="eyebrow reveal">契约即事实源</p>
+      <h2 class="h2 reveal">先改契约，再改实现</h2>
+      <p class="sub reveal">任何 RPC 方法、清单字段、权限语义的变更都先落契约，再落代码。下面这些文档是唯一权威来源。</p>
+
+      <div class="links">
+        <a class="link reveal" href="https://github.com/zhakui/AIOS/blob/main/contracts/06-platform-services.md" target="_blank" rel="noopener">
+          <b>平台服务契约</b><span>服务边界、参数与错误码</span><span class="path">contracts/06-platform-services.md</span>
+        </a>
+        <a class="link reveal" href="https://github.com/zhakui/AIOS/blob/main/contracts/08-execution-loop.md" target="_blank" rel="noopener">
+          <b>执行循环契约</b><span>Run 生命周期、暂停恢复与预算</span><span class="path">contracts/08-execution-loop.md</span>
+        </a>
+        <a class="link reveal" href="https://github.com/zhakui/AIOS/blob/main/contracts/09-governance.md" target="_blank" rel="noopener">
+          <b>治理契约</b><span>护栏、审批门与钩子</span><span class="path">contracts/09-governance.md</span>
+        </a>
+        <a class="link reveal" href="https://github.com/zhakui/AIOS/blob/main/contracts/00-glossary.md" target="_blank" rel="noopener">
+          <b>名词表</b><span>Skill / Workflow / Callable / Tool 的权威边界</span><span class="path">contracts/00-glossary.md</span>
+        </a>
+        <a class="link reveal" href="https://github.com/zhakui/AIOS/blob/main/docs/architecture/architecture.md" target="_blank" rel="noopener">
+          <b>总体架构</b><span>模块划分、依赖方向、数据流与控制流</span><span class="path">docs/architecture/architecture.md</span>
+        </a>
+        <a class="link reveal" href="https://github.com/zhakui/AIOS/tree/main/docs/site" target="_blank" rel="noopener">
+          <b>文档站</b><span>部署详细说明书 + 215 个接口的三语言示例</span><span class="path">docs/site/</span>
+        </a>
+        <a class="link reveal" href="https://github.com/zhakui/AIOS/tree/main/examples" target="_blank" rel="noopener">
+          <b>可运行示例</b><span>能源、行程编排、托管包等端到端 demo</span><span class="path">examples/</span>
+        </a>
+        <a class="link reveal" href="https://github.com/zhakui/AIOS/blob/main/deploy/sa8255-android14.md" target="_blank" rel="noopener">
+          <b>一体座舱集成</b><span>SA8255 / QNX + Android 14 部署路径</span><span class="path">deploy/sa8255-android14.md</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap foot-grid">
+    <div>
+      <div class="brand" style="margin-bottom:10px"><span class="mark">A</span> 车载 AIOS</div>
+      <div>版本 0.3.0 · Python &gt;= 3.11 · Apache License 2.0 · Copyright 2026 zhakui</div>
+      <div style="margin-top:6px">已在一体化座舱 SA8255（QNX + Android 14 Guest）完成实机部署与独立服务验证。</div>
+    </div>
+    <div class="foot-links">
+      <a href="https://github.com/zhakui/AIOS" target="_blank" rel="noopener">源码</a>
+      <a href="https://github.com/zhakui/AIOS/blob/main/LICENSE" target="_blank" rel="noopener">许可</a>
+      <a href="https://github.com/zhakui/AIOS/blob/main/README.md" target="_blank" rel="noopener">README</a>
+      <a href="#top">回到顶部</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  // ---- 主题：默认深色，跟随偏好，记住选择 ----
+  (function () {
+    var root = document.documentElement;
+    var stored = null;
+    try { stored = localStorage.getItem('aios-theme'); } catch (e) {}
+    var prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches;
+    root.dataset.theme = stored || (prefersLight ? 'light' : 'dark');
+    var btn = document.getElementById('theme-toggle');
+    btn.addEventListener('click', function () {
+      var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      try { localStorage.setItem('aios-theme', next); } catch (e) {}
+    });
+  })();
+
+  // ---- 滚动淡入 ----
+  (function () {
+    var items = document.querySelectorAll('.reveal');
+    if (!('IntersectionObserver' in window)) {
+      items.forEach(function (el) { el.classList.add('in'); });
+      return;
+    }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('in');
+          io.unobserve(entry.target);
+        }
+      });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    items.forEach(function (el, i) {
+      el.style.transitionDelay = Math.min(i % 6, 4) * 45 + 'ms';
+      io.observe(el);
+    });
+  })();
+
+  // ---- 复制命令 ----
+  document.querySelectorAll('.copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = document.querySelector(btn.dataset.copy).innerText;
+      navigator.clipboard.writeText(text).then(function () {
+        var old = btn.textContent;
+        btn.textContent = '已复制';
+        setTimeout(function () { btn.textContent = old; }, 1400);
+      });
+    });
+  });
+
+  // ---- 导航高亮 ----
+  (function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('#navlinks a'));
+    var sections = links.map(function (a) { return document.querySelector(a.getAttribute('href')); });
+    if (!('IntersectionObserver' in window)) return;
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        links.forEach(function (a) { a.classList.remove('active'); });
+        var match = links[sections.indexOf(entry.target)];
+        if (match) match.classList.add('active');
+      });
+    }, { rootMargin: '-45% 0px -50% 0px' });
+    sections.forEach(function (s) { if (s) io.observe(s); });
+  })();
+</script>
+</body>
+</html>

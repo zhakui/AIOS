@@ -1,0 +1,47 @@
+name: Pages
+
+# 发布 AIOS 宣传页（docs/promo）与静态文档站（docs/site）到 GitHub Pages。
+# 站点根 = 宣传页；/docs/ = 生成的部署说明书与 SDK 接口文档。
+# 两者都是纯静态文件，构建阶段只做目录拼装，不执行任何仓库代码。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble site
+        run: |
+          set -euo pipefail
+          mkdir -p _site/docs
+          cp docs/promo/index.html _site/index.html
+          cp -R docs/site/. _site/docs/
+          ls -la _site _site/docs | head -30
+
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
